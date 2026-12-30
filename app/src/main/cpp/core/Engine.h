@@ -88,6 +88,7 @@ public:
     // Scene Reset / Snapshot replacement
     void ResetDefaultScene();
     void LoadValidationScene();
+    void LoadStressTestScene(i32 meshCount);
     void ClearScene();
 
     // Thread-safe snapshots for Kotlin UI

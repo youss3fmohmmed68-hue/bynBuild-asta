@@ -194,6 +194,7 @@ fun TopToolbar(
                         add(InWindowMenuEntry.Action("Recompile GLSL Shaders") { viewModel.recompileShadersAndBuild() })
                         add(InWindowMenuEntry.Action("Load Graphics Test Scene") { viewModel.loadGraphicsValidationScene() })
                         add(InWindowMenuEntry.Action("Graphics & EGL Diagnostics...") { viewModel.openGraphicsDiagnostics() })
+                        add(InWindowMenuEntry.Action("GPU Stress Validation...") { viewModel.openDialog(EditorDialogType.STRESS_VALIDATION) })
                         add(InWindowMenuEntry.Divider)
                         ShadowQuality.entries.forEach { q ->
                             add(

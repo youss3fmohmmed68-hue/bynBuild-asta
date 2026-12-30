@@ -53,6 +53,14 @@ class MainActivity : ComponentActivity() {
             AstaEngineTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
+                LaunchedEffect(uiState.stressState.isRunning) {
+                    if (uiState.stressState.isRunning) {
+                        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+
                 // Zero-permission SAF document importer for PNG/JPG textures, OBJ models, audio, and scenes
                 val fileImporter = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()

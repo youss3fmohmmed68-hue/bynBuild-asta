@@ -116,6 +116,8 @@ fun EditorDialogHost(
 
         EditorDialogType.DIAGNOSTICS -> DiagnosticsDialog(uiState, viewModel)
 
+        EditorDialogType.STRESS_VALIDATION -> StressValidationDialog(uiState, viewModel)
+
         EditorDialogType.HELP -> InfoDialog(
             title = "ASTA ENGINE 0.2 · Controls & Testing",
             body = "• Tap actor in viewport: Raycast Select\n" +
@@ -324,6 +326,9 @@ private fun PerfMonitorDialog(uiState: EditorUiState, viewModel: EditorViewModel
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
+                TextButton(onClick = { viewModel.openDialog(EditorDialogType.STRESS_VALIDATION) }) {
+                    Text("Stress Suite", color = CyanBright)
+                }
                 TextButton(onClick = { viewModel.resetPerformanceStats() }) {
                     Text("Reset", color = TextSecondary)
                 }

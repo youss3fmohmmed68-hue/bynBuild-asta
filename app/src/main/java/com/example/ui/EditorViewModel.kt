@@ -2,9 +2,13 @@ package com.example.ui
 
 import android.net.Uri
 import android.os.Build
+import android.os.Debug
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.engine.AstaGLTextureView
@@ -13,6 +17,7 @@ import com.example.engine.ContentBrowserRepository
 import com.example.engine.EditorDialogType
 import com.example.engine.EditorUiState
 import com.example.engine.EntityType
+import com.example.engine.GpuStressTestSuite
 import com.example.engine.MaterialUi
 import com.example.engine.PerformanceTracker
 import com.example.engine.ProjectionMode
@@ -21,6 +26,11 @@ import com.example.engine.SceneEntityUi
 import com.example.engine.SceneSerializer
 import com.example.engine.SceneUndoSnapshot
 import com.example.engine.ShadowQuality
+import com.example.engine.SoakCheckpoint
+import com.example.engine.StressRunStatus
+import com.example.engine.StressStageKind
+import com.example.engine.StressStageResult
+import com.example.engine.StressStageSpec
 import com.example.engine.TransformTool
 import com.example.engine.Vec3Data
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +51,7 @@ class EditorViewModel : ViewModel() {
     private var glView: AstaGLTextureView? = null
     private val perfTracker = PerformanceTracker()
     private var lastReportPath: String? = null
+    private var stressJob: Job? = null
 
     fun attachEnvironment(repository: ContentBrowserRepository, viewportView: AstaGLTextureView?) {
         repo = repository
@@ -845,6 +856,415 @@ class EditorViewModel : ViewModel() {
         }
     }
 
+    // ======================== GPU Stress Validation ========================
+    private fun readHeapMb(): Pair<Float, Float> {
+        val rt = Runtime.getRuntime()
+        val javaUsedMb = (rt.totalMemory() - rt.freeMemory()) / (1024f * 1024f)
+        val nativeMb = Debug.getNativeHeapAllocatedSize() / (1024f * 1024f)
+        return javaUsedMb to nativeMb
+    }
+
+    fun startStressMatrix() {
+        val view = glView
+        if (view == null || !AstaNativeBridge.isLoaded()) {
+            setStatus("Stress test blocked: GPU viewport not initialized yet")
+            return
+        }
+        stressJob?.cancel()
+        val specs = GpuStressTestSuite.defaultMatrixSpecs()
+        val initialResults = specs.map { StressStageResult(it) }
+        _uiState.update {
+            it.copy(
+                activeDialog = EditorDialogType.STRESS_VALIDATION,
+                stressState = it.stressState.copy(
+                    status = StressRunStatus.RUNNING_MATRIX,
+                    results = initialResults,
+                    totalStages = specs.size,
+                    stageIndex = 0,
+                    activeStageId = specs.first().id,
+                    activeStageLabel = specs.first().label,
+                    stageElapsedSec = 0f,
+                    stageTotalSec = (specs.first().warmupSec + specs.first().measureSec).toFloat(),
+                    isWarmingUp = true,
+                ),
+                statusMessage = "GPU Stress Matrix started (${specs.size} tests)",
+            )
+        }
+
+        stressJob = viewModelScope.launch {
+            val workingResults = initialResults.toMutableList()
+            try {
+                specs.forEachIndexed { idx, spec ->
+                    val result = runSingleStressStage(view, idx, specs.size, spec)
+                    workingResults[idx] = result
+                    _uiState.update { st ->
+                        st.copy(stressState = st.stressState.copy(results = workingResults.toList()))
+                    }
+                }
+                view.runOnGlThread { AstaNativeBridge.nativeSetPlaying(false) }
+                _uiState.update { st ->
+                    st.copy(
+                        isPlaying = false,
+                        stressState = st.stressState.copy(
+                            status = StressRunStatus.COMPLETED,
+                            activeStageId = null,
+                            activeStageLabel = "Completed",
+                            stageIndex = specs.size,
+                            isWarmingUp = false,
+                        ),
+                        statusMessage = "GPU Stress Matrix completed — exporting comparative report",
+                    )
+                }
+                exportStressReport()
+            } catch (_: CancellationException) {
+                view.runOnGlThread { AstaNativeBridge.nativeSetPlaying(false) }
+                _uiState.update { st ->
+                    st.copy(
+                        isPlaying = false,
+                        stressState = st.stressState.copy(
+                            status = StressRunStatus.CANCELLED,
+                            activeStageId = null,
+                            activeStageLabel = "Cancelled",
+                            isWarmingUp = false,
+                        ),
+                        statusMessage = "GPU Stress Matrix cancelled (captured results preserved)",
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun runSingleStressStage(
+        view: AstaGLTextureView,
+        index: Int,
+        total: Int,
+        spec: StressStageSpec,
+    ): StressStageResult {
+        val sceneName = if (spec.kind == StressStageKind.VALIDATION_PBR) {
+            "GraphicsValidationScene"
+        } else {
+            "Stress_${spec.meshCount}"
+        }
+        _uiState.update { st ->
+            st.copy(
+                currentSceneName = sceneName,
+                shadowQuality = spec.shadowQuality,
+                isPlaying = spec.animatePlay,
+                stressState = st.stressState.copy(
+                    stageIndex = index,
+                    totalStages = total,
+                    activeStageId = spec.id,
+                    activeStageLabel = spec.label,
+                    stageElapsedSec = 0f,
+                    stageTotalSec = (spec.warmupSec + spec.measureSec).toFloat(),
+                    isWarmingUp = true,
+                ),
+            )
+        }
+        view.runOnGlThread(syncAfter = false) {
+            if (spec.kind == StressStageKind.VALIDATION_PBR) {
+                AstaNativeBridge.nativeLoadValidationScene()
+            } else {
+                AstaNativeBridge.nativeLoadStressTestScene(spec.meshCount)
+            }
+            AstaNativeBridge.nativeSetShadowQuality(spec.shadowQuality.resolution)
+            AstaNativeBridge.nativeSetPlaying(spec.animatePlay)
+        }
+
+        val startTimeMs = System.currentTimeMillis()
+        val warmupMs = spec.warmupSec * 1000L
+        while (System.currentTimeMillis() - startTimeMs < warmupMs) {
+            val elapsed = (System.currentTimeMillis() - startTimeMs) / 1000f
+            _uiState.update { st ->
+                st.copy(stressState = st.stressState.copy(stageElapsedSec = elapsed, isWarmingUp = true))
+            }
+            delay(200L)
+        }
+
+        val (javaStart, nativeStart) = readHeapMb()
+        val startSnap = AstaNativeBridge.readTelemetrySnapshot()
+        val eglStart = view.getEglErrorCount()
+
+        var fpsSum = 0.0
+        var frameMsSum = 0.0
+        var minFps = Float.POSITIVE_INFINITY
+        var peakFps = 0f
+        var samples = 0
+        var lastSnap = startSnap
+
+        val measureStartMs = System.currentTimeMillis()
+        val measureMs = spec.measureSec * 1000L
+        try {
+            while (System.currentTimeMillis() - measureStartMs < measureMs) {
+                val snap = AstaNativeBridge.readTelemetrySnapshot()
+                lastSnap = snap
+                if (snap.fps > 0f && snap.fps.isFinite()) {
+                    fpsSum += snap.fps.toDouble()
+                    frameMsSum += snap.frameTimeMs.toDouble()
+                    if (snap.fps < minFps) minFps = snap.fps
+                    if (snap.fps > peakFps) peakFps = snap.fps
+                    samples++
+                }
+                val totalElapsed = spec.warmupSec + (System.currentTimeMillis() - measureStartMs) / 1000f
+                _uiState.update { st ->
+                    st.copy(
+                        telemetry = snap,
+                        stressState = st.stressState.copy(stageElapsedSec = totalElapsed, isWarmingUp = false),
+                    )
+                }
+                delay(200L)
+            }
+        } catch (ce: CancellationException) {
+            if (samples > 0) {
+                val (javaEnd, nativeEnd) = readHeapMb()
+                val partial = StressStageResult(
+                    spec = spec,
+                    measured = true,
+                    partial = true,
+                    avgFps = (fpsSum / samples).toFloat(),
+                    minFps = if (minFps.isFinite()) minFps else 0f,
+                    peakFps = peakFps,
+                    avgFrameTimeMs = (frameMsSum / samples).toFloat(),
+                    sampleCount = samples,
+                    durationSec = (System.currentTimeMillis() - measureStartMs) / 1000f,
+                    drawCalls = lastSnap.drawCalls,
+                    triangles = lastSnap.triangles,
+                    lightCount = lastSnap.lightCount,
+                    javaHeapStartMb = javaStart,
+                    javaHeapEndMb = javaEnd,
+                    nativeHeapStartMb = nativeStart,
+                    nativeHeapEndMb = nativeEnd,
+                    glErrorDelta = (lastSnap.glErrorCount - startSnap.glErrorCount).coerceAtLeast(0),
+                    eglErrorDelta = (view.getEglErrorCount() - eglStart).coerceAtLeast(0),
+                )
+                _uiState.update { st ->
+                    val updated = st.stressState.results.map { if (it.spec.id == spec.id) partial else it }
+                    st.copy(stressState = st.stressState.copy(results = updated))
+                }
+            }
+            throw ce
+        }
+
+        val (javaEnd, nativeEnd) = readHeapMb()
+        return StressStageResult(
+            spec = spec,
+            measured = samples > 0,
+            partial = false,
+            avgFps = if (samples > 0) (fpsSum / samples).toFloat() else 0f,
+            minFps = if (samples > 0 && minFps.isFinite()) minFps else 0f,
+            peakFps = if (samples > 0) peakFps else 0f,
+            avgFrameTimeMs = if (samples > 0) (frameMsSum / samples).toFloat() else 0f,
+            sampleCount = samples,
+            durationSec = (System.currentTimeMillis() - measureStartMs) / 1000f,
+            drawCalls = lastSnap.drawCalls,
+            triangles = lastSnap.triangles,
+            lightCount = lastSnap.lightCount,
+            javaHeapStartMb = javaStart,
+            javaHeapEndMb = javaEnd,
+            nativeHeapStartMb = nativeStart,
+            nativeHeapEndMb = nativeEnd,
+            glErrorDelta = (lastSnap.glErrorCount - startSnap.glErrorCount).coerceAtLeast(0),
+            eglErrorDelta = (view.getEglErrorCount() - eglStart).coerceAtLeast(0),
+        )
+    }
+
+    fun startSoakTest(
+        meshCount: Int = 500,
+        shadowQuality: ShadowQuality = ShadowQuality.MEDIUM,
+        durationSec: Int = GpuStressTestSuite.SOAK_DURATION_SEC,
+    ) {
+        val view = glView
+        if (view == null || !AstaNativeBridge.isLoaded()) {
+            setStatus("Soak test blocked: GPU viewport not initialized yet")
+            return
+        }
+        stressJob?.cancel()
+        _uiState.update { st ->
+            st.copy(
+                activeDialog = EditorDialogType.STRESS_VALIDATION,
+                currentSceneName = "Soak_${meshCount}",
+                shadowQuality = shadowQuality,
+                isPlaying = true,
+                stressState = st.stressState.copy(
+                    status = StressRunStatus.RUNNING_SOAK,
+                    activeStageId = "soak_10m",
+                    activeStageLabel = "10-Min Soak ($meshCount obj · ${shadowQuality.resolution}px)",
+                    soakCheckpoints = emptyList(),
+                    soakTargetSec = durationSec,
+                    soakElapsedSec = 0,
+                    soakMeshCount = meshCount,
+                    soakShadowQuality = shadowQuality,
+                    isWarmingUp = true,
+                ),
+                statusMessage = "10-minute thermal & memory soak test started",
+            )
+        }
+
+        stressJob = viewModelScope.launch {
+            view.runOnGlThread(syncAfter = false) {
+                AstaNativeBridge.nativeLoadStressTestScene(meshCount)
+                AstaNativeBridge.nativeSetShadowQuality(shadowQuality.resolution)
+                AstaNativeBridge.nativeSetPlaying(true)
+            }
+            val checkpoints = mutableListOf<SoakCheckpoint>()
+            var winFpsSum = 0.0
+            var winFrameMsSum = 0.0
+            var winMinFps = Float.POSITIVE_INFINITY
+            var winSamples = 0
+            var lastSnap = AstaNativeBridge.readTelemetrySnapshot()
+            var nextCheckpointSec = GpuStressTestSuite.SOAK_CHECKPOINT_INTERVAL_SEC
+
+            try {
+                delay(3000L) // Warm-up before baseline heap snapshot
+                val (startJava, startNative) = readHeapMb()
+                _uiState.update { st ->
+                    st.copy(
+                        stressState = st.stressState.copy(
+                            soakStartJavaMb = startJava,
+                            soakStartNativeMb = startNative,
+                            isWarmingUp = false,
+                        )
+                    )
+                }
+
+                val soakStartMs = System.currentTimeMillis()
+                while (true) {
+                    val elapsedSec = ((System.currentTimeMillis() - soakStartMs) / 1000L).toInt()
+                    val snap = AstaNativeBridge.readTelemetrySnapshot()
+                    lastSnap = snap
+                    if (snap.fps > 0f && snap.fps.isFinite()) {
+                        winFpsSum += snap.fps.toDouble()
+                        winFrameMsSum += snap.frameTimeMs.toDouble()
+                        if (snap.fps < winMinFps) winMinFps = snap.fps
+                        winSamples++
+                    }
+
+                    if (elapsedSec >= nextCheckpointSec || elapsedSec >= durationSec) {
+                        if (winSamples > 0) {
+                            val (jMb, nMb) = readHeapMb()
+                            checkpoints.add(
+                                SoakCheckpoint(
+                                    elapsedSec = elapsedSec.coerceAtMost(durationSec),
+                                    avgFpsWindow = (winFpsSum / winSamples).toFloat(),
+                                    minFpsWindow = if (winMinFps.isFinite()) winMinFps else 0f,
+                                    avgFrameTimeMsWindow = (winFrameMsSum / winSamples).toFloat(),
+                                    javaHeapMb = jMb,
+                                    nativeHeapMb = nMb,
+                                    glErrorTotal = lastSnap.glErrorCount,
+                                    eglErrorTotal = view.getEglErrorCount(),
+                                )
+                            )
+                            winFpsSum = 0.0
+                            winFrameMsSum = 0.0
+                            winMinFps = Float.POSITIVE_INFINITY
+                            winSamples = 0
+                        }
+                        nextCheckpointSec += GpuStressTestSuite.SOAK_CHECKPOINT_INTERVAL_SEC
+                    }
+
+                    _uiState.update { st ->
+                        st.copy(
+                            telemetry = snap,
+                            stressState = st.stressState.copy(
+                                soakElapsedSec = elapsedSec.coerceAtMost(durationSec),
+                                soakCheckpoints = checkpoints.toList(),
+                            ),
+                        )
+                    }
+
+                    if (elapsedSec >= durationSec) break
+                    delay(200L)
+                }
+
+                view.runOnGlThread { AstaNativeBridge.nativeSetPlaying(false) }
+                _uiState.update { st ->
+                    st.copy(
+                        isPlaying = false,
+                        stressState = st.stressState.copy(
+                            status = StressRunStatus.COMPLETED,
+                            activeStageId = null,
+                            activeStageLabel = "Soak Completed",
+                            soakCheckpoints = checkpoints.toList(),
+                        ),
+                        statusMessage = "10-min soak completed — exporting report",
+                    )
+                }
+                exportStressReport()
+            } catch (_: CancellationException) {
+                if (winSamples > 0) {
+                    val (jMb, nMb) = readHeapMb()
+                    checkpoints.add(
+                        SoakCheckpoint(
+                            elapsedSec = _uiState.value.stressState.soakElapsedSec,
+                            avgFpsWindow = (winFpsSum / winSamples).toFloat(),
+                            minFpsWindow = if (winMinFps.isFinite()) winMinFps else 0f,
+                            avgFrameTimeMsWindow = (winFrameMsSum / winSamples).toFloat(),
+                            javaHeapMb = jMb,
+                            nativeHeapMb = nMb,
+                            glErrorTotal = lastSnap.glErrorCount,
+                            eglErrorTotal = view.getEglErrorCount(),
+                        )
+                    )
+                }
+                view.runOnGlThread { AstaNativeBridge.nativeSetPlaying(false) }
+                _uiState.update { st ->
+                    st.copy(
+                        isPlaying = false,
+                        stressState = st.stressState.copy(
+                            status = StressRunStatus.CANCELLED,
+                            activeStageId = null,
+                            activeStageLabel = "Soak Stopped",
+                            soakCheckpoints = checkpoints.toList(),
+                            isWarmingUp = false,
+                        ),
+                        statusMessage = "Soak test stopped (checkpoints preserved)",
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopStressValidation() {
+        stressJob?.cancel()
+        stressJob = null
+    }
+
+    fun exportStressReport() {
+        val r = repo ?: run {
+            setStatus("Storage repository unavailable — stress report not saved")
+            return
+        }
+        val stateSnapshot = _uiState.value
+        val deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})"
+        val report = GpuStressTestSuite.buildComparativeReport(
+            state = stateSnapshot.stressState,
+            telemetry = stateSnapshot.telemetry,
+            deviceLabel = deviceLabel,
+        )
+        val fileName = "asta_gpu_stress_${System.currentTimeMillis()}.md"
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = r.savePerformanceReport(fileName, report)
+            withContext(Dispatchers.Main) {
+                if (saved != null) {
+                    _uiState.update { st ->
+                        st.copy(
+                            stressState = st.stressState.copy(lastReportPath = saved.absolutePath),
+                            statusMessage = "Stress report saved: Assets/Reports/${saved.name}",
+                        )
+                    }
+                    refreshAssets()
+                } else {
+                    setStatus("Failed to save GPU stress report")
+                }
+            }
+        }
+    }
+
     fun openDialog(type: EditorDialogType) = _uiState.update { it.copy(activeDialog = type) }
     fun closeDialog() = _uiState.update { it.copy(activeDialog = EditorDialogType.NONE) }
+
+    override fun onCleared() {
+        super.onCleared()
+        stressJob?.cancel()
+    }
 }

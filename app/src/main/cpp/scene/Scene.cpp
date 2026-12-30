@@ -198,6 +198,116 @@ void Scene::BuildGraphicsValidationScene() {
     m_selectedEntityId = firstSelectId;
 }
 
+void Scene::BuildStressTestScene(i32 targetMeshCount) {
+    Clear();
+    const i32 count = Clamp(targetMeshCount, 1, 1500);
+
+    const u32 envGroup = CreateEntity("Stress_Env", EntityType::Group, 0);
+    const u32 floorId = CreateEntity("Stress_Floor", EntityType::Plane, envGroup);
+    if (Entity* floor = FindEntity(floorId)) {
+        const f32 floorScale = Clamp(static_cast<f32>(std::sqrt(static_cast<f32>(count))) * 0.24f, 1.4f, 6.0f);
+        floor->transform.position = {0.0f, 0.0f, 0.0f};
+        floor->transform.scale = {floorScale, 1.0f, floorScale};
+        floor->materialId = 3; // M_FloorGrid
+        floor->castShadows = false;
+        floor->receiveShadows = true;
+    }
+
+    const u32 actorsGroup = CreateEntity("Stress_Actors", EntityType::Group, 0);
+    m_entities.reserve(static_cast<size_t>(count) + 12);
+
+    const i32 cols = std::max(1, static_cast<i32>(std::ceil(std::sqrt(static_cast<f32>(count)))));
+    const i32 rows = std::max(1, (count + cols - 1) / cols);
+    const f32 spacing = 2.05f;
+    const f32 halfW = static_cast<f32>(cols - 1) * spacing * 0.5f;
+    const f32 halfD = static_cast<f32>(rows - 1) * spacing * 0.5f;
+
+    const EntityType types[4] = {
+        EntityType::Cube, EntityType::Sphere, EntityType::Cylinder, EntityType::Cone
+    };
+    // Mix matte, slate, emissive, brushed steel, gold alloy, and normal-mapped brick (id 7)
+    const u32 mats[6] = {1, 2, 4, 5, 6, 7};
+
+    u32 firstMeshId = 0;
+    for (i32 i = 0; i < count; ++i) {
+        const i32 col = i % cols;
+        const i32 row = i / cols;
+        const f32 x = static_cast<f32>(col) * spacing - halfW;
+        const f32 z = static_cast<f32>(row) * spacing - halfD;
+        const EntityType t = types[i % 4];
+        const u32 id = CreateEntity("StressObj_" + std::to_string(i + 1), t, actorsGroup);
+        if (Entity* e = FindEntity(id)) {
+            e->transform.position = {x, 0.72f, z};
+            e->transform.scale = {0.72f, 0.72f, 0.72f};
+            e->transform.rotationDeg = {0.0f, static_cast<f32>((i * 23) % 360), 0.0f};
+            e->materialId = mats[i % 6];
+            e->castShadows = true;
+            e->receiveShadows = true;
+            // Animate ~20% of objects during soak/play stress runs
+            if ((i % 5) == 0) {
+                e->autoRotate = true;
+                e->autoRotateSpeedDegPerSec = {0.0f, 18.0f + static_cast<f32>(i % 4) * 7.0f, 0.0f};
+            }
+            if (i == 0) firstMeshId = id;
+        }
+    }
+
+    // Saturate all supported shader lights: 1 Directional + 4 Point + 2 Spot
+    const u32 lightGroup = CreateEntity("Stress_Lights", EntityType::Group, 0);
+    const u32 dirId = CreateEntity("Sun_KeyLight", EntityType::DirectionalLight, lightGroup);
+    if (Entity* d = FindEntity(dirId)) {
+        d->transform.position = {6.0f, 10.0f, 6.0f};
+        d->transform.rotationDeg = {-50.0f, 36.0f, 0.0f};
+        d->light.color = {1.0f, 0.96f, 0.90f};
+        d->light.intensity = 2.4f;
+        d->light.castShadows = true;
+    }
+
+    const f32 lightRadius = std::max(halfW, halfD) * 0.65f + 2.0f;
+    const Vec3 ptColors[4] = {
+        {1.0f, 0.60f, 0.25f},
+        {0.25f, 0.72f, 1.0f},
+        {0.95f, 0.35f, 0.70f},
+        {0.30f, 0.95f, 0.58f},
+    };
+    const f32 ptOffsets[4][2] = {
+        {-1.0f, -1.0f}, {1.0f, -1.0f}, {-1.0f, 1.0f}, {1.0f, 1.0f}
+    };
+    for (i32 i = 0; i < 4; ++i) {
+        const u32 pid = CreateEntity("Stress_PointLight_" + std::to_string(i + 1), EntityType::PointLight, lightGroup);
+        if (Entity* p = FindEntity(pid)) {
+            p->transform.position = {ptOffsets[i][0] * lightRadius, 3.2f, ptOffsets[i][1] * lightRadius};
+            p->light.color = ptColors[i];
+            p->light.intensity = 10.0f;
+            p->light.range = lightRadius * 2.4f;
+        }
+    }
+
+    const u32 sp1 = CreateEntity("Stress_SpotLight_1", EntityType::SpotLight, lightGroup);
+    if (Entity* s = FindEntity(sp1)) {
+        s->transform.position = {-lightRadius * 0.8f, 6.0f, -lightRadius * 0.8f};
+        s->transform.rotationDeg = {-45.0f, 135.0f, 0.0f};
+        s->light.color = {0.42f, 0.82f, 1.0f};
+        s->light.intensity = 14.0f;
+        s->light.range = lightRadius * 3.0f;
+        s->light.innerConeDeg = 18.0f;
+        s->light.outerConeDeg = 42.0f;
+    }
+
+    const u32 sp2 = CreateEntity("Stress_SpotLight_2", EntityType::SpotLight, lightGroup);
+    if (Entity* s = FindEntity(sp2)) {
+        s->transform.position = {lightRadius * 0.8f, 6.0f, lightRadius * 0.8f};
+        s->transform.rotationDeg = {-45.0f, -45.0f, 0.0f};
+        s->light.color = {1.0f, 0.56f, 0.34f};
+        s->light.intensity = 14.0f;
+        s->light.range = lightRadius * 3.0f;
+        s->light.innerConeDeg = 18.0f;
+        s->light.outerConeDeg = 42.0f;
+    }
+
+    m_selectedEntityId = firstMeshId;
+}
+
 void Scene::Clear() {
     m_entities.clear();
     m_playSnapshot.clear();

@@ -175,6 +175,7 @@ enum class EditorDialogType {
     BUILD_REPORT,
     PERF_MONITOR,
     DIAGNOSTICS,
+    STRESS_VALIDATION,
     HELP,
 }
 
@@ -215,6 +216,7 @@ data class EditorUiState(
     val buildReportText: String = "",
     val diagnosticsText: String = "",
     val perfStats: PerformanceStatsUi = PerformanceStatsUi(),
+    val stressState: StressValidationState = StressValidationState(),
     val gles3Supported: Boolean = true,
 ) {
     val selectedEntity: SceneEntityUi?

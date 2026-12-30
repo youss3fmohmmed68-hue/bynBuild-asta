@@ -15,6 +15,7 @@ public:
 
     void BuildDefaultEditorScene();
     void BuildGraphicsValidationScene();
+    void BuildStressTestScene(i32 targetMeshCount);
     void Clear();
 
     void Update(f32 deltaTime, bool isPlaying);

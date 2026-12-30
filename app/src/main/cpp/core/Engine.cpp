@@ -1,5 +1,6 @@
 #include "core/Engine.h"
 #include "core/Log.h"
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 
@@ -330,6 +331,22 @@ void Engine::LoadValidationScene() {
     m_scene.BuildGraphicsValidationScene();
     m_camera.Reset();
     m_camera.FocusOn({0.0f, 0.85f, -0.35f}, 11.2f);
+}
+
+void Engine::LoadStressTestScene(i32 meshCount) {
+    m_isPlaying = false;
+    m_materials.BuildDefaults();
+    const u32 normMatId = m_materials.CreateMaterial("M_ValidationBrick", {0.72f, 0.74f, 0.78f}, 0.25f, 0.45f);
+    if (MaterialAsset* nm = m_materials.Find(normMatId)) {
+        nm->normalTextureId = m_renderer.GetValidationNormalTextureId();
+        nm->normalStrength = 1.6f;
+        nm->uvTiling = 2.0f;
+    }
+    m_scene.BuildStressTestScene(meshCount);
+    const i32 safeCount = Clamp(meshCount, 1, 1500);
+    const f32 dist = Clamp(std::sqrt(static_cast<f32>(safeCount)) * 2.15f + 6.0f, 10.0f, 32.0f);
+    m_camera.Reset();
+    m_camera.FocusOn({0.0f, 0.6f, 0.0f}, dist);
 }
 
 void Engine::ClearScene() {

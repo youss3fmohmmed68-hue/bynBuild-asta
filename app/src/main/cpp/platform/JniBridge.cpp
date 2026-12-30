@@ -358,6 +358,11 @@ Java_com_example_engine_AstaNativeBridge_nativeLoadValidationScene(JNIEnv*, jobj
 }
 
 JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeLoadStressTestScene(JNIEnv*, jobject, jint meshCount) {
+    if (auto engine = AcquireEngine()) engine->LoadStressTestScene(static_cast<asta::i32>(meshCount));
+}
+
+JNIEXPORT void JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeClearScene(JNIEnv*, jobject) {
     if (auto engine = AcquireEngine()) engine->ClearScene();
 }

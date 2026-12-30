@@ -11,6 +11,7 @@ import com.example.engine.EditorDialogType
 import com.example.engine.EditorUiState
 import com.example.engine.EngineTelemetrySnapshot
 import com.example.engine.EntityType
+import com.example.engine.GpuStressTestSuite
 import com.example.engine.MaterialUi
 import com.example.engine.PerformanceTracker
 import com.example.engine.ProjectionMode
@@ -18,6 +19,10 @@ import com.example.engine.RenderMode
 import com.example.engine.SceneEntityUi
 import com.example.engine.SceneSerializer
 import com.example.engine.ShadowQuality
+import com.example.engine.SoakCheckpoint
+import com.example.engine.StressRunStatus
+import com.example.engine.StressStageResult
+import com.example.engine.StressValidationState
 import com.example.engine.TransformTool
 import com.example.engine.Vec3Data
 import com.example.ui.EditorViewModel
@@ -339,5 +344,90 @@ class AstaEngineValidationTest {
         assertFalse(vm.uiState.value.isPlaying)
         vm.resetPerformanceStats()
         assertEquals(0, vm.uiState.value.perfStats.sampleCount)
+    }
+
+    @Test
+    fun `gpu stress suite covers required matrix stays honest and computes soak drop`() {
+        val specs = GpuStressTestSuite.defaultMatrixSpecs()
+        assertEquals(7, specs.size)
+        val meshCounts = specs.map { it.meshCount }.toSet()
+        assertTrue(meshCounts.containsAll(setOf(100, 500, 1000)))
+        val shadows = specs.map { it.shadowQuality }.toSet()
+        assertTrue(shadows.containsAll(setOf(ShadowQuality.LOW, ShadowQuality.MEDIUM, ShadowQuality.HIGH)))
+        assertTrue(specs.any { it.id == "pbr_multi" })
+
+        val emptyReport = GpuStressTestSuite.buildComparativeReport(
+            StressValidationState(),
+            EngineTelemetrySnapshot(),
+            "Galaxy Tab A9+ (Test)",
+        )
+        assertTrue(emptyReport.contains("NOT MEASURED"))
+        assertTrue(emptyReport.contains("no soak checkpoints captured yet"))
+
+        val measuredResults = specs.mapIndexed { idx, spec ->
+            if (idx == 0) {
+                StressStageResult(
+                    spec = spec,
+                    measured = true,
+                    partial = false,
+                    avgFps = 120f,
+                    minFps = 95f,
+                    peakFps = 138f,
+                    avgFrameTimeMs = 8.33f,
+                    sampleCount = 60,
+                    durationSec = 12f,
+                    drawCalls = 109,
+                    triangles = 42000,
+                    lightCount = 7,
+                    javaHeapStartMb = 40f,
+                    javaHeapEndMb = 44.5f,
+                    nativeHeapStartMb = 18f,
+                    nativeHeapEndMb = 20f,
+                    glErrorDelta = 0,
+                    eglErrorDelta = 0,
+                )
+            } else {
+                StressStageResult(spec = spec)
+            }
+        }
+        val soakState = StressValidationState(
+            status = StressRunStatus.CANCELLED,
+            results = measuredResults,
+            soakTargetSec = 600,
+            soakElapsedSec = 180,
+            soakStartJavaMb = 40f,
+            soakStartNativeMb = 20f,
+            soakCheckpoints = listOf(
+                SoakCheckpoint(60, 100f, 82f, 10.0f, 41f, 20.5f, 0, 0),
+                SoakCheckpoint(180, 80f, 65f, 12.5f, 46f, 23.0f, 0, 0),
+            ),
+        )
+        assertEquals(20f, GpuStressTestSuite.computeFpsDropPercent(100f, 80f)!!, 0.01f)
+        assertNull(GpuStressTestSuite.computeFpsDropPercent(0f, 80f))
+
+        val report = GpuStressTestSuite.buildComparativeReport(
+            soakState,
+            EngineTelemetrySnapshot(gpuRenderer = "Adreno 619", glVersion = "OpenGL ES 3.2"),
+            "Galaxy Tab A9+",
+        )
+        assertTrue(report.contains("Adreno 619"))
+        assertTrue(report.contains("120.0"))
+        assertTrue(report.contains("+4.5"))
+        assertTrue(report.contains("+20.0% throttling drop"))
+        assertTrue(report.contains("PARTIAL (180s / 600s)"))
+        assertTrue(report.contains("NOT MEASURED")) // remaining 6 stages
+    }
+
+    @Test
+    fun `editor view model guards stress and soak runners before native init`() {
+        val vm = EditorViewModel()
+        vm.openDialog(EditorDialogType.STRESS_VALIDATION)
+        assertEquals(EditorDialogType.STRESS_VALIDATION, vm.uiState.value.activeDialog)
+        vm.startStressMatrix()
+        assertFalse(vm.uiState.value.stressState.isRunning)
+        assertTrue(vm.uiState.value.statusMessage.contains("blocked"))
+        vm.startSoakTest()
+        assertFalse(vm.uiState.value.stressState.isRunning)
+        assertTrue(vm.uiState.value.statusMessage.contains("blocked"))
     }
 }

@@ -81,6 +81,7 @@ object AstaNativeBridge {
 
     external fun nativeResetDefaultScene()
     external fun nativeLoadValidationScene()
+    external fun nativeLoadStressTestScene(meshCount: Int)
     external fun nativeClearScene()
 
     external fun nativeGetTelemetry(): FloatArray
