@@ -1,0 +1,128 @@
+package com.example
+
+import android.app.ActivityManager
+import android.content.Context
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.engine.AstaGLTextureView
+import com.example.engine.AstaNativeBridge
+import com.example.engine.ContentBrowserRepository
+import com.example.ui.EditorViewModel
+import com.example.ui.editor.AstaEditorScreen
+import com.example.ui.theme.AstaEngineTheme
+import kotlinx.coroutines.delay
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: EditorViewModel by viewModels()
+    private var glViewportView: AstaGLTextureView? = null
+    private lateinit var contentRepo: ContentBrowserRepository
+    private var supportsGles3: Boolean = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
+
+        contentRepo = ContentBrowserRepository(applicationContext)
+        supportsGles3 = detectOpenGlEs3Support()
+        viewModel.setGles3Supported(supportsGles3)
+
+        if (supportsGles3) {
+            glViewportView = AstaGLTextureView(this)
+        }
+        viewModel.attachEnvironment(contentRepo, glViewportView)
+
+        setContent {
+            AstaEngineTheme {
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+                // Zero-permission SAF document importer for PNG/JPG textures, OBJ models, audio, and scenes
+                val fileImporter = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri: Uri? ->
+                    if (uri != null) {
+                        val displayName = resolveDisplayName(uri)
+                        viewModel.importExternalFile(uri, displayName)
+                    }
+                }
+
+                // Poll native C++ telemetry cleanly while STARTED
+                LaunchedEffect(supportsGles3) {
+                    if (!supportsGles3) return@LaunchedEffect
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        delay(500L)
+                        while (true) {
+                            if (AstaNativeBridge.isLoaded()) {
+                                viewModel.refreshTelemetry()
+                            }
+                            delay(200L)
+                        }
+                    }
+                }
+
+                AstaEditorScreen(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    glViewportView = glViewportView,
+                    onImportFile = {
+                        fileImporter.launch(arrayOf("*/*"))
+                    },
+                )
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        glViewportView?.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        glViewportView?.onResume()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        glViewportView?.release()
+        if (isFinishing && supportsGles3 && AstaNativeBridge.isLoaded()) {
+            AstaNativeBridge.clearCachedInfo()
+            AstaNativeBridge.nativeOnDestroy()
+        }
+        glViewportView = null
+    }
+
+    private fun resolveDisplayName(uri: Uri): String {
+        runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val name = cursor.getString(0)
+                    if (!name.isNullOrBlank()) return name
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "imported_file"
+    }
+
+    private fun detectOpenGlEs3Support(): Boolean {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+        return am.deviceConfigurationInfo.reqGlEsVersion >= 0x30000
+    }
+}

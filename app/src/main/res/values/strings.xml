@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">ASTA ENGINE</string>
+    <string name="engine_subtitle">Phase 1 · OpenGL ES 3.0</string>
+    <string name="mode_camera_orbit">Camera Orbit</string>
+    <string name="mode_object_rotate">Rotate Cube</string>
+    <string name="action_reset_view">Reset View</string>
+    <string name="action_toggle_stats">Telemetry</string>
+    <string name="action_toggle_controls">Engine Panel</string>
+    <string name="action_auto_rotate">Auto Spin</string>
+    <string name="action_grid">Grid</string>
+    <string name="action_axes">Axes</string>
+    <string name="render_mode_solid">Solid</string>
+    <string name="render_mode_wireframe">Wireframe</string>
+    <string name="render_mode_hybrid">Shaded+Wire</string>
+    <string name="label_fps">FPS</string>
+    <string name="label_frame_ms">FRAME</string>
+    <string name="label_draw_calls">DRAWS</string>
+    <string name="label_triangles">TRIS</string>
+    <string name="label_camera">CAMERA</string>
+    <string name="label_object">CUBE</string>
+    <string name="label_renderer">GPU</string>
+    <string name="label_api">API</string>
+    <string name="label_controls_hint">Drag to orbit · Pinch to zoom</string>
+    <string name="label_controls_hint_object">Drag to rotate cube · Pinch to zoom</string>
+    <string name="label_unsupported_gles">OpenGL ES 3.0 is required to run ASTA ENGINE.</string>
+    <string name="cd_reset_view">Reset camera and cube orientation</string>
+    <string name="cd_toggle_panel">Toggle engine inspector panel</string>
+    <string name="cd_pause_resume">Pause or resume rendering loop</string>
+    <string name="cd_engine_logo">ASTA ENGINE logo</string>
+</resources>

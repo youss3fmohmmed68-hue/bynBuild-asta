@@ -1,0 +1,6 @@
+{
+  "name": "ASTA ENGINE",
+  "description": "Native C++ and OpenGL ES 3.0 3D game engine viewport for Android (Phase 1).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
