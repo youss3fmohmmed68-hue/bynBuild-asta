@@ -25,6 +25,11 @@ public:
     void Pan(f32 deltaX, f32 deltaY);
     void Zoom(f32 scaleFactor);
 
+    // Additive direct look-at override (used by VehicleCamera follow/hood modes)
+    void SetDirectLookAt(const Vec3& eye, const Vec3& target);
+    void ClearDirectLookAt();
+    bool HasDirectLookAt() const { return m_useDirectLookAt; }
+
     Vec3 GetPosition() const;
     Vec3 GetForward() const;
     Vec3 GetRight() const;
@@ -64,6 +69,9 @@ private:
     f32 m_aspect = 16.0f / 9.0f;
     f32 m_nearPlane = 0.1f;
     f32 m_farPlane = 150.0f;
+
+    bool m_useDirectLookAt = false;
+    Vec3 m_directEye{0.0f, 2.5f, 6.0f};
 
     Mat4 m_viewMatrix = Mat4::Identity();
     Mat4 m_projectionMatrix = Mat4::Identity();

@@ -162,6 +162,22 @@ Java_com_example_engine_AstaNativeBridge_nativeSetGizmosVisible(JNIEnv*, jobject
 }
 
 JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetFrustumCullingEnabled(JNIEnv*, jobject, jboolean enabled) {
+    if (auto engine = AcquireEngine()) engine->SetFrustumCullingEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetBatchingEnabled(JNIEnv*, jobject, jboolean enabled) {
+    if (auto engine = AcquireEngine()) engine->SetBatchingEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeReleaseUnusedAssets(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) return static_cast<jint>(engine->ReleaseUnusedAssets());
+    return 0;
+}
+
+JNIEXPORT void JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeFocusSelected(JNIEnv*, jobject) {
     if (auto engine = AcquireEngine()) engine->FocusSelectedEntity();
 }
@@ -273,6 +289,325 @@ Java_com_example_engine_AstaNativeBridge_nativeSetAmbientLighting(JNIEnv*, jobje
     if (auto engine = AcquireEngine()) engine->SetAmbientLighting({r, g, b}, intensity);
 }
 
+// ===================== Physics & World Systems (ASTA 0.4) =====================
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetEntityPhysics(
+    JNIEnv*, jobject, jint id,
+    jboolean enabled, jfloat mass, jboolean gravityEnabled,
+    jboolean isStatic, jboolean isKinematic, jboolean collisionEnabled, jint shape
+) {
+    if (auto engine = AcquireEngine()) {
+        asta::CollisionShape cShape = asta::CollisionShape::Box;
+        if (shape == 1) cShape = asta::CollisionShape::Sphere;
+        else if (shape == 2) cShape = asta::CollisionShape::AABB;
+        engine->SetEntityPhysics(
+            static_cast<asta::u32>(id),
+            enabled == JNI_TRUE,
+            mass,
+            gravityEnabled == JNI_TRUE,
+            isStatic == JNI_TRUE,
+            isKinematic == JNI_TRUE,
+            collisionEnabled == JNI_TRUE,
+            cShape
+        );
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeApplyPhysicsImpulse(JNIEnv*, jobject, jint id, jfloat ix, jfloat iy, jfloat iz) {
+    if (auto engine = AcquireEngine()) {
+        engine->ApplyPhysicsImpulse(static_cast<asta::u32>(id), {ix, iy, iz});
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeRaycastEntityDown(JNIEnv* env, jobject, jint id) {
+    if (auto engine = AcquireEngine()) {
+        return env->NewStringUTF(engine->RaycastEntityDown(static_cast<asta::u32>(id)).c_str());
+    }
+    return env->NewStringUTF("0|0|0|0|0|0|1|0|0|0");
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetPhysicsDebugVisible(JNIEnv*, jobject, jboolean visible) {
+    if (auto engine = AcquireEngine()) engine->SetPhysicsDebugVisible(visible == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetTerrainEnabled(JNIEnv*, jobject, jboolean enabled) {
+    if (auto engine = AcquireEngine()) engine->SetTerrainEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeLoadPhysicsValidationScene(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) engine->LoadPhysicsValidationScene();
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeRunPhysicsSelfTests(JNIEnv* env, jobject) {
+    if (auto engine = AcquireEngine()) {
+        return env->NewStringUTF(engine->RunPhysicsSelfTests().c_str());
+    }
+    return env->NewStringUTF("Engine not initialized.");
+}
+
+// ===================== Vehicle Physics & Driving Systems (ASTA 0.5) =====================
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeCreateVehicleActor(JNIEnv* env, jobject, jstring name, jint parentId) {
+    if (auto engine = AcquireEngine()) {
+        return static_cast<jint>(engine->CreateVehicleActor(
+            JStringToStd(env, name),
+            static_cast<asta::u32>(parentId)
+        ));
+    }
+    return 0;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeAttachVehicleWheels(JNIEnv*, jobject, jint id) {
+    if (auto engine = AcquireEngine()) {
+        return engine->AttachVehicleWheels(static_cast<asta::u32>(id)) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetEntityVehicle(
+    JNIEnv*, jobject, jint id,
+    jboolean enabled, jfloat mass, jfloat engineForce, jfloat brakeForce,
+    jfloat maxSteerAngleDeg, jfloat maxSpeedKmh, jint gearCount,
+    jfloat wheelRadius, jfloat suspensionStrength, jfloat suspensionDamping
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetEntityVehicle(
+            static_cast<asta::u32>(id),
+            enabled == JNI_TRUE,
+            mass,
+            engineForce,
+            brakeForce,
+            maxSteerAngleDeg,
+            maxSpeedKmh,
+            static_cast<asta::i32>(gearCount),
+            wheelRadius,
+            suspensionStrength,
+            suspensionDamping
+        );
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetVehicleTouchInput(
+    JNIEnv*, jobject, jfloat throttle, jfloat brakeOrReverse, jfloat steer, jboolean handbrake
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetVehicleTouchInput(throttle, brakeOrReverse, steer, handbrake == JNI_TRUE);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetVehicleKeyboardInput(
+    JNIEnv*, jobject, jboolean forward, jboolean backward, jboolean left, jboolean right, jboolean handbrake
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetVehicleKeyboardInput(
+            forward == JNI_TRUE,
+            backward == JNI_TRUE,
+            left == JNI_TRUE,
+            right == JNI_TRUE,
+            handbrake == JNI_TRUE
+        );
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeResetVehicle(JNIEnv*, jobject, jint id) {
+    if (auto engine = AcquireEngine()) {
+        return engine->ResetVehicle(static_cast<asta::u32>(id)) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetVehicleCameraMode(JNIEnv*, jobject, jint mode) {
+    if (auto engine = AcquireEngine()) {
+        asta::VehicleCameraMode camMode = asta::VehicleCameraMode::EditorOrbit;
+        if (mode == 1) camMode = asta::VehicleCameraMode::ThirdPersonFollow;
+        else if (mode == 2) camMode = asta::VehicleCameraMode::FirstPersonHood;
+        engine->SetVehicleCameraMode(camMode);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetVehicleCameraConfig(
+    JNIEnv*, jobject, jfloat distance, jfloat height, jfloat smoothness
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetVehicleCameraConfig(distance, height, smoothness);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetVehicleDebugVisible(JNIEnv*, jobject, jboolean visible) {
+    if (auto engine = AcquireEngine()) engine->SetVehicleDebugVisible(visible == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeLoadVehicleValidationScene(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) engine->LoadVehicleValidationScene();
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeRunVehicleSelfTests(JNIEnv* env, jobject) {
+    if (auto engine = AcquireEngine()) {
+        return env->NewStringUTF(engine->RunVehicleSelfTests().c_str());
+    }
+    return env->NewStringUTF("Engine not initialized.");
+}
+
+// ===================== Advanced Animation Systems (ASTA 0.6) =====================
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeCreateSkinnedCharacter(JNIEnv* env, jobject, jstring name, jint parentId) {
+    if (auto engine = AcquireEngine()) {
+        return static_cast<jint>(engine->CreateSkinnedCharacter(
+            JStringToStd(env, name),
+            static_cast<asta::u32>(parentId)
+        ));
+    }
+    return 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeImportSkeletalObjEntity(JNIEnv* env, jobject, jstring name, jstring objSource) {
+    if (auto engine = AcquireEngine()) {
+        return static_cast<jint>(engine->ImportSkeletalObjEntity(
+            JStringToStd(env, name),
+            JStringToStd(env, objSource)
+        ));
+    }
+    return 0;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetEntityAnimation(
+    JNIEnv*, jobject, jint id,
+    jboolean enabled, jint skeletonId, jint clipId, jint secondaryClipId,
+    jfloat blendWeight, jfloat playbackSpeed, jboolean playing, jboolean loop,
+    jboolean useStateMachine, jfloat stateSpeedParam, jboolean bindToVehicle
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetEntityAnimation(
+            static_cast<asta::u32>(id),
+            enabled == JNI_TRUE,
+            static_cast<asta::u32>(skeletonId),
+            static_cast<asta::u32>(clipId),
+            static_cast<asta::u32>(secondaryClipId),
+            blendWeight,
+            playbackSpeed,
+            playing == JNI_TRUE,
+            loop == JNI_TRUE,
+            useStateMachine == JNI_TRUE,
+            stateSpeedParam,
+            bindToVehicle == JNI_TRUE
+        );
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeTriggerEntityAnimationAction(JNIEnv*, jobject, jint id) {
+    if (auto engine = AcquireEngine()) {
+        engine->TriggerEntityAnimationAction(static_cast<asta::u32>(id));
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSeekEntityAnimation(JNIEnv*, jobject, jint id, jfloat timeSec) {
+    if (auto engine = AcquireEngine()) {
+        engine->SeekEntityAnimation(static_cast<asta::u32>(id), timeSec);
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeAddOrUpdateEntityKeyframe(JNIEnv*, jobject, jint id, jfloat timeSec, jint interpMode) {
+    if (auto engine = AcquireEngine()) {
+        return static_cast<jint>(engine->AddOrUpdateEntityKeyframe(
+            static_cast<asta::u32>(id),
+            timeSec,
+            static_cast<asta::i32>(interpMode)
+        ));
+    }
+    return 0;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeRemoveEntityKeyframe(JNIEnv*, jobject, jint id, jfloat timeSec) {
+    if (auto engine = AcquireEngine()) {
+        return engine->RemoveEntityKeyframe(static_cast<asta::u32>(id), timeSec) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeCreateCustomAnimationClip(JNIEnv* env, jobject, jstring pipeSerializedClip) {
+    if (auto engine = AcquireEngine()) {
+        return static_cast<jint>(engine->CreateCustomAnimationClip(JStringToStd(env, pipeSerializedClip)));
+    }
+    return 0;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetSkeletonDebugVisible(JNIEnv*, jobject, jboolean visible) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetSkeletonDebugVisible(visible == JNI_TRUE);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeLoadAnimationValidationScene(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) {
+        engine->LoadAnimationValidationScene();
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeRunAnimationSelfTests(JNIEnv* env, jobject) {
+    if (auto engine = AcquireEngine()) {
+        return env->NewStringUTF(engine->RunAnimationSelfTests().c_str());
+    }
+    return env->NewStringUTF("Engine not initialized.");
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeGetAnimClipsState(JNIEnv* env, jobject) {
+    if (auto engine = AcquireEngine()) {
+        return env->NewStringUTF(engine->GetAnimClipsStateString().c_str());
+    }
+    return env->NewStringUTF("");
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeGetSkeletonState(JNIEnv* env, jobject, jint skeletonId) {
+    if (auto engine = AcquireEngine()) {
+        return env->NewStringUTF(engine->GetSkeletonStateString(static_cast<asta::u32>(skeletonId)).c_str());
+    }
+    return env->NewStringUTF("");
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeGetEntityKeyframes(JNIEnv* env, jobject, jint entityId) {
+    if (auto engine = AcquireEngine()) {
+        return env->NewStringUTF(engine->GetEntityKeyframesString(static_cast<asta::u32>(entityId)).c_str());
+    }
+    return env->NewStringUTF("");
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeGetAnimEvents(JNIEnv* env, jobject) {
+    if (auto engine = AcquireEngine()) {
+        return env->NewStringUTF(engine->GetAnimEventsString().c_str());
+    }
+    return env->NewStringUTF("");
+}
+
 // ===================== Material & Texture & OBJ =====================
 JNIEXPORT jint JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeCreateMaterial(
@@ -373,9 +708,18 @@ Java_com_example_engine_AstaNativeBridge_nativeClearScene(JNIEnv*, jobject) {
 // [12]=camYaw, [13]=camPitch, [14]=camDist,
 // [15]=posX, [16]=posY, [17]=posZ, [18]=rotX, [19]=rotY, [20]=rotZ, [21]=scaleX, [22]=scaleY, [23]=scaleZ
 // [24]=glErrorCount, [25]=lastGlError, [26]=activeTextureCount
+// ASTA 0.3: [27]=visibleObjects, [28]=culledObjects, [29]=batchCount, [30]=instancedObjects,
+// [31]=cpuFrameTimeMs, [32]=gpuFrameTimeMs (-1 if unsupported), [33]=gpuMemoryKb,
+// [34]=assetCacheHits, [35]=dirtyTransformUpdates
+// ASTA 0.4: [36]=physicsBodies, [37]=activePhysicsBodies, [38]=collisionCount,
+// [39]=physicsSubsteps, [40]=physicsStepMs, [41]=spatialCells, [42]=terrainEnabled
+// ASTA 0.5: [43]=vehicleCount, [44]=activeVehicleId, [45]=vehicleSpeedKmh, [46]=vehicleGear,
+// [47]=vehicleRpm, [48]=vehicleSteerDeg, [49]=vehicleGroundedWheels, [50]=vehicleCameraMode, [51]=vehicleStepMs
+// ASTA 0.6: [52]=animatedEntities, [53]=skinnedMeshes, [54]=animClipCount, [55]=animSkeletonCount,
+// [56]=activeAnimBones, [57]=animPlayheadSec, [58]=animDurationSec, [59]=animStateId, [60]=animBlendWeight, [61]=animStepMs
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeGetTelemetry(JNIEnv* env, jobject) {
-    constexpr jsize kFields = 27;
+    constexpr jsize kFields = 62;
     jfloat buf[kFields]{};
 
     if (auto engine = AcquireEngine()) {
@@ -407,6 +751,41 @@ Java_com_example_engine_AstaNativeBridge_nativeGetTelemetry(JNIEnv* env, jobject
         buf[24] = static_cast<jfloat>(engine->GetGlErrorCount());
         buf[25] = static_cast<jfloat>(engine->GetLastGlError());
         buf[26] = static_cast<jfloat>(engine->GetActiveTextureCount());
+        buf[27] = static_cast<jfloat>(t.stats.visibleObjects);
+        buf[28] = static_cast<jfloat>(t.stats.culledObjects);
+        buf[29] = static_cast<jfloat>(t.stats.batchCount);
+        buf[30] = static_cast<jfloat>(t.stats.instancedObjects);
+        buf[31] = t.stats.cpuFrameTimeMs;
+        buf[32] = t.stats.gpuFrameTimeMs;
+        buf[33] = static_cast<jfloat>(t.stats.gpuMemoryKb);
+        buf[34] = static_cast<jfloat>(t.stats.assetCacheHits);
+        buf[35] = static_cast<jfloat>(t.stats.dirtyTransformUpdates);
+        buf[36] = static_cast<jfloat>(t.stats.physicsBodies);
+        buf[37] = static_cast<jfloat>(t.stats.activePhysicsBodies);
+        buf[38] = static_cast<jfloat>(t.stats.collisionCount);
+        buf[39] = static_cast<jfloat>(t.stats.physicsSubsteps);
+        buf[40] = t.stats.physicsStepMs;
+        buf[41] = static_cast<jfloat>(t.stats.spatialCells);
+        buf[42] = t.stats.terrainEnabled ? 1.0f : 0.0f;
+        buf[43] = static_cast<jfloat>(t.stats.vehicleCount);
+        buf[44] = static_cast<jfloat>(t.stats.activeVehicleId);
+        buf[45] = t.stats.vehicleSpeedKmh;
+        buf[46] = static_cast<jfloat>(t.stats.vehicleGear);
+        buf[47] = t.stats.vehicleRpm;
+        buf[48] = t.stats.vehicleSteerDeg;
+        buf[49] = static_cast<jfloat>(t.stats.vehicleGroundedWheels);
+        buf[50] = static_cast<jfloat>(t.stats.vehicleCameraMode);
+        buf[51] = t.stats.vehicleStepMs;
+        buf[52] = static_cast<jfloat>(t.stats.animatedEntities);
+        buf[53] = static_cast<jfloat>(t.stats.skinnedMeshes);
+        buf[54] = static_cast<jfloat>(t.stats.animClipCount);
+        buf[55] = static_cast<jfloat>(t.stats.animSkeletonCount);
+        buf[56] = static_cast<jfloat>(t.stats.activeAnimBones);
+        buf[57] = t.stats.animPlayheadSec;
+        buf[58] = t.stats.animDurationSec;
+        buf[59] = static_cast<jfloat>(t.stats.animStateId);
+        buf[60] = t.stats.animBlendWeight;
+        buf[61] = t.stats.animStepMs;
     }
 
     jfloatArray arr = env->NewFloatArray(kFields);

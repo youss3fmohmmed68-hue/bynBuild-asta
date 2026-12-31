@@ -11,13 +11,18 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.engine.AnimClipUi
+import com.example.engine.AnimInterpModeUi
 import com.example.engine.AstaGLTextureView
 import com.example.engine.AstaNativeBridge
+import com.example.engine.BoneUi
 import com.example.engine.ContentBrowserRepository
+import com.example.engine.CustomAnimClipData
 import com.example.engine.EditorDialogType
 import com.example.engine.EditorUiState
 import com.example.engine.EntityType
 import com.example.engine.GpuStressTestSuite
+import com.example.engine.KeyframeUi
 import com.example.engine.MaterialUi
 import com.example.engine.PerformanceTracker
 import com.example.engine.ProjectionMode
@@ -33,6 +38,7 @@ import com.example.engine.StressStageResult
 import com.example.engine.StressStageSpec
 import com.example.engine.TransformTool
 import com.example.engine.Vec3Data
+import com.example.engine.VehicleCameraModeUi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,15 +59,43 @@ class EditorViewModel : ViewModel() {
     private var lastReportPath: String? = null
     private var stressJob: Job? = null
 
+    private val customClipsCache = linkedMapOf<String, CustomAnimClipData>()
+    private val entityCustomClipNames = linkedMapOf<Int, String>()
+
     fun attachEnvironment(repository: ContentBrowserRepository, viewportView: AstaGLTextureView?) {
         repo = repository
         glView = viewportView
         viewportView?.onSceneSync = { entities, materials, selectedId ->
             _uiState.update { state ->
+                val resolvedSel = if (selectedId > 0 || entities.isEmpty()) selectedId else state.selectedEntityId
                 state.copy(
                     entities = entities,
                     materials = materials,
-                    selectedEntityId = if (selectedId > 0 || entities.isEmpty()) selectedId else state.selectedEntityId,
+                    selectedEntityId = resolvedSel,
+                )
+            }
+        }
+        viewportView?.onAnimationStateSync = { clips, bones, keyframes, events ->
+            val st = _uiState.value
+            val sel = st.selectedEntity
+            if (sel != null && sel.animClipId > 7 && keyframes.isNotEmpty()) {
+                val clipMeta = clips.firstOrNull { it.id == sel.animClipId }
+                if (clipMeta != null) {
+                    customClipsCache[clipMeta.name] = CustomAnimClipData(
+                        name = clipMeta.name,
+                        durationSec = clipMeta.durationSec,
+                        loop = clipMeta.loop,
+                        keyframes = keyframes,
+                    )
+                    entityCustomClipNames[sel.id] = clipMeta.name
+                }
+            }
+            _uiState.update { state ->
+                state.copy(
+                    animClips = clips,
+                    skeletonBones = bones,
+                    entityKeyframes = keyframes,
+                    recentAnimEvents = events,
                 )
             }
         }
@@ -108,7 +142,8 @@ class EditorViewModel : ViewModel() {
             eglErrorCount = glView?.getEglErrorCount() ?: 0,
             lastReportPath = lastReportPath,
         )
-        _uiState.update { it.copy(telemetry = snapshot, perfStats = perf) }
+        val events = runCatching { AstaNativeBridge.nativeGetAnimEvents() }.getOrDefault(_uiState.value.recentAnimEvents)
+        _uiState.update { it.copy(telemetry = snapshot, perfStats = perf, recentAnimEvents = events) }
     }
 
     fun resetPerformanceStats() {
@@ -190,11 +225,51 @@ class EditorViewModel : ViewModel() {
         _uiState.update { it.copy(statusMessage = message) }
     }
 
+    private fun captureCustomClipState(entities: List<SceneEntityUi>): Pair<List<CustomAnimClipData>, Map<Int, String>> {
+        val st = _uiState.value
+        val activeSel = st.selectedEntity
+        if (activeSel != null && activeSel.animClipId > 7 && st.entityKeyframes.isNotEmpty()) {
+            val clipName = st.animClips.firstOrNull { it.id == activeSel.animClipId }?.name
+                ?: entityCustomClipNames[activeSel.id]
+                ?: "Anim_${activeSel.name}"
+            val clipMeta = st.animClips.firstOrNull { it.id == activeSel.animClipId }
+            customClipsCache[clipName] = CustomAnimClipData(
+                name = clipName,
+                durationSec = clipMeta?.durationSec ?: (st.entityKeyframes.maxOfOrNull { it.timeSec }?.coerceAtLeast(2f) ?: 2f),
+                loop = clipMeta?.loop ?: activeSel.animLoop,
+                keyframes = st.entityKeyframes.map { it.copy() },
+            )
+            entityCustomClipNames[activeSel.id] = clipName
+        }
+        // Also resolve any entity referencing a clip id > 7 via animClips list
+        val byId = st.animClips.associateBy { it.id }
+        val namesMap = linkedMapOf<Int, String>()
+        entities.forEach { e ->
+            val mapped = entityCustomClipNames[e.id] ?: byId[e.animClipId]?.takeIf { it.id > 7 }?.name
+            if (mapped != null) {
+                namesMap[e.id] = mapped
+            }
+        }
+        val clips = customClipsCache.values.map { clip ->
+            clip.copy(keyframes = clip.keyframes.map { it.copy() })
+        }
+        return clips to namesMap
+    }
+
     // ======================== Undo / Redo ========================
     private fun pushUndoSnapshot() {
         val s = _uiState.value
         if (s.entities.isEmpty()) return
-        undoStack.addLast(SceneUndoSnapshot(s.entities.map { it.copy() }, s.materials.map { it.copy() }, s.selectedEntityId))
+        val (clips, clipNames) = captureCustomClipState(s.entities)
+        undoStack.addLast(
+            SceneUndoSnapshot(
+                entities = s.entities.map { it.copy() },
+                materials = s.materials.map { it.copy() },
+                selectedEntityId = s.selectedEntityId,
+                customClips = clips,
+                entityCustomClipNames = clipNames,
+            )
+        )
         while (undoStack.size > maxHistory) undoStack.removeFirst()
         redoStack.clear()
         updateHistoryFlags()
@@ -207,8 +282,36 @@ class EditorViewModel : ViewModel() {
     fun undo() {
         if (undoStack.isEmpty()) return
         val current = _uiState.value
-        redoStack.addLast(SceneUndoSnapshot(current.entities, current.materials, current.selectedEntityId))
+        val (curClips, curNames) = captureCustomClipState(current.entities)
+        redoStack.addLast(
+            SceneUndoSnapshot(
+                entities = current.entities,
+                materials = current.materials,
+                selectedEntityId = current.selectedEntityId,
+                customClips = curClips,
+                entityCustomClipNames = curNames,
+            )
+        )
         val prev = undoStack.removeLast()
+        customClipsCache.clear()
+        prev.customClips.forEach { customClipsCache[it.name] = it }
+        entityCustomClipNames.clear()
+        entityCustomClipNames.putAll(prev.entityCustomClipNames)
+        val selEntity = prev.entities.firstOrNull { it.id == prev.selectedEntityId }
+        val selClipName = selEntity?.let { prev.entityCustomClipNames[it.id] }
+        val restoredKeyframes = if (selClipName != null) {
+            customClipsCache[selClipName]?.keyframes ?: emptyList()
+        } else {
+            emptyList()
+        }
+        _uiState.update {
+            it.copy(
+                entities = prev.entities,
+                materials = prev.materials,
+                selectedEntityId = prev.selectedEntityId,
+                entityKeyframes = restoredKeyframes,
+            )
+        }
         applySnapshotToNative(prev)
         updateHistoryFlags()
         setStatus("Undo applied")
@@ -217,8 +320,36 @@ class EditorViewModel : ViewModel() {
     fun redo() {
         if (redoStack.isEmpty()) return
         val current = _uiState.value
-        undoStack.addLast(SceneUndoSnapshot(current.entities, current.materials, current.selectedEntityId))
+        val (curClips, curNames) = captureCustomClipState(current.entities)
+        undoStack.addLast(
+            SceneUndoSnapshot(
+                entities = current.entities,
+                materials = current.materials,
+                selectedEntityId = current.selectedEntityId,
+                customClips = curClips,
+                entityCustomClipNames = curNames,
+            )
+        )
         val next = redoStack.removeLast()
+        customClipsCache.clear()
+        next.customClips.forEach { customClipsCache[it.name] = it }
+        entityCustomClipNames.clear()
+        entityCustomClipNames.putAll(next.entityCustomClipNames)
+        val selEntity = next.entities.firstOrNull { it.id == next.selectedEntityId }
+        val selClipName = selEntity?.let { next.entityCustomClipNames[it.id] }
+        val restoredKeyframes = if (selClipName != null) {
+            customClipsCache[selClipName]?.keyframes ?: emptyList()
+        } else {
+            emptyList()
+        }
+        _uiState.update {
+            it.copy(
+                entities = next.entities,
+                materials = next.materials,
+                selectedEntityId = next.selectedEntityId,
+                entityKeyframes = restoredKeyframes,
+            )
+        }
         applySnapshotToNative(next)
         updateHistoryFlags()
         setStatus("Redo applied")
@@ -227,6 +358,13 @@ class EditorViewModel : ViewModel() {
     private fun applySnapshotToNative(snapshot: SceneUndoSnapshot) {
         glView?.runOnGlThread(syncAfter = true) {
             AstaNativeBridge.nativeClearScene()
+            val clipNameToNewId = mutableMapOf<String, Int>()
+            snapshot.customClips.forEach { clip ->
+                val payload = AstaNativeBridge.serializeCustomClipPayload(clip)
+                val cid = AstaNativeBridge.nativeCreateCustomAnimationClip(payload)
+                if (cid > 0) clipNameToNewId[clip.name] = cid
+            }
+
             val idMap = mutableMapOf<Int, Int>()
             // Topologically order entities by parent depth so nested groups restore accurately
             val byId = snapshot.entities.associateBy { it.id }
@@ -256,12 +394,64 @@ class EditorViewModel : ViewModel() {
                 AstaNativeBridge.nativeSetEntityMaterial(newId, e.materialId)
                 AstaNativeBridge.nativeSetEntityShadows(newId, e.castShadows, e.receiveShadows)
                 AstaNativeBridge.nativeSetEntityAutoRotate(newId, e.autoRotate)
+                AstaNativeBridge.nativeSetEntityPhysics(
+                    newId,
+                    e.physicsEnabled,
+                    e.mass,
+                    e.gravityEnabled,
+                    e.isStatic,
+                    e.isKinematic,
+                    e.collisionEnabled,
+                    e.collisionShape.nativeValue,
+                )
+                AstaNativeBridge.nativeSetEntityVehicle(
+                    newId,
+                    e.vehicleEnabled,
+                    e.vehicleMass,
+                    e.engineForce,
+                    e.brakeForce,
+                    e.maxSteerAngleDeg,
+                    e.maxSpeedKmh,
+                    e.gearCount,
+                    e.wheelRadius,
+                    e.suspensionStrength,
+                    e.suspensionDamping,
+                )
+                val customClipName = snapshot.entityCustomClipNames[e.id]
+                val resolvedClipId = if (customClipName != null && clipNameToNewId.containsKey(customClipName)) {
+                    clipNameToNewId.getValue(customClipName)
+                } else {
+                    e.animClipId
+                }
+                if (e.animEnabled || e.type == EntityType.SKINNED_MESH) {
+                    AstaNativeBridge.nativeSetEntityAnimation(
+                        newId,
+                        e.animEnabled || e.type == EntityType.SKINNED_MESH,
+                        e.animSkeletonId,
+                        resolvedClipId,
+                        e.animSecondaryClipId,
+                        e.animBlendWeight,
+                        e.animPlaybackSpeed,
+                        e.animPlaying,
+                        e.animLoop,
+                        e.animUseStateMachine,
+                        e.animStateSpeedParam,
+                        e.animBindToVehicle,
+                    )
+                    if (e.animTimeSec > 0f) {
+                        AstaNativeBridge.nativeSeekEntityAnimation(newId, e.animTimeSec)
+                    }
+                }
                 if (e.type.isLight) {
                     AstaNativeBridge.nativeSetEntityLight(
                         newId, e.lightColor.x, e.lightColor.y, e.lightColor.z,
                         e.lightIntensity, e.lightRange, e.lightInnerCone, e.lightOuterCone, e.lightCastShadows
                     )
                 }
+            }
+            ordered.filter { it.vehicleEnabled }.forEach { e ->
+                val newId = idMap[e.id] ?: return@forEach
+                AstaNativeBridge.nativeAttachVehicleWheels(newId)
             }
             snapshot.materials.forEach { m ->
                 AstaNativeBridge.nativeUpdateMaterial(
@@ -324,6 +514,389 @@ class EditorViewModel : ViewModel() {
         glView?.runOnGlThread { AstaNativeBridge.nativeSetGizmosVisible(next) }
     }
 
+    fun toggleFrustumCulling() {
+        val next = !_uiState.value.frustumCullingEnabled
+        _uiState.update { it.copy(frustumCullingEnabled = next) }
+        glView?.runOnGlThread { AstaNativeBridge.nativeSetFrustumCullingEnabled(next) }
+        setStatus("Frustum Culling: ${if (next) "ON" else "OFF"}")
+    }
+
+    fun toggleBatching() {
+        val next = !_uiState.value.batchingEnabled
+        _uiState.update { it.copy(batchingEnabled = next) }
+        glView?.runOnGlThread { AstaNativeBridge.nativeSetBatchingEnabled(next) }
+        setStatus("Render Batching & Instancing: ${if (next) "ON" else "OFF"}")
+    }
+
+    fun togglePhysicsDebug() {
+        val next = !_uiState.value.physicsDebugVisible
+        _uiState.update { it.copy(physicsDebugVisible = next) }
+        glView?.runOnGlThread { AstaNativeBridge.nativeSetPhysicsDebugVisible(next) }
+        setStatus("Physics Debug Wireframe: ${if (next) "ON" else "OFF"}")
+    }
+
+    fun toggleTerrainEnabled() {
+        val next = !_uiState.value.terrainEnabled
+        _uiState.update { it.copy(terrainEnabled = next) }
+        glView?.runOnGlThread { AstaNativeBridge.nativeSetTerrainEnabled(next) }
+        setStatus("Procedural Terrain Heightfield: ${if (next) "ON" else "OFF"}")
+    }
+
+    fun loadPhysicsValidationScene() {
+        pushUndoSnapshot()
+        _uiState.update {
+            it.copy(
+                currentSceneName = "PhysicsValidationScene",
+                isPlaying = false,
+                physicsDebugVisible = true,
+                lastRaycastInfo = "",
+            )
+        }
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeLoadPhysicsValidationScene()
+        }
+        setStatus("Loaded Physics Validation Scene (Box, Sphere, AABB Stack + Floor)")
+    }
+
+    fun runPhysicsSelfTests() {
+        if (!AstaNativeBridge.isLoaded()) {
+            _uiState.update {
+                it.copy(
+                    activeDialog = EditorDialogType.BUILD_REPORT,
+                    buildReportText = "Native physics self-tests require libasta_engine.so loaded.\nOpen the viewport on an Android device/emulator first.",
+                    statusMessage = "Physics self-tests unavailable (native library not loaded)",
+                )
+            }
+            return
+        }
+        val report = runCatching { AstaNativeBridge.nativeRunPhysicsSelfTests() }
+            .getOrElse { "Error executing native physics self-tests: ${it.message}" }
+        _uiState.update {
+            it.copy(
+                activeDialog = EditorDialogType.BUILD_REPORT,
+                buildReportText = report,
+                statusMessage = if (report.contains("[FAIL]")) "Physics self-tests reported failures" else "All native C++ physics self-tests passed",
+            )
+        }
+    }
+
+    // ======================== ASTA 0.5 Vehicle Physics & Driving ========================
+    fun createVehicleActor() {
+        pushUndoSnapshot()
+        val count = _uiState.value.entities.count { it.vehicleEnabled } + 1
+        val name = "Vehicle_SUV_$count"
+        _uiState.update { it.copy(vehicleCameraMode = VehicleCameraModeUi.THIRD_PERSON) }
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeCreateVehicleActor(name, 0)
+            AstaNativeBridge.nativeSetVehicleCameraMode(VehicleCameraModeUi.THIRD_PERSON.nativeValue)
+        }
+        setStatus("Created drivable $name (4 wheels + suspension + transmission)")
+    }
+
+    fun attachVehicleWheels(entityId: Int) {
+        pushUndoSnapshot()
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeAttachVehicleWheels(entityId)
+        }
+        setStatus("Attached 4 wheel cylinders to vehicle #$entityId")
+    }
+
+    fun updateEntityVehicle(entity: SceneEntityUi, recordUndo: Boolean = true) {
+        if (recordUndo) pushUndoSnapshot()
+        _uiState.update { state ->
+            state.copy(entities = state.entities.map { if (it.id == entity.id) entity else it })
+        }
+        glView?.runOnGlThread(syncAfter = recordUndo) {
+            AstaNativeBridge.nativeSetEntityVehicle(
+                entity.id,
+                entity.vehicleEnabled,
+                entity.vehicleMass,
+                entity.engineForce,
+                entity.brakeForce,
+                entity.maxSteerAngleDeg,
+                entity.maxSpeedKmh,
+                entity.gearCount,
+                entity.wheelRadius,
+                entity.suspensionStrength,
+                entity.suspensionDamping,
+            )
+        }
+    }
+
+    fun setVehicleTouchInput(throttle: Float, brakeOrReverse: Float, steer: Float, handbrake: Boolean) {
+        if (!AstaNativeBridge.isLoaded()) return
+        glView?.runOnGlThread {
+            AstaNativeBridge.nativeSetVehicleTouchInput(throttle, brakeOrReverse, steer, handbrake)
+        }
+    }
+
+    fun setVehicleKeyboardInput(forward: Boolean, backward: Boolean, left: Boolean, right: Boolean, handbrake: Boolean) {
+        if (!AstaNativeBridge.isLoaded()) return
+        glView?.runOnGlThread {
+            AstaNativeBridge.nativeSetVehicleKeyboardInput(forward, backward, left, right, handbrake)
+        }
+    }
+
+    fun resetActiveVehicle(entityId: Int = 0) {
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeResetVehicle(entityId)
+        }
+        setStatus("Vehicle reset upright with zero velocity")
+    }
+
+    fun setVehicleCameraMode(mode: VehicleCameraModeUi) {
+        _uiState.update { it.copy(vehicleCameraMode = mode) }
+        glView?.runOnGlThread {
+            AstaNativeBridge.nativeSetVehicleCameraMode(mode.nativeValue)
+        }
+        setStatus("Vehicle Camera: ${mode.label}")
+    }
+
+    fun cycleVehicleCameraMode() {
+        val next = when (_uiState.value.vehicleCameraMode) {
+            VehicleCameraModeUi.THIRD_PERSON -> VehicleCameraModeUi.FIRST_PERSON
+            VehicleCameraModeUi.FIRST_PERSON -> VehicleCameraModeUi.EDITOR_ORBIT
+            VehicleCameraModeUi.EDITOR_ORBIT -> VehicleCameraModeUi.THIRD_PERSON
+        }
+        setVehicleCameraMode(next)
+    }
+
+    fun updateVehicleCameraConfig(distance: Float, height: Float) {
+        val safeDist = distance.coerceIn(2.2f, 20f)
+        val safeHeight = height.coerceIn(0.4f, 8f)
+        _uiState.update {
+            it.copy(vehicleCameraDistance = safeDist, vehicleCameraHeight = safeHeight)
+        }
+        glView?.runOnGlThread {
+            AstaNativeBridge.nativeSetVehicleCameraConfig(safeDist, safeHeight, 7.5f)
+        }
+    }
+
+    fun toggleVehicleDebug() {
+        val next = !_uiState.value.vehicleDebugVisible
+        _uiState.update { it.copy(vehicleDebugVisible = next) }
+        glView?.runOnGlThread { AstaNativeBridge.nativeSetVehicleDebugVisible(next) }
+        setStatus("Vehicle Debug Wireframe: ${if (next) "ON" else "OFF"}")
+    }
+
+    fun loadVehicleValidationScene() {
+        pushUndoSnapshot()
+        _uiState.update {
+            it.copy(
+                currentSceneName = "VehicleTestTrack",
+                isPlaying = false,
+                vehicleDebugVisible = true,
+                vehicleCameraMode = VehicleCameraModeUi.THIRD_PERSON,
+            )
+        }
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeLoadVehicleValidationScene()
+            AstaNativeBridge.nativeSetVehicleDebugVisible(true)
+            AstaNativeBridge.nativeSetVehicleCameraMode(VehicleCameraModeUi.THIRD_PERSON.nativeValue)
+        }
+        setStatus("Loaded Vehicle Driving Track (Press Play to drive with Touch or WASD/Arrows)")
+    }
+
+    fun runVehicleSelfTests() {
+        if (!AstaNativeBridge.isLoaded()) {
+            _uiState.update {
+                it.copy(
+                    activeDialog = EditorDialogType.BUILD_REPORT,
+                    buildReportText = "Native vehicle self-tests require libasta_engine.so loaded.\nOpen the viewport on an Android device/emulator first.",
+                    statusMessage = "Vehicle self-tests unavailable (native library not loaded)",
+                )
+            }
+            return
+        }
+        val report = runCatching { AstaNativeBridge.nativeRunVehicleSelfTests() }
+            .getOrElse { "Error executing native vehicle self-tests: ${it.message}" }
+        _uiState.update {
+            it.copy(
+                activeDialog = EditorDialogType.BUILD_REPORT,
+                buildReportText = report,
+                statusMessage = if (report.contains("[FAIL]")) "Vehicle self-tests reported failures" else "All native C++ vehicle self-tests passed",
+            )
+        }
+    }
+
+    // ======================== ASTA 0.6 Advanced Animation System ========================
+    fun createSkinnedCharacter() {
+        pushUndoSnapshot()
+        val count = _uiState.value.entities.count { it.type == EntityType.SKINNED_MESH } + 1
+        val name = "Hero_Character_$count"
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeCreateSkinnedCharacter(name, 0)
+        }
+        setStatus("Created Skinned Character $name (12-Bone Humanoid + GPU Skinning)")
+    }
+
+    fun updateEntityAnimation(entity: SceneEntityUi, recordUndo: Boolean = true) {
+        if (recordUndo) pushUndoSnapshot()
+        _uiState.update { state ->
+            state.copy(entities = state.entities.map { if (it.id == entity.id) entity else it })
+        }
+        glView?.runOnGlThread(syncAfter = recordUndo) {
+            AstaNativeBridge.nativeSetEntityAnimation(
+                entity.id,
+                entity.animEnabled,
+                entity.animSkeletonId,
+                entity.animClipId,
+                entity.animSecondaryClipId,
+                entity.animBlendWeight,
+                entity.animPlaybackSpeed,
+                entity.animPlaying,
+                entity.animLoop,
+                entity.animUseStateMachine,
+                entity.animStateSpeedParam,
+                entity.animBindToVehicle,
+            )
+        }
+    }
+
+    fun triggerAnimationAction(entityId: Int) {
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeTriggerEntityAnimationAction(entityId)
+        }
+        setStatus("Triggered Action state transition on actor #$entityId")
+    }
+
+    fun seekAnimationPlayhead(entityId: Int, timeSec: Float) {
+        val clamped = timeSec.coerceAtLeast(0f)
+        _uiState.update { state ->
+            state.copy(
+                entities = state.entities.map {
+                    if (it.id == entityId) it.copy(animTimeSec = clamped, animEnabled = true) else it
+                }
+            )
+        }
+        glView?.runOnGlThread {
+            AstaNativeBridge.nativeSeekEntityAnimation(entityId, clamped)
+        }
+    }
+
+    fun addKeyframeAtPlayhead(entityId: Int) {
+        val ent = _uiState.value.entities.firstOrNull { it.id == entityId } ?: return
+        pushUndoSnapshot()
+        val timeSec = ent.animTimeSec.coerceIn(0f, 60f)
+        val interp = _uiState.value.selectedInterpMode
+        val clipName = entityCustomClipNames[entityId]
+            ?: _uiState.value.animClips.firstOrNull { it.id == ent.animClipId && it.id > 7 }?.name
+            ?: "Anim_${ent.name}"
+        val updatedKeys = (_uiState.value.entityKeyframes.filterNot { kotlin.math.abs(it.timeSec - timeSec) < 0.06f } +
+            KeyframeUi(timeSec, interp, ent.position, ent.rotation, ent.scale)).sortedBy { it.timeSec }
+        customClipsCache[clipName] = CustomAnimClipData(
+            name = clipName,
+            durationSec = maxOf(2f, updatedKeys.maxOfOrNull { it.timeSec } ?: 2f),
+            loop = ent.animLoop,
+            keyframes = updatedKeys,
+        )
+        entityCustomClipNames[entityId] = clipName
+        _uiState.update { st ->
+            st.copy(
+                entityKeyframes = updatedKeys,
+                entities = st.entities.map { if (it.id == entityId) it.copy(animEnabled = true) else it },
+                statusMessage = "Recorded ${interp.label} keyframe @ ${"%.2f".format(timeSec)}s for ${ent.name}",
+            )
+        }
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeAddOrUpdateEntityKeyframe(entityId, timeSec, interp.nativeValue)
+        }
+    }
+
+    fun removeKeyframeAtPlayhead(entityId: Int) {
+        val ent = _uiState.value.entities.firstOrNull { it.id == entityId } ?: return
+        val existingKeys = _uiState.value.entityKeyframes
+        if (existingKeys.size <= 1) {
+            setStatus("Keep at least 1 keyframe in custom clip")
+            return
+        }
+        val nearest = existingKeys.minByOrNull { kotlin.math.abs(it.timeSec - ent.animTimeSec) } ?: return
+        if (kotlin.math.abs(nearest.timeSec - ent.animTimeSec) > 0.15f) {
+            setStatus("Move playhead near a keyframe to remove it")
+            return
+        }
+        pushUndoSnapshot()
+        val remaining = existingKeys.filterNot { it === nearest }
+        val clipName = entityCustomClipNames[entityId] ?: "Anim_${ent.name}"
+        customClipsCache[clipName]?.let { existing ->
+            customClipsCache[clipName] = existing.copy(keyframes = remaining)
+        }
+        _uiState.update { it.copy(entityKeyframes = remaining, statusMessage = "Removed keyframe @ ${"%.2f".format(nearest.timeSec)}s") }
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeRemoveEntityKeyframe(entityId, ent.animTimeSec)
+        }
+    }
+
+    fun setSelectedInterpMode(mode: AnimInterpModeUi) {
+        _uiState.update { it.copy(selectedInterpMode = mode) }
+        setStatus("Keyframe Interpolation: ${mode.label}")
+    }
+
+    fun toggleSkeletonDebug() {
+        val next = !_uiState.value.skeletonDebugVisible
+        _uiState.update { it.copy(skeletonDebugVisible = next) }
+        glView?.runOnGlThread { AstaNativeBridge.nativeSetSkeletonDebugVisible(next) }
+        setStatus("Skeleton & Motion Debug: ${if (next) "ON" else "OFF"}")
+    }
+
+    fun loadAnimationValidationScene() {
+        pushUndoSnapshot()
+        _uiState.update {
+            it.copy(
+                currentSceneName = "AnimationShowcase",
+                isPlaying = false,
+                skeletonDebugVisible = true,
+                bottomDockTab = 1,
+                showBottomPanel = true,
+            )
+        }
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeSetSkeletonDebugVisible(true)
+            AstaNativeBridge.nativeLoadAnimationValidationScene()
+        }
+        setStatus("Loaded Animation Showcase (Skinned Humanoid + Door + Wheel + Patrol Crate)")
+    }
+
+    fun runAnimationSelfTests() {
+        if (!AstaNativeBridge.isLoaded()) {
+            _uiState.update {
+                it.copy(
+                    activeDialog = EditorDialogType.BUILD_REPORT,
+                    buildReportText = "Native animation self-tests require libasta_engine.so loaded.\nOpen the viewport on an Android device/emulator first.",
+                    statusMessage = "Animation self-tests unavailable (native library not loaded)",
+                )
+            }
+            return
+        }
+        val report = runCatching { AstaNativeBridge.nativeRunAnimationSelfTests() }
+            .getOrElse { "Error executing native animation self-tests: ${it.message}" }
+        _uiState.update {
+            it.copy(
+                activeDialog = EditorDialogType.BUILD_REPORT,
+                buildReportText = report,
+                statusMessage = if (report.contains("[FAIL]")) "Animation self-tests reported failures" else "All native C++ animation self-tests passed",
+            )
+        }
+    }
+
+    fun releaseUnusedAssets() {
+        val view = glView
+        if (view == null || !AstaNativeBridge.isLoaded()) {
+            setStatus("Cannot free GPU assets: viewport not initialized")
+            return
+        }
+        view.runOnGlThread {
+            val freed = AstaNativeBridge.nativeReleaseUnusedAssets()
+            val snap = AstaNativeBridge.readTelemetrySnapshot()
+            _uiState.update { st ->
+                st.copy(
+                    telemetry = snap,
+                    statusMessage = "Released $freed unused GPU asset(s) · GPU Mem: ${snap.gpuMemoryKb} KB",
+                )
+            }
+        }
+    }
+
     fun focusSelected() {
         glView?.runOnGlThread { AstaNativeBridge.nativeFocusSelected() }
         setStatus("Focused on selection")
@@ -336,9 +909,18 @@ class EditorViewModel : ViewModel() {
 
     fun togglePlayStop() {
         val next = !_uiState.value.isPlaying
+        val camMode = _uiState.value.vehicleCameraMode
         _uiState.update { it.copy(isPlaying = next) }
-        glView?.runOnGlThread(syncAfter = true) { AstaNativeBridge.nativeSetPlaying(next) }
-        setStatus(if (next) "PIE Running (Stop restores editor transforms)" else "Stopped · Transforms restored")
+        glView?.runOnGlThread(syncAfter = true) {
+            if (next) {
+                AstaNativeBridge.nativeSetVehicleCameraMode(camMode.nativeValue)
+            } else {
+                AstaNativeBridge.nativeSetVehicleTouchInput(0f, 0f, 0f, false)
+                AstaNativeBridge.nativeSetVehicleKeyboardInput(false, false, false, false, false)
+            }
+            AstaNativeBridge.nativeSetPlaying(next)
+        }
+        setStatus(if (next) "PIE Running (Drive via HUD/WASD · Stop restores transforms)" else "Stopped · Transforms restored")
     }
 
     fun recompileShadersAndBuild() {
@@ -365,6 +947,9 @@ class EditorViewModel : ViewModel() {
     fun toggleStatsOverlay() = _uiState.update { it.copy(showStatsOverlay = !it.showStatsOverlay) }
     fun toggleMaximizeViewport() = _uiState.update { it.copy(isViewportMaximized = !it.isViewportMaximized) }
     fun setDetailsTab(tab: Int) = _uiState.update { it.copy(detailsTab = tab) }
+    fun setBottomDockTab(tab: Int) = _uiState.update {
+        it.copy(bottomDockTab = tab.coerceIn(0, 2), showBottomPanel = true)
+    }
     fun setOutlinerSearch(query: String) = _uiState.update { it.copy(outlinerSearch = query) }
     fun resizeRightPanel(deltaDp: Float) = _uiState.update {
         it.copy(rightPanelWidthDp = (it.rightPanelWidthDp - deltaDp).coerceIn(220f, 440f))
@@ -380,14 +965,23 @@ class EditorViewModel : ViewModel() {
             isViewportMaximized = false,
             rightPanelWidthDp = 300f,
             bottomPanelHeightDp = 178f,
+            bottomDockTab = 0,
             statusMessage = "Layout reset",
         )
     }
 
     // ======================== Entity CRUD ========================
     fun selectEntity(id: Int) {
-        _uiState.update { it.copy(selectedEntityId = id) }
-        glView?.runOnGlThread { AstaNativeBridge.nativeSelectEntity(id) }
+        val target = _uiState.value.entities.firstOrNull { it.id == id }
+        val clipName = target?.let { entityCustomClipNames[it.id] }
+        val cachedKeys = if (clipName != null) customClipsCache[clipName]?.keyframes ?: emptyList() else emptyList()
+        _uiState.update {
+            it.copy(
+                selectedEntityId = id,
+                entityKeyframes = if (cachedKeys.isNotEmpty()) cachedKeys else it.entityKeyframes,
+            )
+        }
+        glView?.runOnGlThread(syncAfter = true) { AstaNativeBridge.nativeSelectEntity(id) }
     }
 
     fun createEntity(type: EntityType, parentId: Int = 0) {
@@ -498,6 +1092,68 @@ class EditorViewModel : ViewModel() {
         }
     }
 
+    fun updateEntityPhysics(entity: SceneEntityUi, recordUndo: Boolean = true) {
+        if (recordUndo) pushUndoSnapshot()
+        _uiState.update { state ->
+            state.copy(entities = state.entities.map { if (it.id == entity.id) entity else it })
+        }
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeSetEntityPhysics(
+                entity.id,
+                entity.physicsEnabled,
+                entity.mass,
+                entity.gravityEnabled,
+                entity.isStatic,
+                entity.isKinematic,
+                entity.collisionEnabled,
+                entity.collisionShape.nativeValue,
+            )
+        }
+    }
+
+    fun applyPhysicsImpulse(entityId: Int, impulse: Vec3Data) {
+        glView?.runOnGlThread {
+            AstaNativeBridge.nativeApplyPhysicsImpulse(entityId, impulse.x, impulse.y, impulse.z)
+        }
+        setStatus("Applied physics impulse (${impulse.x}, ${impulse.y}, ${impulse.z})")
+    }
+
+    fun raycastEntityDown(entityId: Int) {
+        val view = glView
+        if (view == null || !AstaNativeBridge.isLoaded()) {
+            _uiState.update {
+                it.copy(
+                    lastRaycastInfo = "Viewport not active",
+                    statusMessage = "Raycast skipped: viewport not initialized",
+                )
+            }
+            return
+        }
+        view.runOnGlThread(syncAfter = false) {
+            val raw = AstaNativeBridge.nativeRaycastEntityDown(entityId)
+            val parts = raw.split('|')
+            val hit = parts.getOrNull(0) == "1"
+            val summary = if (hit && parts.size >= 10) {
+                val dist = parts[1]
+                val py = parts[3]
+                val ny = parts[6]
+                val hitId = parts[8]
+                val isGnd = parts[9] == "1"
+                "Hit #${hitId} · dist=${dist}m · y=${py} · nY=${ny}" + if (isGnd) " (GROUND)" else ""
+            } else {
+                "No physics surface below"
+            }
+            _uiState.update {
+                it.copy(
+                    physicsDebugVisible = true,
+                    lastRaycastInfo = summary,
+                    statusMessage = "Physics Raycast: $summary",
+                )
+            }
+            AstaNativeBridge.nativeSetPhysicsDebugVisible(true)
+        }
+    }
+
     // ======================== Material & Texture CRUD ========================
     fun createMaterial(name: String, baseColor: Vec3Data = Vec3Data(0.32f, 0.72f, 0.94f), metallic: Float = 0.5f, roughness: Float = 0.3f) {
         val clean = name.trim().ifEmpty { "M_Custom_${_uiState.value.materials.size + 1}" }
@@ -561,12 +1217,22 @@ class EditorViewModel : ViewModel() {
     fun saveScene(sceneName: String) {
         val s = _uiState.value
         val clean = sceneName.trim().ifEmpty { s.currentSceneName }
-        val json = SceneSerializer.toJson(clean, s.entities, s.materials, s.ambientColor, s.ambientIntensity, s.shadowQuality)
+        val (clips, clipNames) = captureCustomClipState(s.entities)
+        val json = SceneSerializer.toJson(
+            sceneName = clean,
+            entities = s.entities,
+            materials = s.materials,
+            ambientColor = s.ambientColor,
+            ambientIntensity = s.ambientIntensity,
+            shadowQuality = s.shadowQuality,
+            customClips = clips,
+            entityCustomClipNames = clipNames,
+        )
         val ok = repo?.saveSceneJson(clean, json) == true
         if (ok) {
             _uiState.update { it.copy(currentSceneName = clean, activeDialog = EditorDialogType.NONE) }
             refreshAssets()
-            setStatus("Saved scene: $clean.asta")
+            setStatus("Saved scene: $clean.asta (v6)")
         } else {
             setStatus("Failed to save scene")
         }
@@ -587,12 +1253,22 @@ class EditorViewModel : ViewModel() {
             return
         }
         pushUndoSnapshot()
+        customClipsCache.clear()
+        loaded.customClips.forEach { customClipsCache[it.name] = it }
+        entityCustomClipNames.clear()
+        entityCustomClipNames.putAll(loaded.entityCustomClipNames)
+        val firstEnt = loaded.entities.first()
+        val firstKeys = loaded.entityCustomClipNames[firstEnt.id]?.let { customClipsCache[it]?.keyframes } ?: emptyList()
         _uiState.update {
             it.copy(
                 currentSceneName = loaded.sceneName,
+                entities = loaded.entities,
+                materials = loaded.materials,
+                selectedEntityId = firstEnt.id,
                 ambientColor = loaded.ambientColor,
                 ambientIntensity = loaded.ambientIntensity,
                 shadowQuality = loaded.shadowQuality,
+                entityKeyframes = firstKeys,
                 activeDialog = EditorDialogType.NONE,
                 isPlaying = false,
             )
@@ -603,7 +1279,15 @@ class EditorViewModel : ViewModel() {
                 loaded.ambientColor.x, loaded.ambientColor.y, loaded.ambientColor.z, loaded.ambientIntensity
             )
         }
-        applySnapshotToNative(SceneUndoSnapshot(loaded.entities, loaded.materials, loaded.entities.first().id))
+        applySnapshotToNative(
+            SceneUndoSnapshot(
+                entities = loaded.entities,
+                materials = loaded.materials,
+                selectedEntityId = firstEnt.id,
+                customClips = loaded.customClips,
+                entityCustomClipNames = loaded.entityCustomClipNames,
+            )
+        )
         setStatus("Opened scene: ${loaded.sceneName}")
     }
 
@@ -716,6 +1400,7 @@ class EditorViewModel : ViewModel() {
             } else if (ext == "obj") {
                 val objText = runCatching { file.readText() }.getOrNull()
                 if (!objText.isNullOrBlank()) {
+                    val hasBoneWeights = objText.contains("\nbw ") || objText.startsWith("bw ")
                     withContext(Dispatchers.Main) {
                         val view = glView
                         if (view == null || !AstaNativeBridge.isLoaded()) {
@@ -725,11 +1410,19 @@ class EditorViewModel : ViewModel() {
                         }
                         pushUndoSnapshot()
                         view.runOnGlThread(syncAfter = true) {
-                            val entityId = AstaNativeBridge.nativeImportObjEntity(file.nameWithoutExtension, objText)
+                            val entityId = if (hasBoneWeights) {
+                                AstaNativeBridge.nativeImportSkeletalObjEntity(file.nameWithoutExtension, objText)
+                            } else {
+                                AstaNativeBridge.nativeImportObjEntity(file.nameWithoutExtension, objText)
+                            }
                             _uiState.update { st ->
                                 st.copy(
                                     statusMessage = if (entityId > 0) {
-                                        "Imported OBJ model: ${file.name} (Actor #$entityId)"
+                                        if (hasBoneWeights) {
+                                            "Imported Skeletal OBJ: ${file.name} (Character #$entityId)"
+                                        } else {
+                                            "Imported OBJ model: ${file.name} (Actor #$entityId)"
+                                        }
                                     } else {
                                         "OBJ parse/upload failed for '${file.name}' — check vertex/face syntax"
                                     }
@@ -779,6 +1472,30 @@ class EditorViewModel : ViewModel() {
                     setStatus("Applied ${mat.name} to ${sel.name}")
                 }
             }
+            "askel" -> {
+                createSkinnedCharacter()
+                setBottomDockTab(2)
+            }
+            "aanim" -> {
+                val r = repo ?: return
+                val desc = r.readFileText(entry.path)?.trim().orEmpty()
+                val clipId = desc.substringAfterLast(':', "").toIntOrNull() ?: 1
+                val sel = _uiState.value.selectedEntity
+                if (sel != null) {
+                    updateEntityAnimation(
+                        sel.copy(
+                            animEnabled = true,
+                            animClipId = clipId,
+                            animPlaying = true,
+                            animUseStateMachine = false,
+                        )
+                    )
+                    setBottomDockTab(1)
+                    setStatus("Assigned clip ${entry.name.removeSuffix(".aanim")} to ${sel.name}")
+                } else {
+                    setStatus("Select an actor to apply ${entry.name}")
+                }
+            }
             "obj" -> {
                 val r = repo ?: return
                 viewModelScope.launch(Dispatchers.IO) {
@@ -789,6 +1506,7 @@ class EditorViewModel : ViewModel() {
                         }
                         return@launch
                     }
+                    val hasBoneWeights = text.contains("\nbw ") || text.startsWith("bw ")
                     withContext(Dispatchers.Main) {
                         val view = glView
                         if (view == null || !AstaNativeBridge.isLoaded()) {
@@ -797,7 +1515,11 @@ class EditorViewModel : ViewModel() {
                         }
                         pushUndoSnapshot()
                         view.runOnGlThread(syncAfter = true) {
-                            val entityId = AstaNativeBridge.nativeImportObjEntity(entry.name.removeSuffix(".obj"), text)
+                            val entityId = if (hasBoneWeights) {
+                                AstaNativeBridge.nativeImportSkeletalObjEntity(entry.name.removeSuffix(".obj"), text)
+                            } else {
+                                AstaNativeBridge.nativeImportObjEntity(entry.name.removeSuffix(".obj"), text)
+                            }
                             _uiState.update { st ->
                                 st.copy(
                                     statusMessage = if (entityId > 0) {
@@ -1036,6 +1758,11 @@ class EditorViewModel : ViewModel() {
                     nativeHeapEndMb = nativeEnd,
                     glErrorDelta = (lastSnap.glErrorCount - startSnap.glErrorCount).coerceAtLeast(0),
                     eglErrorDelta = (view.getEglErrorCount() - eglStart).coerceAtLeast(0),
+                    visibleObjects = lastSnap.visibleObjects,
+                    culledObjects = lastSnap.culledObjects,
+                    batchCount = lastSnap.batchCount,
+                    instancedObjects = lastSnap.instancedObjects,
+                    gpuMemoryKb = lastSnap.gpuMemoryKb,
                 )
                 _uiState.update { st ->
                     val updated = st.stressState.results.map { if (it.spec.id == spec.id) partial else it }
@@ -1065,6 +1792,11 @@ class EditorViewModel : ViewModel() {
             nativeHeapEndMb = nativeEnd,
             glErrorDelta = (lastSnap.glErrorCount - startSnap.glErrorCount).coerceAtLeast(0),
             eglErrorDelta = (view.getEglErrorCount() - eglStart).coerceAtLeast(0),
+            visibleObjects = lastSnap.visibleObjects,
+            culledObjects = lastSnap.culledObjects,
+            batchCount = lastSnap.batchCount,
+            instancedObjects = lastSnap.instancedObjects,
+            gpuMemoryKb = lastSnap.gpuMemoryKb,
         )
     }
 

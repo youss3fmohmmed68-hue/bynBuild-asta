@@ -39,6 +39,14 @@ class ContentBrowserRepository(private val context: Context) {
         seedIfMissing("Meshes/PR_Cylinder.amesh", "primitive:Cylinder")
         seedIfMissing("Meshes/PR_Cone.amesh", "primitive:Cone")
         seedIfMissing("Meshes/PR_Plane.amesh", "primitive:Plane")
+        seedIfMissing("Animations/Skel_Humanoid12.askel", "skeleton:Skel_Humanoid12:bones=12")
+        seedIfMissing("Animations/Clip_Idle.aanim", "clip:Clip_Idle:1")
+        seedIfMissing("Animations/Clip_Walk.aanim", "clip:Clip_Walk:2")
+        seedIfMissing("Animations/Clip_Run.aanim", "clip:Clip_Run:3")
+        seedIfMissing("Animations/Clip_ActionJump.aanim", "clip:Clip_ActionJump:4")
+        seedIfMissing("Animations/Anim_DoorSwing.aanim", "clip:Anim_DoorSwing:5")
+        seedIfMissing("Animations/Anim_WheelSpin.aanim", "clip:Anim_WheelSpin:6")
+        seedIfMissing("Animations/Anim_PatrolBob.aanim", "clip:Anim_PatrolBob:7")
         seedIfMissing("Scenes/ShowcaseScene.asta", """{"sceneName":"ShowcaseScene","version":2}""")
     }
 
@@ -247,13 +255,38 @@ object SceneSerializer {
         ambientColor: Vec3Data,
         ambientIntensity: Float,
         shadowQuality: ShadowQuality,
+        customClips: List<CustomAnimClipData> = emptyList(),
+        entityCustomClipNames: Map<Int, String> = emptyMap(),
     ): String {
         val root = JSONObject()
         root.put("sceneName", sceneName)
-        root.put("version", 2)
+        root.put("version", 6)
         root.put("ambientColor", vecToJson(ambientColor))
         root.put("ambientIntensity", ambientIntensity.toDouble())
         root.put("shadowQuality", shadowQuality.resolution)
+
+        val clipArr = JSONArray()
+        customClips.forEach { c ->
+            val kfArr = JSONArray()
+            c.keyframes.forEach { kf ->
+                kfArr.put(
+                    JSONObject()
+                        .put("timeSec", kf.timeSec.toDouble())
+                        .put("interp", kf.interp.nativeValue)
+                        .put("position", vecToJson(kf.position))
+                        .put("rotation", vecToJson(kf.rotation))
+                        .put("scale", vecToJson(kf.scale))
+                )
+            }
+            clipArr.put(
+                JSONObject()
+                    .put("name", c.name)
+                    .put("durationSec", c.durationSec.toDouble())
+                    .put("loop", c.loop)
+                    .put("keyframes", kfArr)
+            )
+        }
+        root.put("customClips", clipArr)
 
         val matArr = JSONArray()
         materials.forEach { m ->
@@ -274,27 +307,59 @@ object SceneSerializer {
 
         val entArr = JSONArray()
         entities.forEach { e ->
-            entArr.put(
-                JSONObject()
-                    .put("id", e.id)
-                    .put("parentId", e.parentId)
-                    .put("name", e.name)
-                    .put("type", e.type.nativeValue)
-                    .put("visible", e.visible)
-                    .put("castShadows", e.castShadows)
-                    .put("receiveShadows", e.receiveShadows)
-                    .put("materialId", e.materialId)
-                    .put("autoRotate", e.autoRotate)
-                    .put("position", vecToJson(e.position))
-                    .put("rotation", vecToJson(e.rotation))
-                    .put("scale", vecToJson(e.scale))
-                    .put("lightColor", vecToJson(e.lightColor))
-                    .put("lightIntensity", e.lightIntensity.toDouble())
-                    .put("lightRange", e.lightRange.toDouble())
-                    .put("lightInnerCone", e.lightInnerCone.toDouble())
-                    .put("lightOuterCone", e.lightOuterCone.toDouble())
-                    .put("lightCastShadows", e.lightCastShadows)
-            )
+            val obj = JSONObject()
+                .put("id", e.id)
+                .put("parentId", e.parentId)
+                .put("name", e.name)
+                .put("type", e.type.nativeValue)
+                .put("visible", e.visible)
+                .put("castShadows", e.castShadows)
+                .put("receiveShadows", e.receiveShadows)
+                .put("materialId", e.materialId)
+                .put("autoRotate", e.autoRotate)
+                .put("position", vecToJson(e.position))
+                .put("rotation", vecToJson(e.rotation))
+                .put("scale", vecToJson(e.scale))
+                .put("lightColor", vecToJson(e.lightColor))
+                .put("lightIntensity", e.lightIntensity.toDouble())
+                .put("lightRange", e.lightRange.toDouble())
+                .put("lightInnerCone", e.lightInnerCone.toDouble())
+                .put("lightOuterCone", e.lightOuterCone.toDouble())
+                .put("lightCastShadows", e.lightCastShadows)
+                .put("physicsEnabled", e.physicsEnabled)
+                .put("mass", e.mass.toDouble())
+                .put("density", e.density.toDouble())
+                .put("gravityEnabled", e.gravityEnabled)
+                .put("isStatic", e.isStatic)
+                .put("isKinematic", e.isKinematic)
+                .put("collisionEnabled", e.collisionEnabled)
+                .put("collisionShape", e.collisionShape.nativeValue)
+                .put("vehicleEnabled", e.vehicleEnabled)
+                .put("vehicleMass", e.vehicleMass.toDouble())
+                .put("engineForce", e.engineForce.toDouble())
+                .put("brakeForce", e.brakeForce.toDouble())
+                .put("maxSteerAngleDeg", e.maxSteerAngleDeg.toDouble())
+                .put("maxSpeedKmh", e.maxSpeedKmh.toDouble())
+                .put("gearCount", e.gearCount)
+                .put("wheelRadius", e.wheelRadius.toDouble())
+                .put("suspensionStrength", e.suspensionStrength.toDouble())
+                .put("suspensionDamping", e.suspensionDamping.toDouble())
+                .put("animEnabled", e.animEnabled)
+                .put("animSkeletonId", e.animSkeletonId)
+                .put("animClipId", e.animClipId)
+                .put("animSecondaryClipId", e.animSecondaryClipId)
+                .put("animBlendWeight", e.animBlendWeight.toDouble())
+                .put("animPlaybackSpeed", e.animPlaybackSpeed.toDouble())
+                .put("animTimeSec", e.animTimeSec.toDouble())
+                .put("animPlaying", e.animPlaying)
+                .put("animLoop", e.animLoop)
+                .put("animUseStateMachine", e.animUseStateMachine)
+                .put("animStateSpeedParam", e.animStateSpeedParam.toDouble())
+                .put("animBindToVehicle", e.animBindToVehicle)
+            entityCustomClipNames[e.id]?.let { clipName ->
+                obj.put("animCustomClipName", clipName)
+            }
+            entArr.put(obj)
         }
         root.put("entities", entArr)
         return root.toString(2)
@@ -307,6 +372,8 @@ object SceneSerializer {
         val ambientColor: Vec3Data,
         val ambientIntensity: Float,
         val shadowQuality: ShadowQuality,
+        val customClips: List<CustomAnimClipData> = emptyList(),
+        val entityCustomClipNames: Map<Int, String> = emptyMap(),
     )
 
     fun fromJson(rawJson: String): LoadedScene? {
@@ -317,6 +384,38 @@ object SceneSerializer {
             val ambientIntensity = root.optDouble("ambientIntensity", 0.28).toFloat()
             val sqRes = root.optInt("shadowQuality", 1024)
             val shadowQuality = ShadowQuality.entries.firstOrNull { it.resolution == sqRes } ?: ShadowQuality.MEDIUM
+
+            val customClips = mutableListOf<CustomAnimClipData>()
+            val clipArr = root.optJSONArray("customClips")
+            if (clipArr != null) {
+                for (i in 0 until clipArr.length()) {
+                    val co = clipArr.getJSONObject(i)
+                    val kfs = mutableListOf<KeyframeUi>()
+                    val kfArr = co.optJSONArray("keyframes")
+                    if (kfArr != null) {
+                        for (k in 0 until kfArr.length()) {
+                            val ko = kfArr.getJSONObject(k)
+                            kfs.add(
+                                KeyframeUi(
+                                    timeSec = ko.optDouble("timeSec", 0.0).toFloat(),
+                                    interp = AnimInterpModeUi.fromNative(ko.optInt("interp", 0)),
+                                    position = jsonToVec(ko.optJSONArray("position")),
+                                    rotation = jsonToVec(ko.optJSONArray("rotation")),
+                                    scale = jsonToVec(ko.optJSONArray("scale"), Vec3Data(1f, 1f, 1f)),
+                                )
+                            )
+                        }
+                    }
+                    customClips.add(
+                        CustomAnimClipData(
+                            name = co.optString("name", "CustomClip_${i + 1}"),
+                            durationSec = co.optDouble("durationSec", 2.0).toFloat(),
+                            loop = co.optBoolean("loop", true),
+                            keyframes = kfs,
+                        )
+                    )
+                }
+            }
 
             val materials = mutableListOf<MaterialUi>()
             val matArr = root.optJSONArray("materials")
@@ -340,13 +439,19 @@ object SceneSerializer {
             }
 
             val entities = mutableListOf<SceneEntityUi>()
+            val entityCustomClipNames = mutableMapOf<Int, String>()
             val entArr = root.optJSONArray("entities")
             if (entArr != null) {
                 for (i in 0 until entArr.length()) {
                     val o = entArr.getJSONObject(i)
+                    val id = o.getInt("id")
+                    val customClipName = o.optString("animCustomClipName", "")
+                    if (customClipName.isNotBlank()) {
+                        entityCustomClipNames[id] = customClipName
+                    }
                     entities.add(
                         SceneEntityUi(
-                            id = o.getInt("id"),
+                            id = id,
                             parentId = o.optInt("parentId", 0),
                             name = o.getString("name"),
                             type = EntityType.fromNative(o.optInt("type", 1)),
@@ -364,12 +469,51 @@ object SceneSerializer {
                             lightInnerCone = o.optDouble("lightInnerCone", 18.0).toFloat(),
                             lightOuterCone = o.optDouble("lightOuterCone", 32.0).toFloat(),
                             lightCastShadows = o.optBoolean("lightCastShadows", true),
+                            physicsEnabled = o.optBoolean("physicsEnabled", false),
+                            mass = o.optDouble("mass", 1.0).toFloat(),
+                            density = o.optDouble("density", 1.0).toFloat(),
+                            gravityEnabled = o.optBoolean("gravityEnabled", true),
+                            isStatic = o.optBoolean("isStatic", false),
+                            isKinematic = o.optBoolean("isKinematic", false),
+                            collisionEnabled = o.optBoolean("collisionEnabled", true),
+                            collisionShape = CollisionShapeUi.fromNative(o.optInt("collisionShape", 0)),
+                            vehicleEnabled = o.optBoolean("vehicleEnabled", false),
+                            vehicleMass = o.optDouble("vehicleMass", 1250.0).toFloat(),
+                            engineForce = o.optDouble("engineForce", 5600.0).toFloat(),
+                            brakeForce = o.optDouble("brakeForce", 8500.0).toFloat(),
+                            maxSteerAngleDeg = o.optDouble("maxSteerAngleDeg", 32.0).toFloat(),
+                            maxSpeedKmh = o.optDouble("maxSpeedKmh", 120.0).toFloat(),
+                            gearCount = o.optInt("gearCount", 5),
+                            wheelRadius = o.optDouble("wheelRadius", 0.36).toFloat(),
+                            suspensionStrength = o.optDouble("suspensionStrength", 28000.0).toFloat(),
+                            suspensionDamping = o.optDouble("suspensionDamping", 4200.0).toFloat(),
+                            animEnabled = o.optBoolean("animEnabled", false),
+                            animSkeletonId = o.optInt("animSkeletonId", 0),
+                            animClipId = o.optInt("animClipId", 0),
+                            animSecondaryClipId = o.optInt("animSecondaryClipId", 0),
+                            animBlendWeight = o.optDouble("animBlendWeight", 0.0).toFloat(),
+                            animPlaybackSpeed = o.optDouble("animPlaybackSpeed", 1.0).toFloat(),
+                            animTimeSec = o.optDouble("animTimeSec", 0.0).toFloat(),
+                            animPlaying = o.optBoolean("animPlaying", false),
+                            animLoop = o.optBoolean("animLoop", true),
+                            animUseStateMachine = o.optBoolean("animUseStateMachine", false),
+                            animStateSpeedParam = o.optDouble("animStateSpeedParam", 0.0).toFloat(),
+                            animBindToVehicle = o.optBoolean("animBindToVehicle", false),
                         )
                     )
                 }
             }
 
-            LoadedScene(sceneName, entities, materials, ambientColor, ambientIntensity, shadowQuality)
+            LoadedScene(
+                sceneName = sceneName,
+                entities = entities,
+                materials = materials,
+                ambientColor = ambientColor,
+                ambientIntensity = ambientIntensity,
+                shadowQuality = shadowQuality,
+                customClips = customClips,
+                entityCustomClipNames = entityCustomClipNames,
+            )
         }.getOrNull()
     }
 

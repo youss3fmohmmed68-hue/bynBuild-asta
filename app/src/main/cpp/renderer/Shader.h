@@ -35,6 +35,7 @@ public:
     void SetVec3(const char* name, const Vec3& value);
     void SetVec4(const char* name, const Vec4& value);
     void SetMat4(const char* name, const Mat4& value);
+    void SetMat4Array(const char* name, const Mat4* matrices, i32 count);
 
 private:
     GLuint CompileStage(GLenum stageType, const char* source, const char* debugName);

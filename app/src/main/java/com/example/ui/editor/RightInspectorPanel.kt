@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -41,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.CollisionShapeUi
 import com.example.engine.EditorDialogType
 import com.example.engine.EditorUiState
 import com.example.engine.EntityType
@@ -67,6 +70,7 @@ import com.example.engine.MaterialUi
 import com.example.engine.SceneEntityUi
 import com.example.engine.ShadowQuality
 import com.example.engine.Vec3Data
+import com.example.engine.VehicleCameraModeUi
 import com.example.ui.EditorViewModel
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberTertiary
@@ -151,7 +155,7 @@ private fun WorldOutlinerSection(
                         val targetGroup = uiState.selectedEntity?.let { if (it.type == EntityType.GROUP) it.id else it.parentId } ?: 0
                         val actorTypes = listOf(
                             EntityType.CUBE, EntityType.SPHERE, EntityType.PLANE,
-                            EntityType.CYLINDER, EntityType.CONE,
+                            EntityType.CYLINDER, EntityType.CONE, EntityType.SKINNED_MESH,
                             EntityType.POINT_LIGHT, EntityType.SPOT_LIGHT, EntityType.DIRECTIONAL_LIGHT,
                             EntityType.GROUP,
                         )
@@ -160,7 +164,11 @@ private fun WorldOutlinerSection(
                             anchor = addAnchorBounds,
                             items = actorTypes.map { type ->
                                 InWindowMenuEntry.Action("+ ${type.label}") {
-                                    viewModel.createEntity(type, if (type == EntityType.GROUP) 0 else targetGroup)
+                                    if (type == EntityType.SKINNED_MESH) {
+                                        viewModel.createSkinnedCharacter()
+                                    } else {
+                                        viewModel.createEntity(type, if (type == EntityType.GROUP) 0 else targetGroup)
+                                    }
                                 }
                             },
                             minWidthDp = 176f,
@@ -241,6 +249,7 @@ private fun WorldOutlinerSection(
                     ) {
                         val icon = when {
                             entity.type == EntityType.GROUP -> Icons.Outlined.Folder
+                            entity.type == EntityType.SKINNED_MESH -> Icons.Outlined.AccessibilityNew
                             entity.type.isLight -> Icons.Outlined.LightMode
                             else -> Icons.Outlined.ViewInAr
                         }
@@ -457,6 +466,269 @@ private fun ObjectDetailsContent(uiState: EditorUiState, viewModel: EditorViewMo
                 }
             }
         }
+
+        // ASTA 0.4 Physics & Collision Inspector
+        InspectorSectionCard("PHYSICS & COLLISION") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Enable Physics", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Switch(
+                    checked = entity.physicsEnabled,
+                    onCheckedChange = { viewModel.updateEntityPhysics(entity.copy(physicsEnabled = it)) },
+                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
+                    modifier = Modifier.testTag("phys_enable_switch"),
+                )
+            }
+            CompactSliderRow("Mass (kg)", entity.mass, 0.2f..50f) {
+                viewModel.updateEntityPhysics(entity.copy(mass = it), recordUndo = false)
+            }
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "Density: %.2f kg/m³ · State: %s",
+                    entity.density,
+                    if (entity.isStatic) "Static" else if (entity.isKinematic) "Kinematic" else if (entity.isGrounded) "Grounded" else "Dynamic",
+                ),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                color = TextMuted,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Gravity Enabled", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Switch(
+                    checked = entity.gravityEnabled,
+                    onCheckedChange = { viewModel.updateEntityPhysics(entity.copy(gravityEnabled = it)) },
+                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
+                    modifier = Modifier.testTag("phys_gravity_switch"),
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Is Static", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Switch(
+                    checked = entity.isStatic,
+                    onCheckedChange = { nextStatic ->
+                        viewModel.updateEntityPhysics(
+                            entity.copy(
+                                isStatic = nextStatic,
+                                isKinematic = if (nextStatic) false else entity.isKinematic,
+                            )
+                        )
+                    },
+                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
+                    modifier = Modifier.testTag("phys_static_switch"),
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Is Kinematic", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Switch(
+                    checked = entity.isKinematic,
+                    onCheckedChange = { nextKin ->
+                        viewModel.updateEntityPhysics(
+                            entity.copy(
+                                isKinematic = nextKin,
+                                isStatic = if (nextKin) false else entity.isStatic,
+                            )
+                        )
+                    },
+                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
+                    modifier = Modifier.testTag("phys_kinematic_switch"),
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Collision Enabled", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Switch(
+                    checked = entity.collisionEnabled,
+                    onCheckedChange = { viewModel.updateEntityPhysics(entity.copy(collisionEnabled = it)) },
+                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
+                    modifier = Modifier.testTag("phys_collision_switch"),
+                )
+            }
+            Text("Collision Shape", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = TextSecondary)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                CollisionShapeUi.entries.forEach { shape ->
+                    val active = entity.collisionShape == shape
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(24.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (active) CyanContainer else SurfaceChip)
+                            .border(1.dp, if (active) CyanPrimary else BorderSubtle, RoundedCornerShape(4.dp))
+                            .clickable { viewModel.updateEntityPhysics(entity.copy(collisionShape = shape)) }
+                            .testTag("phys_shape_${shape.name.lowercase()}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            shape.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                            color = if (active) CyanBright else TextSecondary,
+                        )
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(SurfaceChip)
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                        .clickable { viewModel.applyPhysicsImpulse(entity.id, Vec3Data(0f, 5.5f * entity.mass, 0f)) }
+                        .testTag("phys_impulse_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Impulse +Y", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = CyanBright)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(SurfaceChip)
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                        .clickable { viewModel.raycastEntityDown(entity.id) }
+                        .testTag("phys_raycast_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Raycast Down", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = AmberTertiary)
+                }
+            }
+            if (uiState.lastRaycastInfo.isNotBlank()) {
+                Text(
+                    text = uiState.lastRaycastInfo,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                    color = CyanBright,
+                )
+            }
+        }
+
+        // ASTA 0.5 Vehicle Physics & Driving Inspector
+        InspectorSectionCard("VEHICLE PHYSICS & DRIVING") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Vehicle Physics Enabled", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Switch(
+                    checked = entity.vehicleEnabled,
+                    onCheckedChange = { enabled ->
+                        viewModel.updateEntityVehicle(
+                            entity.copy(
+                                vehicleEnabled = enabled,
+                                physicsEnabled = if (enabled) true else entity.physicsEnabled,
+                            )
+                        )
+                    },
+                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
+                    modifier = Modifier.testTag("vehicle_enable_switch"),
+                )
+            }
+            if (entity.vehicleEnabled) {
+                CompactSliderRow("Veh Mass (kg)", entity.vehicleMass, 400f..5000f, decimals = 0) {
+                    viewModel.updateEntityVehicle(entity.copy(vehicleMass = it), recordUndo = false)
+                }
+                CompactSliderRow("Engine Force", entity.engineForce, 1000f..15000f, decimals = 0) {
+                    viewModel.updateEntityVehicle(entity.copy(engineForce = it), recordUndo = false)
+                }
+                CompactSliderRow("Brake Force", entity.brakeForce, 1000f..20000f, decimals = 0) {
+                    viewModel.updateEntityVehicle(entity.copy(brakeForce = it), recordUndo = false)
+                }
+                CompactSliderRow("Steer Angle", entity.maxSteerAngleDeg, 10f..48f, decimals = 0) {
+                    viewModel.updateEntityVehicle(entity.copy(maxSteerAngleDeg = it), recordUndo = false)
+                }
+                CompactSliderRow("Max Speed", entity.maxSpeedKmh, 30f..240f, decimals = 0) {
+                    viewModel.updateEntityVehicle(entity.copy(maxSpeedKmh = it), recordUndo = false)
+                }
+                Text("Forward Gears (${entity.gearCount})", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = TextSecondary)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(3, 4, 5, 6).forEach { gears ->
+                        val active = entity.gearCount == gears
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (active) CyanContainer else SurfaceChip)
+                                .border(1.dp, if (active) CyanPrimary else BorderSubtle, RoundedCornerShape(4.dp))
+                                .clickable { viewModel.updateEntityVehicle(entity.copy(gearCount = gears)) }
+                                .testTag("vehicle_gear_count_$gears"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("${gears}G", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = if (active) CyanBright else TextSecondary)
+                        }
+                    }
+                }
+                CompactSliderRow("Wheel Radius", entity.wheelRadius, 0.22f..0.75f, decimals = 2) {
+                    viewModel.updateEntityVehicle(entity.copy(wheelRadius = it), recordUndo = false)
+                }
+                CompactSliderRow("Susp Stiffness", entity.suspensionStrength, 6000f..80000f, decimals = 0) {
+                    viewModel.updateEntityVehicle(entity.copy(suspensionStrength = it), recordUndo = false)
+                }
+                CompactSliderRow("Susp Damping", entity.suspensionDamping, 600f..14000f, decimals = 0) {
+                    viewModel.updateEntityVehicle(entity.copy(suspensionDamping = it), recordUndo = false)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(SurfaceChip)
+                            .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                            .clickable { viewModel.attachVehicleWheels(entity.id) }
+                            .testTag("vehicle_attach_wheels_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Attach 4 Wheels", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = CyanBright)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(SurfaceChip)
+                            .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                            .clickable { viewModel.resetActiveVehicle(entity.id) }
+                            .testTag("vehicle_reset_inspector_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Reset Vehicle", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = AmberTertiary)
+                    }
+                }
+                Text("Driving Camera Mode", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = TextSecondary)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    VehicleCameraModeUi.entries.forEach { cam ->
+                        val active = uiState.vehicleCameraMode == cam
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (active) CyanContainer else SurfaceChip)
+                                .border(1.dp, if (active) CyanPrimary else BorderSubtle, RoundedCornerShape(4.dp))
+                                .clickable { viewModel.setVehicleCameraMode(cam) }
+                                .testTag("vehicle_cam_${cam.name.lowercase()}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(cam.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = if (active) CyanBright else TextSecondary)
+                        }
+                    }
+                }
+                CompactSliderRow("Cam Distance", uiState.vehicleCameraDistance, 2.8f..14f, decimals = 1) {
+                    viewModel.updateVehicleCameraConfig(it, uiState.vehicleCameraHeight)
+                }
+                CompactSliderRow("Cam Height", uiState.vehicleCameraHeight, 0.8f..5.0f, decimals = 1) {
+                    viewModel.updateVehicleCameraConfig(uiState.vehicleCameraDistance, it)
+                }
+            }
+        }
+
+        // ASTA 0.6 Advanced Animation & Rig Inspector
+        AnimationInspectorSection(
+            entity = entity,
+            uiState = uiState,
+            viewModel = viewModel,
+        )
     }
 
     if (entity.type.isLight) {
@@ -779,10 +1051,11 @@ private fun CompactSliderRow(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    decimals: Int = 2,
     onChange: (Float) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(24.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = TextSecondary, modifier = Modifier.width(66.dp), maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = TextSecondary, modifier = Modifier.width(72.dp), maxLines = 1)
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
@@ -791,10 +1064,11 @@ private fun CompactSliderRow(
             modifier = Modifier.weight(1f),
         )
         Text(
-            String.format(Locale.US, "%.2f", value),
+            String.format(Locale.US, "%.${decimals}f", value),
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
             color = TextPrimary,
-            modifier = Modifier.width(32.dp),
+            modifier = Modifier.width(42.dp),
+            maxLines = 1,
         )
     }
 }

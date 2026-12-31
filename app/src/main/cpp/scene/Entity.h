@@ -1,8 +1,11 @@
 #pragma once
 
+#include "animation/AnimationTypes.h"
 #include "core/Types.h"
 #include "math/Vec.h"
+#include "physics/PhysicsTypes.h"
 #include "scene/Transform.h"
+#include "vehicle/VehicleTypes.h"
 #include <string>
 
 namespace asta {
@@ -25,11 +28,19 @@ struct Entity {
     u32 materialId = 1;
     u32 customMeshId = 0;
     LightComponent light{};
+    PhysicsComponent physics{};
+    VehicleComponent vehicle{};
+    AnimationComponent anim{};
     bool visible = true;
     bool castShadows = true;
     bool receiveShadows = true;
     bool autoRotate = false;
     Vec3 autoRotateSpeedDegPerSec{0.0f, 20.0f, 0.0f};
+
+    // ASTA 0.3 cached hierarchy state (updated by Scene::UpdateWorldTransforms)
+    bool transformDirty = true;
+    bool worldVisible = true;
+    Mat4 cachedWorldMatrix = Mat4::Identity();
 };
 
 } // namespace asta

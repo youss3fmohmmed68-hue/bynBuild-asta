@@ -156,7 +156,15 @@ fun TopToolbar(
                 itemsProvider = {
                     listOf(
                         InWindowMenuEntry.Action("${if (uiState.showRightPanel) "✓ " else "   "}Outliner & Details") { viewModel.toggleRightPanel() },
-                        InWindowMenuEntry.Action("${if (uiState.showBottomPanel) "✓ " else "   "}Content Browser") { viewModel.toggleBottomPanel() },
+                        InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 0) "✓ " else "   "}Content Browser") {
+                            viewModel.setBottomDockTab(0)
+                        },
+                        InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 1) "✓ " else "   "}Animation Timeline") {
+                            viewModel.setBottomDockTab(1)
+                        },
+                        InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 2) "✓ " else "   "}Skeleton Viewer") {
+                            viewModel.setBottomDockTab(2)
+                        },
                         InWindowMenuEntry.Action("${if (uiState.showStatsOverlay) "✓ " else "   "}Viewport Stats") { viewModel.toggleStatsOverlay() },
                         InWindowMenuEntry.Action("Performance Monitor...") { viewModel.openDialog(EditorDialogType.PERF_MONITOR) },
                         InWindowMenuEntry.Divider,
@@ -181,6 +189,8 @@ fun TopToolbar(
                         InWindowMenuEntry.Action("Add Point Light") { viewModel.createEntity(EntityType.POINT_LIGHT) },
                         InWindowMenuEntry.Action("Add Spot Light") { viewModel.createEntity(EntityType.SPOT_LIGHT) },
                         InWindowMenuEntry.Action("Add Group Folder") { viewModel.createEntity(EntityType.GROUP) },
+                        InWindowMenuEntry.Action("Add Drivable Vehicle") { viewModel.createVehicleActor() },
+                        InWindowMenuEntry.Action("Add Skinned Character") { viewModel.createSkinnedCharacter() },
                         InWindowMenuEntry.Divider,
                         InWindowMenuEntry.Action("New PBR Material...") { viewModel.openDialog(EditorDialogType.CREATE_MATERIAL) },
                     )
@@ -193,7 +203,18 @@ fun TopToolbar(
                     buildList {
                         add(InWindowMenuEntry.Action("Recompile GLSL Shaders") { viewModel.recompileShadersAndBuild() })
                         add(InWindowMenuEntry.Action("Load Graphics Test Scene") { viewModel.loadGraphicsValidationScene() })
-                        add(InWindowMenuEntry.Action("Graphics & EGL Diagnostics...") { viewModel.openGraphicsDiagnostics() })
+                        add(InWindowMenuEntry.Action("Load Physics Test Scene") { viewModel.loadPhysicsValidationScene() })
+                        add(InWindowMenuEntry.Action("Run C++ Physics Self-Tests") { viewModel.runPhysicsSelfTests() })
+                        add(InWindowMenuEntry.Action("Load Vehicle Driving Track") { viewModel.loadVehicleValidationScene() })
+                        add(InWindowMenuEntry.Action("Run C++ Vehicle Self-Tests") { viewModel.runVehicleSelfTests() })
+                        add(InWindowMenuEntry.Action("Load Animation Showcase") { viewModel.loadAnimationValidationScene() })
+                        add(InWindowMenuEntry.Action("Run C++ Animation Self-Tests") { viewModel.runAnimationSelfTests() })
+                        add(InWindowMenuEntry.Action("${if (uiState.physicsDebugVisible) "✓ " else "   "}Physics Debug Wireframe") { viewModel.togglePhysicsDebug() })
+                        add(InWindowMenuEntry.Action("${if (uiState.vehicleDebugVisible) "✓ " else "   "}Vehicle Debug Wireframe") { viewModel.toggleVehicleDebug() })
+                        add(InWindowMenuEntry.Action("${if (uiState.skeletonDebugVisible) "✓ " else "   "}Skeleton Debug Wireframe") { viewModel.toggleSkeletonDebug() })
+                        add(InWindowMenuEntry.Action("${if (uiState.terrainEnabled) "✓ " else "   "}Procedural Terrain Ground") { viewModel.toggleTerrainEnabled() })
+                        add(InWindowMenuEntry.Divider)
+                        add(InWindowMenuEntry.Action("Graphics & Physics Diagnostics...") { viewModel.openGraphicsDiagnostics() })
                         add(InWindowMenuEntry.Action("GPU Stress Validation...") { viewModel.openDialog(EditorDialogType.STRESS_VALIDATION) })
                         add(InWindowMenuEntry.Divider)
                         ShadowQuality.entries.forEach { q ->
@@ -213,7 +234,7 @@ fun TopToolbar(
                     listOf(
                         InWindowMenuEntry.Action("Controls & Engine Guide") { viewModel.openDialog(EditorDialogType.HELP) },
                         InWindowMenuEntry.Action("About ASTA ENGINE") {
-                            viewModel.setStatus("ASTA ENGINE v0.2 · C++17 · OpenGL ES 3.0 PBR")
+                            viewModel.setStatus("ASTA ENGINE v0.6 · C++17 · OpenGL ES 3.0 PBR + Physics + Vehicles + Animation")
                         },
                     )
                 },

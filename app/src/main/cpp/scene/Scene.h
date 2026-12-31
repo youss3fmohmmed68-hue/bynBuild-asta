@@ -4,10 +4,14 @@
 #include "math/Mat4.h"
 #include "math/Vec.h"
 #include "scene/Entity.h"
+#include "world/SpatialGrid.h"
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace asta {
+
+class AnimationSystem;
 
 class Scene {
 public:
@@ -15,6 +19,9 @@ public:
 
     void BuildDefaultEditorScene();
     void BuildGraphicsValidationScene();
+    void BuildPhysicsValidationScene();
+    void BuildVehicleValidationScene();
+    void BuildAnimationValidationScene(AnimationSystem& animSys);
     void BuildStressTestScene(i32 targetMeshCount);
     void Clear();
 
@@ -22,6 +29,8 @@ public:
 
     // Entity management
     u32 CreateEntity(const std::string& name, EntityType type, u32 parentId = 0);
+    u32 CreateVehicleActor(const std::string& name, u32 parentId = 0);
+    u32 CreateSkinnedCharacterActor(const std::string& name, u32 parentId = 0);
     bool DeleteEntity(u32 id);
     u32 DuplicateEntity(u32 id);
     bool ReparentEntity(u32 id, u32 newParentId);
@@ -29,6 +38,7 @@ public:
     Entity* FindEntity(u32 id);
     const Entity* FindEntity(u32 id) const;
     const std::vector<Entity>& GetEntities() const { return m_entities; }
+    std::vector<Entity>& GetEntitiesMutable() { return m_entities; }
 
     void SetSelectedEntityId(u32 id) { m_selectedEntityId = id; }
     u32 GetSelectedEntityId() const { return m_selectedEntityId; }
@@ -38,7 +48,17 @@ public:
     Mat4 GetWorldMatrix(u32 entityId) const;
     bool IsEffectivelyVisible(u32 entityId) const;
 
-    // Raycast selection against visible mesh/light entities
+    // ASTA 0.3 cached transform & visibility updates (returns number of entities updated)
+    void MarkTransformDirty(u32 id);
+    void MarkAllTransformsDirty();
+    u32 UpdateWorldTransforms();
+    u32 GetLastDirtyTransformUpdates() const { return m_lastDirtyUpdates; }
+
+    // ASTA 0.4 spatial partitioning for large-scene raycast picking & queries
+    void RebuildSpatialIndex();
+    u32 GetSpatialCellCount() const { return m_spatialGrid.GetCellCount(); }
+
+    // Raycast selection against visible mesh/light entities (accelerated via SpatialGrid)
     u32 PickEntity(const Ray& ray) const;
 
     // Ambient lighting settings
@@ -55,10 +75,17 @@ public:
     void ReplaceEntities(const std::vector<Entity>& entities, u32 selectedId, u32 nextId);
 
 private:
+    void RebuildIndexMap();
+
     std::vector<Entity> m_entities;
+    std::unordered_map<u32, size_t> m_idToIndex;
     std::vector<Entity> m_playSnapshot;
+    SpatialGrid m_spatialGrid;
     u32 m_selectedEntityId = 0;
     u32 m_nextEntityId = 1;
+    u32 m_lastDirtyUpdates = 0;
+    bool m_hierarchyDirty = true;
+    bool m_spatialDirty = true;
 
     Vec3 m_ambientColor{0.58f, 0.68f, 0.84f};
     f32 m_ambientIntensity = 0.28f;

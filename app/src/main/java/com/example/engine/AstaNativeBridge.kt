@@ -41,6 +41,9 @@ object AstaNativeBridge {
     external fun nativeSetGridVisible(visible: Boolean)
     external fun nativeSetAxesVisible(visible: Boolean)
     external fun nativeSetGizmosVisible(visible: Boolean)
+    external fun nativeSetFrustumCullingEnabled(enabled: Boolean)
+    external fun nativeSetBatchingEnabled(enabled: Boolean)
+    external fun nativeReleaseUnusedAssets(): Int
     external fun nativeFocusSelected()
     external fun nativeResetCamera()
     external fun nativeRecompileShaders(): Boolean
@@ -67,6 +70,79 @@ object AstaNativeBridge {
     )
     external fun nativeSetEntityAutoRotate(id: Int, autoRotate: Boolean)
     external fun nativeSetAmbientLighting(r: Float, g: Float, b: Float, intensity: Float)
+
+    // ASTA 0.4 Physics & World Systems
+    external fun nativeSetEntityPhysics(
+        id: Int,
+        enabled: Boolean,
+        mass: Float,
+        gravityEnabled: Boolean,
+        isStatic: Boolean,
+        isKinematic: Boolean,
+        collisionEnabled: Boolean,
+        shape: Int,
+    )
+    external fun nativeApplyPhysicsImpulse(id: Int, ix: Float, iy: Float, iz: Float)
+    external fun nativeRaycastEntityDown(id: Int): String
+    external fun nativeSetPhysicsDebugVisible(visible: Boolean)
+    external fun nativeSetTerrainEnabled(enabled: Boolean)
+    external fun nativeLoadPhysicsValidationScene()
+    external fun nativeRunPhysicsSelfTests(): String
+
+    // ASTA 0.5 Vehicle Physics & Driving Systems
+    external fun nativeCreateVehicleActor(name: String, parentId: Int): Int
+    external fun nativeAttachVehicleWheels(id: Int): Boolean
+    external fun nativeSetEntityVehicle(
+        id: Int,
+        enabled: Boolean,
+        mass: Float,
+        engineForce: Float,
+        brakeForce: Float,
+        maxSteerAngleDeg: Float,
+        maxSpeedKmh: Float,
+        gearCount: Int,
+        wheelRadius: Float,
+        suspensionStrength: Float,
+        suspensionDamping: Float,
+    )
+    external fun nativeSetVehicleTouchInput(throttle: Float, brakeOrReverse: Float, steer: Float, handbrake: Boolean)
+    external fun nativeSetVehicleKeyboardInput(forward: Boolean, backward: Boolean, left: Boolean, right: Boolean, handbrake: Boolean)
+    external fun nativeResetVehicle(id: Int): Boolean
+    external fun nativeSetVehicleCameraMode(mode: Int)
+    external fun nativeSetVehicleCameraConfig(distance: Float, height: Float, smoothness: Float)
+    external fun nativeSetVehicleDebugVisible(visible: Boolean)
+    external fun nativeLoadVehicleValidationScene()
+    external fun nativeRunVehicleSelfTests(): String
+
+    // ASTA 0.6 Advanced Animation Systems
+    external fun nativeCreateSkinnedCharacter(name: String, parentId: Int): Int
+    external fun nativeImportSkeletalObjEntity(name: String, objSource: String): Int
+    external fun nativeSetEntityAnimation(
+        id: Int,
+        enabled: Boolean,
+        skeletonId: Int,
+        clipId: Int,
+        secondaryClipId: Int,
+        blendWeight: Float,
+        playbackSpeed: Float,
+        playing: Boolean,
+        loop: Boolean,
+        useStateMachine: Boolean,
+        stateSpeedParam: Float,
+        bindToVehicle: Boolean,
+    )
+    external fun nativeTriggerEntityAnimationAction(id: Int)
+    external fun nativeSeekEntityAnimation(id: Int, timeSec: Float)
+    external fun nativeAddOrUpdateEntityKeyframe(id: Int, timeSec: Float, interpMode: Int): Int
+    external fun nativeRemoveEntityKeyframe(id: Int, timeSec: Float): Boolean
+    external fun nativeCreateCustomAnimationClip(pipeSerializedClip: String): Int
+    external fun nativeSetSkeletonDebugVisible(visible: Boolean)
+    external fun nativeLoadAnimationValidationScene()
+    external fun nativeRunAnimationSelfTests(): String
+    external fun nativeGetAnimClipsState(): String
+    external fun nativeGetSkeletonState(skeletonId: Int): String
+    external fun nativeGetEntityKeyframes(entityId: Int): String
+    external fun nativeGetAnimEvents(): String
 
     external fun nativeCreateMaterial(name: String, r: Float, g: Float, b: Float, metallic: Float, roughness: Float): Int
     external fun nativeUpdateMaterial(
@@ -123,6 +199,41 @@ object AstaNativeBridge {
             glErrorCount = if (raw.size >= 27) raw[24].toInt() else 0,
             lastGlError = if (raw.size >= 27) raw[25].toInt() else 0,
             textureCount = if (raw.size >= 27) raw[26].toInt() else 0,
+            visibleObjects = if (raw.size >= 36) raw[27].toInt() else 0,
+            culledObjects = if (raw.size >= 36) raw[28].toInt() else 0,
+            batchCount = if (raw.size >= 36) raw[29].toInt() else 0,
+            instancedObjects = if (raw.size >= 36) raw[30].toInt() else 0,
+            cpuFrameTimeMs = if (raw.size >= 36) raw[31] else 0f,
+            gpuFrameTimeMs = if (raw.size >= 36) raw[32] else -1f,
+            gpuMemoryKb = if (raw.size >= 36) raw[33].toInt() else 0,
+            assetCacheHits = if (raw.size >= 36) raw[34].toInt() else 0,
+            dirtyTransformUpdates = if (raw.size >= 36) raw[35].toInt() else 0,
+            physicsBodies = if (raw.size >= 43) raw[36].toInt() else 0,
+            activePhysicsBodies = if (raw.size >= 43) raw[37].toInt() else 0,
+            collisionCount = if (raw.size >= 43) raw[38].toInt() else 0,
+            physicsSubsteps = if (raw.size >= 43) raw[39].toInt() else 0,
+            physicsStepMs = if (raw.size >= 43) raw[40] else 0f,
+            spatialCells = if (raw.size >= 43) raw[41].toInt() else 0,
+            terrainEnabled = if (raw.size >= 43) raw[42] > 0.5f else false,
+            vehicleCount = if (raw.size >= 52) raw[43].toInt() else 0,
+            activeVehicleId = if (raw.size >= 52) raw[44].toInt() else 0,
+            vehicleSpeedKmh = if (raw.size >= 52) raw[45] else 0f,
+            vehicleGear = if (raw.size >= 52) raw[46].toInt() else 1,
+            vehicleRpm = if (raw.size >= 52) raw[47] else 850f,
+            vehicleSteerDeg = if (raw.size >= 52) raw[48] else 0f,
+            vehicleGroundedWheels = if (raw.size >= 52) raw[49].toInt() else 0,
+            vehicleCameraMode = if (raw.size >= 52) VehicleCameraModeUi.fromNative(raw[50].toInt()) else VehicleCameraModeUi.EDITOR_ORBIT,
+            vehicleStepMs = if (raw.size >= 52) raw[51] else 0f,
+            animatedEntities = if (raw.size >= 62) raw[52].toInt() else 0,
+            skinnedMeshes = if (raw.size >= 62) raw[53].toInt() else 0,
+            animClipCount = if (raw.size >= 62) raw[54].toInt() else 0,
+            animSkeletonCount = if (raw.size >= 62) raw[55].toInt() else 0,
+            activeAnimBones = if (raw.size >= 62) raw[56].toInt() else 0,
+            animPlayheadSec = if (raw.size >= 62) raw[57] else 0f,
+            animDurationSec = if (raw.size >= 62) raw[58] else 1f,
+            animStateId = if (raw.size >= 62) AnimStateUi.fromNative(raw[59].toInt()) else AnimStateUi.IDLE,
+            animBlendWeight = if (raw.size >= 62) raw[60] else 0f,
+            animStepMs = if (raw.size >= 62) raw[61] else 0f,
         )
     }
 
@@ -132,6 +243,9 @@ object AstaNativeBridge {
             val p = line.split('|')
             if (p.size < 26) return@mapNotNull null
             runCatching {
+                val hasPhysics = p.size >= 35
+                val hasVehicle = p.size >= 46
+                val hasAnim = p.size >= 58
                 SceneEntityUi(
                     id = p[0].toInt(),
                     parentId = p[1].toInt(),
@@ -151,6 +265,38 @@ object AstaNativeBridge {
                     lightInnerCone = p[23].toFloat(),
                     lightOuterCone = p[24].toFloat(),
                     lightCastShadows = p[25] == "1",
+                    physicsEnabled = if (hasPhysics) p[26] == "1" else false,
+                    mass = if (hasPhysics) p[27].toFloat() else 1.0f,
+                    density = if (hasPhysics) p[28].toFloat() else 1.0f,
+                    gravityEnabled = if (hasPhysics) p[29] == "1" else true,
+                    isStatic = if (hasPhysics) p[30] == "1" else false,
+                    isKinematic = if (hasPhysics) p[31] == "1" else false,
+                    collisionEnabled = if (hasPhysics) p[32] == "1" else true,
+                    collisionShape = if (hasPhysics) CollisionShapeUi.fromNative(p[33].toInt()) else CollisionShapeUi.BOX,
+                    isGrounded = if (hasPhysics) p[34] == "1" else false,
+                    vehicleEnabled = if (hasVehicle) p[35] == "1" else false,
+                    vehicleMass = if (hasVehicle) p[36].toFloat() else 1250.0f,
+                    engineForce = if (hasVehicle) p[37].toFloat() else 5600.0f,
+                    brakeForce = if (hasVehicle) p[38].toFloat() else 8500.0f,
+                    maxSteerAngleDeg = if (hasVehicle) p[39].toFloat() else 32.0f,
+                    maxSpeedKmh = if (hasVehicle) p[40].toFloat() else 120.0f,
+                    gearCount = if (hasVehicle) p[41].toInt() else 5,
+                    wheelRadius = if (hasVehicle) p[42].toFloat() else 0.36f,
+                    suspensionStrength = if (hasVehicle) p[43].toFloat() else 28000.0f,
+                    suspensionDamping = if (hasVehicle) p[44].toFloat() else 4200.0f,
+                    vehicleGear = if (hasVehicle) p[45].toInt() else 1,
+                    animEnabled = if (hasAnim) p[46] == "1" else false,
+                    animSkeletonId = if (hasAnim) p[47].toInt() else 0,
+                    animClipId = if (hasAnim) p[48].toInt() else 0,
+                    animSecondaryClipId = if (hasAnim) p[49].toInt() else 0,
+                    animBlendWeight = if (hasAnim) p[50].toFloat() else 0f,
+                    animPlaybackSpeed = if (hasAnim) p[51].toFloat() else 1f,
+                    animTimeSec = if (hasAnim) p[52].toFloat() else 0f,
+                    animPlaying = if (hasAnim) p[53] == "1" else false,
+                    animLoop = if (hasAnim) p[54] == "1" else true,
+                    animUseStateMachine = if (hasAnim) p[55] == "1" else false,
+                    animStateSpeedParam = if (hasAnim) p[56].toFloat() else 0f,
+                    animBindToVehicle = if (hasAnim) p[57] == "1" else false,
                 )
             }.getOrNull()
         }.toList()
@@ -177,6 +323,69 @@ object AstaNativeBridge {
                 )
             }.getOrNull()
         }.toList()
+    }
+
+    fun parseAnimClips(raw: String): List<AnimClipUi> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence().mapNotNull { line ->
+            val p = line.split('|')
+            if (p.size < 8) return@mapNotNull null
+            runCatching {
+                AnimClipUi(
+                    id = p[0].toInt(),
+                    name = p[1],
+                    durationSec = p[2].toFloat(),
+                    loop = p[3] == "1",
+                    isObjectClip = p[4] == "1",
+                    boneChannels = p[5].toInt(),
+                    keyframeCount = p[6].toInt(),
+                    eventCount = p[7].toInt(),
+                )
+            }.getOrNull()
+        }.toList()
+    }
+
+    fun parseSkeletonBones(raw: String): List<BoneUi> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence().mapNotNull { line ->
+            val p = line.split('|')
+            if (p.size < 6) return@mapNotNull null
+            runCatching {
+                BoneUi(
+                    index = p[0].toInt(),
+                    parentIndex = p[1].toInt(),
+                    name = p[2],
+                    bindPosition = Vec3Data(p[3].toFloat(), p[4].toFloat(), p[5].toFloat()),
+                )
+            }.getOrNull()
+        }.toList()
+    }
+
+    fun parseEntityKeyframes(raw: String): List<KeyframeUi> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence().mapNotNull { line ->
+            val p = line.split('|')
+            if (p.size < 11) return@mapNotNull null
+            runCatching {
+                KeyframeUi(
+                    timeSec = p[0].toFloat(),
+                    interp = AnimInterpModeUi.fromNative(p[1].toInt()),
+                    position = Vec3Data(p[2].toFloat(), p[3].toFloat(), p[4].toFloat()),
+                    rotation = Vec3Data(p[5].toFloat(), p[6].toFloat(), p[7].toFloat()),
+                    scale = Vec3Data(p[8].toFloat(), p[9].toFloat(), p[10].toFloat()),
+                )
+            }.getOrNull()
+        }.toList()
+    }
+
+    fun serializeCustomClipPayload(clip: CustomAnimClipData): String {
+        val safeName = clip.name.replace('|', '_').replace(';', '_')
+        val keys = clip.keyframes.joinToString(";") { kf ->
+            "${kf.timeSec},${kf.position.x},${kf.position.y},${kf.position.z}," +
+                "${kf.rotation.x},${kf.rotation.y},${kf.rotation.z}," +
+                "${kf.scale.x},${kf.scale.y},${kf.scale.z},${kf.interp.nativeValue}"
+        }
+        return "$safeName|${clip.durationSec}|${if (clip.loop) 1 else 0}|$keys"
     }
 
     fun clearCachedInfo() {

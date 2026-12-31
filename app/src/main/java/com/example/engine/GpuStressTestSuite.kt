@@ -45,6 +45,11 @@ data class StressStageResult(
     val nativeHeapEndMb: Float = 0f,
     val glErrorDelta: Int = 0,
     val eglErrorDelta: Int = 0,
+    val visibleObjects: Int = 0,
+    val culledObjects: Int = 0,
+    val batchCount: Int = 0,
+    val instancedObjects: Int = 0,
+    val gpuMemoryKb: Int = 0,
 ) {
     val javaHeapGrowthMb: Float get() = javaHeapEndMb - javaHeapStartMb
     val nativeHeapGrowthMb: Float get() = nativeHeapEndMb - nativeHeapStartMb
@@ -170,7 +175,7 @@ object GpuStressTestSuite {
         deviceLabel: String,
     ): String {
         val sb = StringBuilder()
-        sb.appendLine("# ASTA ENGINE 0.2 — GPU Stress Validation Report")
+        sb.appendLine("# ASTA ENGINE 0.3 — GPU Stress Validation Report")
         sb.appendLine("Device: $deviceLabel")
         sb.appendLine("GPU Renderer: ${telemetry.gpuRenderer}")
         sb.appendLine("OpenGL ES Version: ${telemetry.glVersion}")
@@ -178,18 +183,18 @@ object GpuStressTestSuite {
         sb.appendLine("Run Status: ${state.status}")
         sb.appendLine()
         sb.appendLine("## 1. Stress Matrix Comparison")
-        sb.appendLine("| Test | Status | Avg FPS | Min FPS | Peak FPS | Frame ms | DC | Tris | Lights | Java MB (Δ) | Native MB (Δ) | GL Err | EGL Err |")
-        sb.appendLine("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        sb.appendLine("| Test | Status | Avg FPS | Min FPS | Peak FPS | Frame ms | DC | Vis/Cull | Batch | Inst | Tris | Lights | GPU KB | Java MB (Δ) | Native MB (Δ) | GL Err | EGL Err |")
+        sb.appendLine("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
 
         for (r in state.results) {
             if (!r.measured) {
-                sb.appendLine("| ${r.spec.label} | NOT MEASURED | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |")
+                sb.appendLine("| ${r.spec.label} | NOT MEASURED | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |")
             } else {
                 val st = if (r.partial) "PARTIAL (${String.format(Locale.US, "%.1fs", r.durationSec)})" else "MEASURED"
                 sb.appendLine(
                     String.format(
                         Locale.US,
-                        "| %s | %s | %.1f | %.1f | %.1f | %.2f | %d | %d | %d | %.1f (%+.1f) | %.1f (%+.1f) | %d | %d |",
+                        "| %s | %s | %.1f | %.1f | %.1f | %.2f | %d | %d/%d | %d | %d | %d | %d | %d | %.1f (%+.1f) | %.1f (%+.1f) | %d | %d |",
                         r.spec.label,
                         st,
                         r.avgFps,
@@ -197,8 +202,13 @@ object GpuStressTestSuite {
                         r.peakFps,
                         r.avgFrameTimeMs,
                         r.drawCalls,
+                        r.visibleObjects,
+                        r.culledObjects,
+                        r.batchCount,
+                        r.instancedObjects,
                         r.triangles,
                         r.lightCount,
+                        r.gpuMemoryKb,
                         r.javaHeapEndMb,
                         r.javaHeapGrowthMb,
                         r.nativeHeapEndMb,

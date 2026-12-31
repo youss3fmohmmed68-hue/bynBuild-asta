@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -119,17 +120,15 @@ fun EditorDialogHost(
         EditorDialogType.STRESS_VALIDATION -> StressValidationDialog(uiState, viewModel)
 
         EditorDialogType.HELP -> InfoDialog(
-            title = "ASTA ENGINE 0.2 · Controls & Testing",
+            title = "ASTA ENGINE 0.6 · Controls, Physics, Vehicles & Animation",
             body = "• Tap actor in viewport: Raycast Select\n" +
                 "• 1-Finger / Stylus / Left Mouse Drag (Select tool): Orbit Camera\n" +
                 "• 1-Finger / Stylus / Left Mouse Drag (Move/Rotate/Scale): Transform Selected Actor\n" +
                 "• 2-Finger Pinch + Drag: Zoom & Pan Camera\n" +
-                "• Mouse Scroll Wheel: Zoom Camera\n" +
-                "• Mouse Middle / Right Drag: Pan Camera (safe, no actor mutation)\n" +
-                "• Tap viewport stats pill or Window → Performance Monitor: Live FPS, Heap & Report Export\n" +
-                "• Build → Load Graphics Test Scene: PBR, Normal Map, Dir/Point/Spot lights & Shadows\n" +
-                "• Drag panel dividers: Resize Outliner/Details & Content Browser\n" +
-                "• Tap Content Browser asset twice: Open Scene / Spawn Mesh / Apply Material or Texture",
+                "• Build → Load Vehicle Driving Track & press Play: Drive with Touch HUD or WASD / Arrows, Space = Handbrake, C = Camera (Chase/Hood/Orbit), R = Reset\n" +
+                "• Build → Load Animation Showcase & Bottom Dock (Timeline / Skeleton): Scrub playhead, record Linear/Step/Cubic keyframes, inspect 12-bone Skeleton & toggle SkelDbg\n" +
+                "• Details → ANIMATION & RIG (0.6): Enable State Machine (Idle/Walk/Run/Action), Blend secondary clips, Trigger Action, or link speed to active vehicle\n" +
+                "• Viewport PhysDbg / VehDbg / SkelDbg / Cam / Terrain chips: Toggle Wireframe Debug, Camera Modes & Procedural Terrain",
             onDismiss = { viewModel.closeDialog() },
         )
     }
@@ -302,6 +301,78 @@ private fun PerfMonitorDialog(uiState: EditorUiState, viewModel: EditorViewModel
                 String.format(java.util.Locale.US, "%d samples · %.1f s", p.sampleCount, p.elapsedSec),
             )
             MetricRow(
+                "CPU Render / GPU Timer",
+                if (t.gpuFrameTimeMs >= 0f) {
+                    String.format(java.util.Locale.US, "CPU %.2f ms · GPU %.2f ms", t.cpuFrameTimeMs, t.gpuFrameTimeMs)
+                } else {
+                    String.format(java.util.Locale.US, "CPU %.2f ms · GPU N/A (unsupported)", t.cpuFrameTimeMs)
+                },
+            )
+            MetricRow(
+                "Visible / Culled Objects",
+                "${t.visibleObjects} visible · ${t.culledObjects} culled",
+            )
+            MetricRow(
+                "Batches / Instanced",
+                "${t.batchCount} batches · ${t.instancedObjects} instanced",
+            )
+            MetricRow(
+                "Draw Calls / Triangles",
+                "DC ${t.drawCalls} · Tris ${t.triangles} · Lights ${t.lightCount}",
+            )
+            MetricRow(
+                "GPU Memory (tracked)",
+                String.format(java.util.Locale.US, "%d KB (%.2f MB) · Tex %d", t.gpuMemoryKb, t.gpuMemoryKb / 1024f, t.textureCount),
+            )
+            MetricRow(
+                "Asset Cache / Dirty Transforms",
+                "Hits ${t.assetCacheHits} · Dirty ${t.dirtyTransformUpdates}",
+            )
+            MetricRow(
+                "Physics Bodies / Collisions",
+                "${t.physicsBodies} total (${t.activePhysicsBodies} dyn) · ${t.collisionCount} col",
+            )
+            MetricRow(
+                "Physics Step / Substeps (60Hz)",
+                String.format(java.util.Locale.US, "%.2f ms · %d substeps", t.physicsStepMs, t.physicsSubsteps),
+            )
+            MetricRow(
+                "Spatial Grid / Terrain",
+                "${t.spatialCells} cells · Terrain ${if (t.terrainEnabled) "ON" else "OFF"}",
+            )
+            MetricRow(
+                "Vehicles / Active ID / Cam",
+                "${t.vehicleCount} active (#${t.activeVehicleId}) · Cam ${t.vehicleCameraMode.label}",
+            )
+            MetricRow(
+                "Speed / Gear / RPM / Ground",
+                String.format(
+                    java.util.Locale.US,
+                    "%.1f km/h · G%s · %.0f RPM · W %d/4 (%.2f ms)",
+                    t.vehicleSpeedKmh,
+                    if (t.vehicleGear < 0) "R" else t.vehicleGear.toString(),
+                    t.vehicleRpm,
+                    t.vehicleGroundedWheels,
+                    t.vehicleStepMs,
+                ),
+            )
+            MetricRow(
+                "Animations / Skinned Meshes",
+                "${t.animatedEntities} anim · ${t.skinnedMeshes} skinned · ${t.activeAnimBones} bones (${t.animClipCount} clips)",
+            )
+            MetricRow(
+                "Anim State / Blend / Time",
+                String.format(
+                    java.util.Locale.US,
+                    "%s · blend %.2f · %.2f/%.2fs (%.2f ms)",
+                    t.animStateId.label,
+                    t.animBlendWeight,
+                    t.animPlayheadSec,
+                    t.animDurationSec,
+                    t.animStepMs,
+                ),
+            )
+            MetricRow(
                 "Java Heap (used / max)",
                 String.format(java.util.Locale.US, "%.1f / %.1f MB", p.javaHeapUsedMb, p.javaHeapMaxMb),
             )
@@ -311,10 +382,39 @@ private fun PerfMonitorDialog(uiState: EditorUiState, viewModel: EditorViewModel
             )
             MetricRow("GPU Renderer", t.gpuRenderer)
             MetricRow("OpenGL ES", t.glVersion)
-            MetricRow("Workload", "DC ${t.drawCalls} · Tris ${t.triangles} · Lights ${t.lightCount} · Tex ${t.textureCount}")
             MetricRow("Shadow Map", if (t.shadowMapSize > 0) "${t.shadowMapSize} x ${t.shadowMapSize}" else "Off")
             MetricRow("Surface Lifecycle", "Created ${p.surfaceCreatedCount} · Destroyed ${p.surfaceDestroyedCount}")
             MetricRow("EGL / GL Errors", "EGL ${p.eglErrorCount} · GL ${t.glErrorCount} (0x${t.lastGlError.toString(16)})")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceChip, RoundedCornerShape(5.dp))
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Frustum Culling (A/B)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Switch(
+                    checked = uiState.frustumCullingEnabled,
+                    onCheckedChange = { viewModel.toggleFrustumCulling() },
+                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceChip, RoundedCornerShape(5.dp))
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Batching & Instancing (A/B)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Switch(
+                    checked = uiState.batchingEnabled,
+                    onCheckedChange = { viewModel.toggleBatching() },
+                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
+                )
+            }
             p.lastReportPath?.let { path ->
                 Text(
                     text = "Last report: ${path.substringAfterLast('/')}",
@@ -323,9 +423,16 @@ private fun PerfMonitorDialog(uiState: EditorUiState, viewModel: EditorViewModel
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                TextButton(onClick = { viewModel.releaseUnusedAssets() }) {
+                    Text("Free Unused", color = CyanBright)
+                }
                 TextButton(onClick = { viewModel.openDialog(EditorDialogType.STRESS_VALIDATION) }) {
                     Text("Stress Suite", color = CyanBright)
                 }
@@ -336,7 +443,7 @@ private fun PerfMonitorDialog(uiState: EditorUiState, viewModel: EditorViewModel
                     onClick = { viewModel.exportPerformanceReport() },
                     colors = ButtonDefaults.buttonColors(containerColor = CyanPrimary, contentColor = ObsidianBg),
                 ) {
-                    Text("Export Report")
+                    Text("Export")
                 }
             }
         }
@@ -372,11 +479,20 @@ private fun MetricRow(label: String, value: String) {
             .fillMaxWidth()
             .background(SurfaceChip, RoundedCornerShape(5.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-        Text(value, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextPrimary,
+        )
     }
 }
 

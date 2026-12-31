@@ -1,4 +1,5 @@
 #include "renderer/Texture.h"
+#include "core/AssetManager.h"
 #include "core/Log.h"
 #include <cmath>
 #include <vector>
@@ -10,10 +11,14 @@ Texture::~Texture() {
 }
 
 Texture::Texture(Texture&& other) noexcept
-    : m_textureId(other.m_textureId), m_width(other.m_width), m_height(other.m_height) {
+    : m_textureId(other.m_textureId),
+      m_width(other.m_width),
+      m_height(other.m_height),
+      m_gpuBytes(other.m_gpuBytes) {
     other.m_textureId = 0;
     other.m_width = 0;
     other.m_height = 0;
+    other.m_gpuBytes = 0;
 }
 
 Texture& Texture::operator=(Texture&& other) noexcept {
@@ -22,9 +27,11 @@ Texture& Texture::operator=(Texture&& other) noexcept {
         m_textureId = other.m_textureId;
         m_width = other.m_width;
         m_height = other.m_height;
+        m_gpuBytes = other.m_gpuBytes;
         other.m_textureId = 0;
         other.m_width = 0;
         other.m_height = 0;
+        other.m_gpuBytes = 0;
     }
     return *this;
 }
@@ -70,6 +77,8 @@ bool Texture::UploadRGBA(const u8* rgbaData, i32 width, i32 height, bool generat
 
     m_width = width;
     m_height = height;
+    const u64 baseBytes = static_cast<u64>(width) * static_cast<u64>(height) * 4ULL;
+    m_gpuBytes = (generateMipmaps && width > 1 && height > 1) ? ((baseBytes * 4ULL) / 3ULL) : baseBytes;
     return true;
 }
 
@@ -80,6 +89,7 @@ void Texture::Destroy() {
     }
     m_width = 0;
     m_height = 0;
+    m_gpuBytes = 0;
 }
 
 void Texture::Bind(u32 textureUnit) const {
@@ -168,9 +178,11 @@ void TextureManager::InitializeBuiltins() {
         const u32 id = m_nextId++;
         TextureRecord rec{};
         rec.id = id;
+        rec.contentHash = 0;
         rec.name = "T_ValidationBrick_N";
         rec.texture = std::move(normalTex);
         rec.isNormalMap = true;
+        rec.persistent = true;
         m_records.emplace(id, std::move(rec));
         m_validationNormalId = id;
     }
@@ -184,12 +196,33 @@ void TextureManager::ShutdownGpu() {
         pair.second.texture.Destroy();
     }
     m_records.clear();
+    m_hashToId.clear();
     m_validationNormalId = 0;
+    m_cacheHits = 0;
 }
 
 u32 TextureManager::RegisterTextureRGBA(
     const std::string& name, const u8* data, i32 width, i32 height, bool isNormalMap
 ) {
+    if (!data || width <= 0 || height <= 0) {
+        return 0;
+    }
+
+    // Content-hash deduplication avoids uploading identical textures multiple times.
+    const size_t pixelBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    u64 hash = AssetManager::HashBytes(data, pixelBytes);
+    hash = AssetManager::HashBytes(&width, sizeof(width), hash);
+    hash = AssetManager::HashBytes(&height, sizeof(height), hash);
+    const u8 normFlag = isNormalMap ? 1u : 0u;
+    hash = AssetManager::HashBytes(&normFlag, sizeof(normFlag), hash);
+
+    const auto existing = m_hashToId.find(hash);
+    if (existing != m_hashToId.end() && m_records.find(existing->second) != m_records.end()) {
+        ++m_cacheHits;
+        ASTA_LOGI("Reused cached texture '%s' (id=%u, cacheHits=%u)", name.c_str(), existing->second, m_cacheHits);
+        return existing->second;
+    }
+
     Texture tex;
     if (!tex.UploadRGBA(data, width, height, true, true)) {
         return 0;
@@ -197,12 +230,41 @@ u32 TextureManager::RegisterTextureRGBA(
     const u32 id = m_nextId++;
     TextureRecord record{};
     record.id = id;
+    record.contentHash = hash;
     record.name = name;
     record.texture = std::move(tex);
     record.isNormalMap = isNormalMap;
+    record.persistent = false;
     m_records.emplace(id, std::move(record));
+    m_hashToId[hash] = id;
     ASTA_LOGI("Uploaded texture '%s' (id=%u, %dx%d, normal=%d)", name.c_str(), id, width, height, isNormalMap ? 1 : 0);
     return id;
+}
+
+bool TextureManager::RemoveTexture(u32 id) {
+    auto it = m_records.find(id);
+    if (it == m_records.end() || it->second.persistent) {
+        return false;
+    }
+    if (it->second.contentHash != 0) {
+        auto hIt = m_hashToId.find(it->second.contentHash);
+        if (hIt != m_hashToId.end() && hIt->second == id) {
+            m_hashToId.erase(hIt);
+        }
+    }
+    it->second.texture.Destroy();
+    m_records.erase(it);
+    return true;
+}
+
+u64 TextureManager::GetTotalGpuBytes() const {
+    u64 bytes = m_defaultWhite.GetGpuBytes() +
+                m_defaultNormal.GetGpuBytes() +
+                m_checker.GetGpuBytes();
+    for (const auto& pair : m_records) {
+        bytes += pair.second.texture.GetGpuBytes();
+    }
+    return bytes;
 }
 
 const Texture* TextureManager::GetTexture(u32 id) const {

@@ -1,11 +1,17 @@
 #pragma once
 
+#include "animation/AnimationSystem.h"
 #include "core/Timer.h"
 #include "core/Types.h"
+#include "physics/PhysicsWorld.h"
 #include "renderer/Camera.h"
 #include "renderer/Material.h"
 #include "renderer/Renderer.h"
 #include "scene/Scene.h"
+#include "vehicle/VehicleCamera.h"
+#include "vehicle/VehicleController.h"
+#include "vehicle/VehiclePhysics.h"
+#include "world/TerrainSystem.h"
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -45,6 +51,9 @@ public:
     void SetGridVisible(bool visible);
     void SetAxesVisible(bool visible);
     void SetGizmosVisible(bool visible);
+    void SetFrustumCullingEnabled(bool enabled);
+    void SetBatchingEnabled(bool enabled);
+    u32 ReleaseUnusedAssets();
     void FocusSelectedEntity();
     void ResetCamera();
     bool RecompileShaders();
@@ -68,6 +77,79 @@ public:
     void SetEntityAutoRotate(u32 id, bool autoRotate);
     void SetAmbientLighting(const Vec3& color, f32 intensity);
 
+    // ASTA 0.4 Physics & World Controls
+    void SetEntityPhysics(
+        u32 id,
+        bool enabled,
+        f32 mass,
+        bool gravityEnabled,
+        bool isStatic,
+        bool isKinematic,
+        bool collisionEnabled,
+        CollisionShape shape
+    );
+    void ApplyPhysicsImpulse(u32 id, const Vec3& impulse);
+    void ApplyPhysicsForce(u32 id, const Vec3& force);
+    std::string RaycastEntityDown(u32 id);
+    void SetPhysicsDebugVisible(bool visible);
+    void SetTerrainEnabled(bool enabled);
+    std::string RunPhysicsSelfTests();
+
+    // ASTA 0.5 Vehicle Physics & Driving Controls
+    u32 CreateVehicleActor(const std::string& name, u32 parentId);
+    bool AttachVehicleWheels(u32 id);
+    void SetEntityVehicle(
+        u32 id,
+        bool enabled,
+        f32 mass,
+        f32 engineForce,
+        f32 brakeForce,
+        f32 maxSteerAngleDeg,
+        f32 maxSpeedKmh,
+        i32 gearCount,
+        f32 wheelRadius,
+        f32 suspensionStrength,
+        f32 suspensionDamping
+    );
+    void SetVehicleTouchInput(f32 throttle, f32 brakeOrReverse, f32 steer, bool handbrake);
+    void SetVehicleKeyboardInput(bool forward, bool backward, bool left, bool right, bool handbrake);
+    bool ResetVehicle(u32 id);
+    void SetVehicleCameraMode(VehicleCameraMode mode);
+    void SetVehicleCameraConfig(f32 distance, f32 height, f32 smoothness);
+    void SetVehicleDebugVisible(bool visible);
+    void LoadVehicleValidationScene();
+    std::string RunVehicleSelfTests();
+
+    // ASTA 0.6 Advanced Animation & State Machine Controls
+    u32 CreateSkinnedCharacter(const std::string& name, u32 parentId);
+    u32 ImportSkeletalObjEntity(const std::string& name, const std::string& objSource);
+    void SetEntityAnimation(
+        u32 id,
+        bool enabled,
+        u32 skeletonId,
+        u32 clipId,
+        u32 secondaryClipId,
+        f32 blendWeight,
+        f32 playbackSpeed,
+        bool playing,
+        bool loop,
+        bool useStateMachine,
+        f32 stateSpeedParam,
+        bool bindToVehicle
+    );
+    void TriggerEntityAnimationAction(u32 id);
+    void SeekEntityAnimation(u32 id, f32 timeSec);
+    u32 AddOrUpdateEntityKeyframe(u32 id, f32 timeSec, i32 interpMode);
+    bool RemoveEntityKeyframe(u32 id, f32 timeSec);
+    u32 CreateCustomAnimationClip(const std::string& pipeSerializedClip);
+    void SetSkeletonDebugVisible(bool visible);
+    void LoadAnimationValidationScene();
+    std::string RunAnimationSelfTests();
+    std::string GetAnimClipsStateString() const;
+    std::string GetSkeletonStateString(u32 skeletonId) const;
+    std::string GetEntityKeyframesString(u32 entityId) const;
+    std::string GetAnimEventsString() const;
+
     // Material & Texture CRUD
     u32 CreateMaterial(const std::string& name, const Vec3& baseColor, f32 metallic, f32 roughness);
     bool UpdateMaterial(
@@ -88,6 +170,7 @@ public:
     // Scene Reset / Snapshot replacement
     void ResetDefaultScene();
     void LoadValidationScene();
+    void LoadPhysicsValidationScene();
     void LoadStressTestScene(i32 meshCount);
     void ClearScene();
 
@@ -116,6 +199,12 @@ private:
     MaterialLibrary m_materials;
     Renderer m_renderer;
     Scene m_scene;
+    PhysicsWorld m_physicsWorld;
+    TerrainSystem m_terrain;
+    VehicleController m_vehicleController;
+    VehiclePhysicsSystem m_vehiclePhysics;
+    VehicleCamera m_vehicleCamera;
+    AnimationSystem m_animationSystem;
 
     mutable std::mutex m_telemetryMutex;
     EngineTelemetry m_latestTelemetry{};

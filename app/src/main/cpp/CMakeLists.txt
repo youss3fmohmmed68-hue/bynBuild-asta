@@ -1,17 +1,32 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(asta_engine VERSION 0.2.0 LANGUAGES CXX)
+project(asta_engine VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Core native engine library (Phase 2: PBR, Lighting, Shadows, Materials, Raycast, Editor Core)
+# Core native engine library (0.6: Advanced Animation, Vehicle Physics, Physics Core, Render Core)
 add_library(
     asta_engine
     SHARED
     # Core subsystem
     core/Timer.cpp
+    core/AssetManager.cpp
     core/Engine.cpp
+
+    # Physics & World subsystems (0.4)
+    physics/PhysicsWorld.cpp
+    world/TerrainSystem.cpp
+
+    # Vehicle Physics & Driving subsystems (0.5)
+    vehicle/VehicleController.cpp
+    vehicle/VehicleCamera.cpp
+    vehicle/VehiclePhysics.cpp
+
+    # Advanced Animation & State Machine subsystems (0.6)
+    animation/AnimationCore.cpp
+    animation/AnimationController.cpp
+    animation/AnimationSystem.cpp
 
     # Renderer subsystem (OpenGL ES 3.0)
     renderer/Shader.cpp

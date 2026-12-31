@@ -19,6 +19,7 @@ struct MaterialAsset {
     u32 normalTextureId = 0;
     bool useCheckerPattern = false;
     f32 uvTiling = 1.0f;
+    f32 alpha = 1.0f;
 };
 
 class MaterialLibrary {

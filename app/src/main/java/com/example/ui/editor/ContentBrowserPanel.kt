@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccessibilityNew
+import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
@@ -207,6 +209,8 @@ private fun AssetTile(
         entry.isDirectory -> Icons.Outlined.Folder to AmberTertiary
         entry.extension in listOf("png", "jpg", "jpeg", "webp") -> Icons.Outlined.Image to TealSecondary
         entry.extension in listOf("amesh", "obj") -> Icons.Outlined.ViewInAr to CyanPrimary
+        entry.extension == "aanim" -> Icons.Outlined.Animation to Color(0xFF38BDF8)
+        entry.extension == "askel" -> Icons.Outlined.AccessibilityNew to AmberTertiary
         entry.extension == "amat" -> Icons.Outlined.Palette to Color(0xFFC084FC)
         entry.extension == "asta" -> Icons.Outlined.Schema to Color(0xFF4ADE80)
         entry.extension in listOf("mp3", "wav", "ogg") -> Icons.Outlined.AudioFile to Color(0xFFFB923C)

@@ -178,4 +178,12 @@ void Shader::SetMat4(const char* name, const Mat4& value) {
     }
 }
 
+void Shader::SetMat4Array(const char* name, const Mat4* matrices, i32 count) {
+    if (!matrices || count <= 0) return;
+    const GLint loc = GetUniformLocation(name);
+    if (loc >= 0) {
+        glUniformMatrix4fv(loc, static_cast<GLsizei>(count), GL_FALSE, matrices[0].Data());
+    }
+}
+
 } // namespace asta

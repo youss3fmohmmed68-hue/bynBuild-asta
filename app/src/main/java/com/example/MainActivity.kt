@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,6 +32,7 @@ class MainActivity : ComponentActivity() {
     private var glViewportView: AstaGLTextureView? = null
     private lateinit var contentRepo: ContentBrowserRepository
     private var supportsGles3: Boolean = false
+    private val heldDrivingKeys = mutableSetOf<Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -99,12 +101,65 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        heldDrivingKeys.clear()
+        viewModel.setVehicleKeyboardInput(false, false, false, false, false)
         glViewportView?.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         glViewportView?.onResume()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val state = viewModel.uiState.value
+        if (state.isPlaying && isDrivingKey(keyCode)) {
+            if (event?.repeatCount == 0) {
+                if (keyCode == KeyEvent.KEYCODE_R) {
+                    viewModel.resetActiveVehicle()
+                    return true
+                }
+                if (keyCode == KeyEvent.KEYCODE_C) {
+                    viewModel.cycleVehicleCameraMode()
+                    return true
+                }
+            }
+            if (heldDrivingKeys.add(keyCode)) {
+                dispatchDrivingKeys()
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (isDrivingKey(keyCode)) {
+            if (heldDrivingKeys.remove(keyCode)) {
+                dispatchDrivingKeys()
+            }
+            if (viewModel.uiState.value.isPlaying) return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    private fun isDrivingKey(keyCode: Int): Boolean {
+        return when (keyCode) {
+            KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_C -> true
+            else -> false
+        }
+    }
+
+    private fun dispatchDrivingKeys() {
+        val fwd = KeyEvent.KEYCODE_W in heldDrivingKeys || KeyEvent.KEYCODE_DPAD_UP in heldDrivingKeys
+        val back = KeyEvent.KEYCODE_S in heldDrivingKeys || KeyEvent.KEYCODE_DPAD_DOWN in heldDrivingKeys
+        val left = KeyEvent.KEYCODE_A in heldDrivingKeys || KeyEvent.KEYCODE_DPAD_LEFT in heldDrivingKeys
+        val right = KeyEvent.KEYCODE_D in heldDrivingKeys || KeyEvent.KEYCODE_DPAD_RIGHT in heldDrivingKeys
+        val hb = KeyEvent.KEYCODE_SPACE in heldDrivingKeys
+        viewModel.setVehicleKeyboardInput(fwd, back, left, right, hb)
     }
 
     override fun onDestroy() {

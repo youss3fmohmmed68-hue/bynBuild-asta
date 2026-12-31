@@ -26,6 +26,50 @@ enum class ShadowQuality(val resolution: Int, val label: String) {
     HIGH(2048, "High"),
 }
 
+enum class CollisionShapeUi(val nativeValue: Int, val label: String) {
+    BOX(0, "Box"),
+    SPHERE(1, "Sphere"),
+    AABB(2, "AABB");
+
+    companion object {
+        fun fromNative(value: Int): CollisionShapeUi = entries.firstOrNull { it.nativeValue == value } ?: BOX
+    }
+}
+
+enum class VehicleCameraModeUi(val nativeValue: Int, val label: String) {
+    EDITOR_ORBIT(0, "Orbit"),
+    THIRD_PERSON(1, "Chase"),
+    FIRST_PERSON(2, "Hood");
+
+    companion object {
+        fun fromNative(value: Int): VehicleCameraModeUi =
+            entries.firstOrNull { it.nativeValue == value } ?: EDITOR_ORBIT
+    }
+}
+
+enum class AnimInterpModeUi(val nativeValue: Int, val label: String) {
+    LINEAR(0, "Linear"),
+    STEP(1, "Step"),
+    CUBIC(2, "Cubic");
+
+    companion object {
+        fun fromNative(value: Int): AnimInterpModeUi =
+            entries.firstOrNull { it.nativeValue == value } ?: LINEAR
+    }
+}
+
+enum class AnimStateUi(val nativeValue: Int, val label: String) {
+    IDLE(0, "Idle"),
+    WALK(1, "Walk"),
+    RUN(2, "Run"),
+    ACTION(3, "Action");
+
+    companion object {
+        fun fromNative(value: Int): AnimStateUi =
+            entries.firstOrNull { it.nativeValue == value } ?: IDLE
+    }
+}
+
 enum class EntityType(val nativeValue: Int, val label: String) {
     GROUP(0, "Folder"),
     CUBE(1, "Cube"),
@@ -36,13 +80,15 @@ enum class EntityType(val nativeValue: Int, val label: String) {
     CUSTOM_MESH(6, "Mesh"),
     DIRECTIONAL_LIGHT(7, "Directional"),
     POINT_LIGHT(8, "Point Light"),
-    SPOT_LIGHT(9, "Spot Light");
+    SPOT_LIGHT(9, "Spot Light"),
+    SKINNED_MESH(10, "Character");
 
     val isLight: Boolean
         get() = this == DIRECTIONAL_LIGHT || this == POINT_LIGHT || this == SPOT_LIGHT
 
     val isMesh: Boolean
-        get() = this == CUBE || this == SPHERE || this == PLANE || this == CYLINDER || this == CONE || this == CUSTOM_MESH
+        get() = this == CUBE || this == SPHERE || this == PLANE ||
+            this == CYLINDER || this == CONE || this == CUSTOM_MESH || this == SKINNED_MESH
 
     companion object {
         fun fromNative(value: Int): EntityType = entries.firstOrNull { it.nativeValue == value } ?: CUBE
@@ -63,6 +109,39 @@ enum class EngineLifecycleState(val nativeValue: Int) {
 
 data class Vec3Data(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f)
 
+data class AnimClipUi(
+    val id: Int,
+    val name: String,
+    val durationSec: Float = 1f,
+    val loop: Boolean = true,
+    val isObjectClip: Boolean = false,
+    val boneChannels: Int = 0,
+    val keyframeCount: Int = 0,
+    val eventCount: Int = 0,
+)
+
+data class BoneUi(
+    val index: Int,
+    val parentIndex: Int,
+    val name: String,
+    val bindPosition: Vec3Data = Vec3Data(),
+)
+
+data class KeyframeUi(
+    val timeSec: Float,
+    val interp: AnimInterpModeUi = AnimInterpModeUi.LINEAR,
+    val position: Vec3Data = Vec3Data(),
+    val rotation: Vec3Data = Vec3Data(),
+    val scale: Vec3Data = Vec3Data(1f, 1f, 1f),
+)
+
+data class CustomAnimClipData(
+    val name: String,
+    val durationSec: Float,
+    val loop: Boolean = true,
+    val keyframes: List<KeyframeUi> = emptyList(),
+)
+
 data class SceneEntityUi(
     val id: Int,
     val parentId: Int,
@@ -82,6 +161,41 @@ data class SceneEntityUi(
     val lightInnerCone: Float = 18f,
     val lightOuterCone: Float = 32f,
     val lightCastShadows: Boolean = true,
+    // ASTA 0.4 Physics & Collision fields
+    val physicsEnabled: Boolean = false,
+    val mass: Float = 1.0f,
+    val density: Float = 1.0f,
+    val gravityEnabled: Boolean = true,
+    val isStatic: Boolean = false,
+    val isKinematic: Boolean = false,
+    val collisionEnabled: Boolean = true,
+    val collisionShape: CollisionShapeUi = CollisionShapeUi.BOX,
+    val isGrounded: Boolean = false,
+    // ASTA 0.5 Vehicle Physics & Driving fields
+    val vehicleEnabled: Boolean = false,
+    val vehicleMass: Float = 1250.0f,
+    val engineForce: Float = 5600.0f,
+    val brakeForce: Float = 8500.0f,
+    val maxSteerAngleDeg: Float = 32.0f,
+    val maxSpeedKmh: Float = 120.0f,
+    val gearCount: Int = 5,
+    val wheelRadius: Float = 0.36f,
+    val suspensionStrength: Float = 28000.0f,
+    val suspensionDamping: Float = 4200.0f,
+    val vehicleGear: Int = 1,
+    // ASTA 0.6 Advanced Animation fields
+    val animEnabled: Boolean = false,
+    val animSkeletonId: Int = 0,
+    val animClipId: Int = 0,
+    val animSecondaryClipId: Int = 0,
+    val animBlendWeight: Float = 0f,
+    val animPlaybackSpeed: Float = 1f,
+    val animTimeSec: Float = 0f,
+    val animPlaying: Boolean = false,
+    val animLoop: Boolean = true,
+    val animUseStateMachine: Boolean = false,
+    val animStateSpeedParam: Float = 0f,
+    val animBindToVehicle: Boolean = false,
 )
 
 data class MaterialUi(
@@ -119,6 +233,45 @@ data class EngineTelemetrySnapshot(
     val glErrorCount: Int = 0,
     val lastGlError: Int = 0,
     val textureCount: Int = 0,
+    // ASTA 0.3 Advanced Engine Core metrics
+    val visibleObjects: Int = 0,
+    val culledObjects: Int = 0,
+    val batchCount: Int = 0,
+    val instancedObjects: Int = 0,
+    val cpuFrameTimeMs: Float = 0f,
+    val gpuFrameTimeMs: Float = -1f, // -1f = GL_EXT_disjoint_timer_query unsupported or disjoint
+    val gpuMemoryKb: Int = 0,
+    val assetCacheHits: Int = 0,
+    val dirtyTransformUpdates: Int = 0,
+    // ASTA 0.4 Physics & World metrics
+    val physicsBodies: Int = 0,
+    val activePhysicsBodies: Int = 0,
+    val collisionCount: Int = 0,
+    val physicsSubsteps: Int = 0,
+    val physicsStepMs: Float = 0f,
+    val spatialCells: Int = 0,
+    val terrainEnabled: Boolean = false,
+    // ASTA 0.5 Vehicle Physics & Driving metrics
+    val vehicleCount: Int = 0,
+    val activeVehicleId: Int = 0,
+    val vehicleSpeedKmh: Float = 0f,
+    val vehicleGear: Int = 1,
+    val vehicleRpm: Float = 850f,
+    val vehicleSteerDeg: Float = 0f,
+    val vehicleGroundedWheels: Int = 0,
+    val vehicleCameraMode: VehicleCameraModeUi = VehicleCameraModeUi.EDITOR_ORBIT,
+    val vehicleStepMs: Float = 0f,
+    // ASTA 0.6 Advanced Animation metrics
+    val animatedEntities: Int = 0,
+    val skinnedMeshes: Int = 0,
+    val animClipCount: Int = 0,
+    val animSkeletonCount: Int = 0,
+    val activeAnimBones: Int = 0,
+    val animPlayheadSec: Float = 0f,
+    val animDurationSec: Float = 1f,
+    val animStateId: AnimStateUi = AnimStateUi.IDLE,
+    val animBlendWeight: Float = 0f,
+    val animStepMs: Float = 0f,
 )
 
 data class PerformanceStatsUi(
@@ -144,6 +297,7 @@ enum class AssetCategory(val folderName: String) {
     MATERIALS("Materials"),
     TEXTURES("Textures"),
     MODELS("Models"),
+    ANIMATIONS("Animations"),
     AUDIO("Audio"),
     BLUEPRINTS("Blueprints"),
     SCENES("Scenes"),
@@ -161,6 +315,8 @@ data class SceneUndoSnapshot(
     val entities: List<SceneEntityUi>,
     val materials: List<MaterialUi>,
     val selectedEntityId: Int,
+    val customClips: List<CustomAnimClipData> = emptyList(),
+    val entityCustomClipNames: Map<Int, String> = emptyMap(),
 )
 
 enum class EditorDialogType {
@@ -197,6 +353,16 @@ data class EditorUiState(
     val showRightPanel: Boolean = true,
     val showBottomPanel: Boolean = true,
     val showStatsOverlay: Boolean = true,
+    val frustumCullingEnabled: Boolean = true,
+    val batchingEnabled: Boolean = true,
+    val physicsDebugVisible: Boolean = false,
+    val vehicleDebugVisible: Boolean = false,
+    val skeletonDebugVisible: Boolean = true,
+    val terrainEnabled: Boolean = false,
+    val vehicleCameraMode: VehicleCameraModeUi = VehicleCameraModeUi.THIRD_PERSON,
+    val vehicleCameraDistance: Float = 6.2f,
+    val vehicleCameraHeight: Float = 2.15f,
+    val lastRaycastInfo: String = "",
     val isViewportMaximized: Boolean = false,
     val isPlaying: Boolean = false,
     val currentSceneName: String = "ShowcaseScene",
@@ -204,14 +370,20 @@ data class EditorUiState(
     val bottomPanelHeightDp: Float = 178f,
     val outlinerWeight: Float = 0.42f,
     val detailsTab: Int = 0, // 0=Object, 1=Material, 2=Lighting
+    val bottomDockTab: Int = 0, // 0=Content Browser, 1=Animation Timeline, 2=Skeleton Viewer
     val currentFolder: String = "Assets",
     val assetFolders: List<String> = emptyList(),
     val assetEntries: List<AssetEntry> = emptyList(),
     val selectedAssetPath: String? = null,
     val uploadedTextures: Map<Int, String> = emptyMap(),
+    val animClips: List<AnimClipUi> = emptyList(),
+    val skeletonBones: List<BoneUi> = emptyList(),
+    val entityKeyframes: List<KeyframeUi> = emptyList(),
+    val recentAnimEvents: String = "",
+    val selectedInterpMode: AnimInterpModeUi = AnimInterpModeUi.LINEAR,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
-    val statusMessage: String = "ASTA ENGINE Phase 2 Ready",
+    val statusMessage: String = "ASTA ENGINE 0.6 Ready",
     val activeDialog: EditorDialogType = EditorDialogType.NONE,
     val buildReportText: String = "",
     val diagnosticsText: String = "",

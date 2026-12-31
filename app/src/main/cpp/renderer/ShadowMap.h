@@ -25,6 +25,7 @@ public:
 
     bool IsValid() const { return m_fbo != 0 && m_depthTexture != 0 && m_resolution > 0; }
     i32 GetResolution() const { return m_resolution; }
+    u64 GetGpuBytes() const;
     const Mat4& GetLightSpaceMatrix() const { return m_lightSpaceMatrix; }
     void SetLightSpaceMatrix(const Mat4& mat) { m_lightSpaceMatrix = mat; }
 
@@ -32,6 +33,7 @@ private:
     GLuint m_fbo = 0;
     GLuint m_depthTexture = 0;
     i32 m_resolution = 0;
+    i32 m_depthBits = 24;
     Mat4 m_lightSpaceMatrix = Mat4::Identity();
 };
 

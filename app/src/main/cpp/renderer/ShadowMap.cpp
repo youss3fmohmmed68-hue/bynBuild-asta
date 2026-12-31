@@ -30,8 +30,10 @@ bool ShadowMap::Initialize(i32 resolution) {
         nullptr
     );
 
+    m_depthBits = 24;
     // Fallback to 16-bit depth texture if a GPU rejects DEPTH_COMPONENT24
     if (glGetError() != GL_NO_ERROR) {
+        m_depthBits = 16;
         glTexImage2D(
             GL_TEXTURE_2D,
             0,
@@ -91,6 +93,13 @@ void ShadowMap::Destroy() {
         m_depthTexture = 0;
     }
     m_resolution = 0;
+    m_depthBits = 24;
+}
+
+u64 ShadowMap::GetGpuBytes() const {
+    if (!IsValid()) return 0;
+    const u64 bytesPerTexel = (m_depthBits >= 24) ? 4ULL : 2ULL;
+    return static_cast<u64>(m_resolution) * static_cast<u64>(m_resolution) * bytesPerTexel;
 }
 
 void ShadowMap::BeginPass() const {

@@ -1,4 +1,5 @@
 #include "renderer/Mesh.h"
+#include "core/GpuMemoryTracker.h"
 #include "core/Log.h"
 #include <algorithm>
 #include <cmath>
@@ -6,6 +7,11 @@
 #include <sstream>
 
 namespace asta {
+
+struct InstanceAttribData {
+    f32 model[16];
+    f32 isSelected;
+};
 
 // ======================== Mesh ========================
 
@@ -19,6 +25,10 @@ Mesh::Mesh(Mesh&& other) noexcept
       m_ebo(other.m_ebo),
       m_wireVao(other.m_wireVao),
       m_wireEbo(other.m_wireEbo),
+      m_instanceVbo(other.m_instanceVbo),
+      m_instanceCapacityBytes(other.m_instanceCapacityBytes),
+      m_instanceMemOwner(other.m_instanceMemOwner),
+      m_gpuBytes(other.m_gpuBytes),
       m_indexCount(other.m_indexCount),
       m_wireIndexCount(other.m_wireIndexCount),
       m_boundsMin(other.m_boundsMin),
@@ -29,6 +39,10 @@ Mesh::Mesh(Mesh&& other) noexcept
     other.m_ebo = 0;
     other.m_wireVao = 0;
     other.m_wireEbo = 0;
+    other.m_instanceVbo = 0;
+    other.m_instanceCapacityBytes = 0;
+    other.m_instanceMemOwner = nullptr;
+    other.m_gpuBytes = 0;
     other.m_indexCount = 0;
     other.m_wireIndexCount = 0;
 }
@@ -41,6 +55,10 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
         m_ebo = other.m_ebo;
         m_wireVao = other.m_wireVao;
         m_wireEbo = other.m_wireEbo;
+        m_instanceVbo = other.m_instanceVbo;
+        m_instanceCapacityBytes = other.m_instanceCapacityBytes;
+        m_instanceMemOwner = other.m_instanceMemOwner;
+        m_gpuBytes = other.m_gpuBytes;
         m_indexCount = other.m_indexCount;
         m_wireIndexCount = other.m_wireIndexCount;
         m_boundsMin = other.m_boundsMin;
@@ -51,6 +69,10 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
         other.m_ebo = 0;
         other.m_wireVao = 0;
         other.m_wireEbo = 0;
+        other.m_instanceVbo = 0;
+        other.m_instanceCapacityBytes = 0;
+        other.m_instanceMemOwner = nullptr;
+        other.m_gpuBytes = 0;
         other.m_indexCount = 0;
         other.m_wireIndexCount = 0;
     }
@@ -71,6 +93,15 @@ static void ConfigureVertexAttribs() {
     glEnableVertexAttribArray(3);
     glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, kStride,
                           reinterpret_cast<const void*>(offsetof(Vertex, uv)));
+    glEnableVertexAttribArray(4);
+    // Locations 4..8 are reserved for per-instance transforms; disable by default on VAO.
+    glDisableVertexAttribArray(4);
+    glEnableVertexAttribArray(9);
+    glVertexAttribPointer(9, 4, GL_FLOAT, GL_FALSE, kStride,
+                          reinterpret_cast<const void*>(offsetof(Vertex, boneIndices)));
+    glEnableVertexAttribArray(10);
+    glVertexAttribPointer(10, 4, GL_FLOAT, GL_FALSE, kStride,
+                          reinterpret_cast<const void*>(offsetof(Vertex, boneWeights)));
 }
 
 void Mesh::ComputeBounds(const std::vector<Vertex>& vertices) {
@@ -169,10 +200,23 @@ bool Mesh::Upload(
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+
+    m_gpuBytes = static_cast<u64>(vertices.size() * sizeof(Vertex)) +
+                 static_cast<u64>(triangleIndices.size() * sizeof(u16)) +
+                 static_cast<u64>(resolvedWire.size() * sizeof(u16));
     return true;
 }
 
 void Mesh::Destroy() {
+    if (m_instanceVbo != 0) {
+        if (m_instanceMemOwner != nullptr && m_instanceCapacityBytes > 0) {
+            m_instanceMemOwner->RemoveInstanceBuffer(static_cast<u64>(m_instanceCapacityBytes), 1);
+        }
+        glDeleteBuffers(1, &m_instanceVbo);
+        m_instanceVbo = 0;
+    }
+    m_instanceCapacityBytes = 0;
+    m_instanceMemOwner = nullptr;
     if (m_wireVao != 0) {
         glDeleteVertexArrays(1, &m_wireVao);
         m_wireVao = 0;
@@ -193,6 +237,7 @@ void Mesh::Destroy() {
         glDeleteBuffers(1, &m_vbo);
         m_vbo = 0;
     }
+    m_gpuBytes = 0;
     m_indexCount = 0;
     m_wireIndexCount = 0;
 }
@@ -201,6 +246,81 @@ void Mesh::DrawTriangles() const {
     if (m_vao == 0 || m_indexCount == 0) return;
     glBindVertexArray(m_vao);
     glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(m_indexCount), GL_UNSIGNED_SHORT, nullptr);
+    glBindVertexArray(0);
+}
+
+void Mesh::DrawTrianglesInstanced(
+    const Mat4* models,
+    const f32* selectedFlags,
+    u32 count,
+    GpuMemoryTracker* memTracker
+) const {
+    if (m_vao == 0 || m_indexCount == 0 || models == nullptr || count == 0) return;
+
+    // Reusable thread-local scratch buffer avoids heap allocations per draw batch.
+    static thread_local std::vector<InstanceAttribData> scratch;
+    scratch.resize(count);
+    for (u32 i = 0; i < count; ++i) {
+        for (int c = 0; c < 16; ++c) {
+            scratch[i].model[c] = models[i].m[c];
+        }
+        scratch[i].isSelected = (selectedFlags != nullptr) ? selectedFlags[i] : 0.0f;
+    }
+
+    const size_t requiredBytes = static_cast<size_t>(count) * sizeof(InstanceAttribData);
+
+    glBindVertexArray(m_vao);
+
+    if (m_instanceVbo == 0) {
+        glGenBuffers(1, &m_instanceVbo);
+        glBindBuffer(GL_ARRAY_BUFFER, m_instanceVbo);
+        const size_t allocBytes = std::max<size_t>(requiredBytes, 64 * sizeof(InstanceAttribData));
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(allocBytes), nullptr, GL_DYNAMIC_DRAW);
+        m_instanceCapacityBytes = allocBytes;
+        m_instanceMemOwner = memTracker;
+        if (m_instanceMemOwner != nullptr) {
+            m_instanceMemOwner->AddInstanceBuffer(static_cast<u64>(allocBytes), 1);
+        }
+
+        constexpr GLsizei kInstStride = static_cast<GLsizei>(sizeof(InstanceAttribData));
+        for (GLuint col = 0; col < 4; ++col) {
+            const GLuint loc = 4 + col;
+            glEnableVertexAttribArray(loc);
+            glVertexAttribPointer(
+                loc, 4, GL_FLOAT, GL_FALSE, kInstStride,
+                reinterpret_cast<const void*>(offsetof(InstanceAttribData, model) + sizeof(f32) * 4 * col)
+            );
+            glVertexAttribDivisor(loc, 1);
+        }
+        glEnableVertexAttribArray(8);
+        glVertexAttribPointer(
+            8, 1, GL_FLOAT, GL_FALSE, kInstStride,
+            reinterpret_cast<const void*>(offsetof(InstanceAttribData, isSelected))
+        );
+        glVertexAttribDivisor(8, 1);
+    } else {
+        glBindBuffer(GL_ARRAY_BUFFER, m_instanceVbo);
+        if (requiredBytes > m_instanceCapacityBytes) {
+            const size_t oldBytes = m_instanceCapacityBytes;
+            const size_t newBytes = std::max(requiredBytes, oldBytes * 2);
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(newBytes), nullptr, GL_DYNAMIC_DRAW);
+            m_instanceCapacityBytes = newBytes;
+            if (m_instanceMemOwner != nullptr) {
+                m_instanceMemOwner->AddInstanceBuffer(static_cast<u64>(newBytes - oldBytes), 0);
+            }
+        }
+    }
+
+    glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(requiredBytes), scratch.data());
+    glDrawElementsInstanced(
+        GL_TRIANGLES,
+        static_cast<GLsizei>(m_indexCount),
+        GL_UNSIGNED_SHORT,
+        nullptr,
+        static_cast<GLsizei>(count)
+    );
+
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 }
 
@@ -575,6 +695,304 @@ Mesh Mesh::CreateFromObjSource(const std::string& objSource) {
     return mesh;
 }
 
+Mesh Mesh::CreateSkinnedHumanoid() {
+    std::vector<Vertex> vertices;
+    std::vector<u16> indices;
+
+    auto appendSkinnedBox = [&](Vec3 center, Vec3 halfExtents, Vec3 color,
+                                u32 boneA, u32 boneB, f32 topWeightB) {
+        const f32 hx = halfExtents.x;
+        const f32 hy = halfExtents.y;
+        const f32 hz = halfExtents.z;
+
+        const Vec3 corners[8] = {
+            {center.x - hx, center.y - hy, center.z + hz}, // 0 FBL
+            {center.x + hx, center.y - hy, center.z + hz}, // 1 FBR
+            {center.x + hx, center.y + hy, center.z + hz}, // 2 FTR
+            {center.x - hx, center.y + hy, center.z + hz}, // 3 FTL
+            {center.x + hx, center.y - hy, center.z - hz}, // 4 BBR
+            {center.x - hx, center.y - hy, center.z - hz}, // 5 BBL
+            {center.x - hx, center.y + hy, center.z - hz}, // 6 BTL
+            {center.x + hx, center.y + hy, center.z - hz}  // 7 BTR
+        };
+
+        auto makeVert = [&](const Vec3& p, const Vec3& n, const Vec2& uv) -> Vertex {
+            const f32 relY = Clamp((p.y - (center.y - hy)) / std::max(2.0f * hy, 1e-4f), 0.0f, 1.0f);
+            const f32 wB = Clamp(relY * topWeightB + (1.0f - relY) * (0.15f * topWeightB), 0.0f, 1.0f);
+            const f32 wA = 1.0f - wB;
+            Vertex v{};
+            v.position = p;
+            v.normal = n;
+            v.color = color;
+            v.uv = uv;
+            v.boneIndices = {static_cast<f32>(boneA), static_cast<f32>(boneB), 0.0f, 0.0f};
+            v.boneWeights = {wA, wB, 0.0f, 0.0f};
+            return v;
+        };
+
+        struct FaceSpec { int i0, i1, i2, i3; Vec3 n; };
+        const FaceSpec faces[6] = {
+            {0, 1, 2, 3, { 0,  0,  1}},
+            {4, 5, 6, 7, { 0,  0, -1}},
+            {1, 4, 7, 2, { 1,  0,  0}},
+            {5, 0, 3, 6, {-1,  0,  0}},
+            {3, 2, 7, 6, { 0,  1,  0}},
+            {5, 4, 1, 0, { 0, -1,  0}}
+        };
+
+        for (const FaceSpec& f : faces) {
+            const u16 base = static_cast<u16>(vertices.size());
+            vertices.push_back(makeVert(corners[f.i0], f.n, {0.0f, 0.0f}));
+            vertices.push_back(makeVert(corners[f.i1], f.n, {1.0f, 0.0f}));
+            vertices.push_back(makeVert(corners[f.i2], f.n, {1.0f, 1.0f}));
+            vertices.push_back(makeVert(corners[f.i3], f.n, {0.0f, 1.0f}));
+            indices.push_back(base);
+            indices.push_back(static_cast<u16>(base + 1));
+            indices.push_back(static_cast<u16>(base + 2));
+            indices.push_back(static_cast<u16>(base + 2));
+            indices.push_back(static_cast<u16>(base + 3));
+            indices.push_back(base);
+        }
+    };
+
+    // Match AnimationCore::CreateHumanoidSkeleton() 12-bone proportions (height ~1.92m)
+    const Vec3 suitDark{0.18f, 0.24f, 0.34f};
+    const Vec3 suitArmor{0.25f, 0.56f, 0.92f};
+    const Vec3 accentCyan{0.22f, 0.84f, 0.96f};
+    const Vec3 visorAmber{0.98f, 0.72f, 0.22f};
+    const Vec3 bootMetal{0.34f, 0.38f, 0.44f};
+
+    // 0: Pelvis, 1: Spine, 2: Chest, 3: Head
+    appendSkinnedBox({0.0f, 0.92f, 0.0f},  {0.17f, 0.11f, 0.11f}, suitDark,   0, 1, 0.25f);
+    appendSkinnedBox({0.0f, 1.15f, 0.0f},  {0.15f, 0.14f, 0.10f}, suitDark,   1, 2, 0.35f);
+    appendSkinnedBox({0.0f, 1.44f, 0.0f},  {0.21f, 0.17f, 0.13f}, suitArmor,  2, 1, 0.15f);
+    appendSkinnedBox({0.0f, 1.77f, 0.0f},  {0.12f, 0.14f, 0.13f}, accentCyan, 3, 2, 0.05f);
+    appendSkinnedBox({0.0f, 1.78f, 0.135f},{0.09f, 0.045f,0.02f}, visorAmber, 3, 3, 0.0f);
+
+    // 4..5: Left Arm & Forearm
+    appendSkinnedBox({-0.28f, 1.41f, 0.0f}, {0.065f, 0.16f, 0.065f}, suitArmor, 4, 2, 0.22f);
+    appendSkinnedBox({-0.28f, 1.09f, 0.0f}, {0.055f, 0.16f, 0.055f}, bootMetal, 5, 4, 0.35f);
+
+    // 6..7: Right Arm & Forearm
+    appendSkinnedBox({0.28f, 1.41f, 0.0f},  {0.065f, 0.16f, 0.065f}, suitArmor, 6, 2, 0.22f);
+    appendSkinnedBox({0.28f, 1.09f, 0.0f},  {0.055f, 0.16f, 0.055f}, bootMetal, 7, 6, 0.35f);
+
+    // 8..9: Left Thigh & Shin/Boot
+    appendSkinnedBox({-0.13f, 0.65f, 0.0f}, {0.075f, 0.21f, 0.075f}, suitDark,  8, 0, 0.25f);
+    appendSkinnedBox({-0.13f, 0.22f, 0.02f},{0.068f, 0.22f, 0.095f}, bootMetal, 9, 8, 0.30f);
+
+    // 10..11: Right Thigh & Shin/Boot
+    appendSkinnedBox({0.13f, 0.65f, 0.0f},  {0.075f, 0.21f, 0.075f}, suitDark, 10, 0, 0.25f);
+    appendSkinnedBox({0.13f, 0.22f, 0.02f}, {0.068f, 0.22f, 0.095f}, bootMetal,11,10, 0.30f);
+
+    Mesh mesh;
+    mesh.Upload(vertices, indices);
+    return mesh;
+}
+
+Mesh Mesh::CreateFromSkeletalObjSource(const std::string& objSource) {
+    struct SkinPair {
+        Vec4 indices{0.0f, 0.0f, 0.0f, 0.0f};
+        Vec4 weights{1.0f, 0.0f, 0.0f, 0.0f};
+    };
+
+    std::vector<Vec3> positions;
+    std::vector<SkinPair> posSkins;
+    std::vector<Vec3> normals;
+    std::vector<Vec2> uvs;
+    std::vector<Vertex> outVertices;
+    std::vector<u16> outIndices;
+
+    std::istringstream stream(objSource);
+    std::string line;
+    const Vec3 white{1.0f, 1.0f, 1.0f};
+
+    auto resolveObjIndex = [](i32 rawIdx, size_t count) -> i32 {
+        if (rawIdx > 0) {
+            const size_t idx = static_cast<size_t>(rawIdx - 1);
+            return (idx < count) ? static_cast<i32>(idx) : -1;
+        }
+        if (rawIdx < 0) {
+            const i64 resolved = static_cast<i64>(count) + static_cast<i64>(rawIdx);
+            return (resolved >= 0 && static_cast<size_t>(resolved) < count) ? static_cast<i32>(resolved) : -1;
+        }
+        return -1;
+    };
+
+    auto parseFaceVertex = [&](const std::string& token) -> u16 {
+        i32 pIdx = 0;
+        i32 tIdx = 0;
+        i32 nIdx = 0;
+        const size_t s1 = token.find('/');
+        if (s1 == std::string::npos) {
+            pIdx = std::atoi(token.c_str());
+        } else {
+            pIdx = std::atoi(token.substr(0, s1).c_str());
+            const size_t s2 = token.find('/', s1 + 1);
+            if (s2 == std::string::npos) {
+                tIdx = std::atoi(token.substr(s1 + 1).c_str());
+            } else {
+                if (s2 > s1 + 1) {
+                    tIdx = std::atoi(token.substr(s1 + 1, s2 - s1 - 1).c_str());
+                }
+                nIdx = std::atoi(token.substr(s2 + 1).c_str());
+            }
+        }
+
+        Vertex v{};
+        v.color = white;
+        const i32 rp = resolveObjIndex(pIdx, positions.size());
+        const i32 rt = resolveObjIndex(tIdx, uvs.size());
+        const i32 rn = resolveObjIndex(nIdx, normals.size());
+        if (rp >= 0) {
+            v.position = positions[static_cast<size_t>(rp)];
+            if (static_cast<size_t>(rp) < posSkins.size()) {
+                v.boneIndices = posSkins[static_cast<size_t>(rp)].indices;
+                v.boneWeights = posSkins[static_cast<size_t>(rp)].weights;
+            }
+        }
+        if (rt >= 0) v.uv = uvs[static_cast<size_t>(rt)];
+        v.normal = (rn >= 0) ? normals[static_cast<size_t>(rn)] : Vec3{0.0f, 1.0f, 0.0f};
+
+        const u16 index = static_cast<u16>(outVertices.size());
+        outVertices.push_back(v);
+        return index;
+    };
+
+    while (std::getline(stream, line)) {
+        if (line.empty()) continue;
+        std::istringstream ls(line);
+        std::string prefix;
+        ls >> prefix;
+        if (prefix == "#" || prefix == "mtllib" || prefix == "usemtl" || prefix == "o" || prefix == "g") {
+            continue;
+        }
+        if (prefix == "v") {
+            f32 x = 0, y = 0, z = 0;
+            if (ls >> x >> y >> z) {
+                positions.push_back({x, y, z});
+                posSkins.push_back({});
+            }
+        } else if (prefix == "bw") {
+            // Optional skeletal weight record mapped to most recently pushed vertex: bw b0 w0 b1 w1 [b2 w2 b3 w3]
+            if (!posSkins.empty()) {
+                i32 b[4] = {0, 0, 0, 0};
+                f32 w[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                i32 idx = 0;
+                while (idx < 4 && (ls >> b[idx] >> w[idx])) {
+                    ++idx;
+                }
+                const f32 sum = w[0] + w[1] + w[2] + w[3];
+                if (sum > 1e-6f) {
+                    const f32 inv = 1.0f / sum;
+                    posSkins.back().indices = {
+                        static_cast<f32>(Clamp(b[0], 0, 31)),
+                        static_cast<f32>(Clamp(b[1], 0, 31)),
+                        static_cast<f32>(Clamp(b[2], 0, 31)),
+                        static_cast<f32>(Clamp(b[3], 0, 31))
+                    };
+                    posSkins.back().weights = {w[0] * inv, w[1] * inv, w[2] * inv, w[3] * inv};
+                }
+            }
+        } else if (prefix == "vn") {
+            f32 x = 0, y = 1, z = 0;
+            if (ls >> x >> y >> z) normals.push_back(Vec3{x, y, z}.Normalized());
+        } else if (prefix == "vt") {
+            f32 u = 0, v = 0;
+            if (ls >> u >> v) uvs.push_back({u, v});
+        } else if (prefix == "f") {
+            std::vector<std::string> tokens;
+            std::string tok;
+            while (ls >> tok) tokens.push_back(tok);
+            if (tokens.size() < 3 || outVertices.size() + tokens.size() > 65000) continue;
+
+            std::vector<u16> faceVerts;
+            faceVerts.reserve(tokens.size());
+            for (const auto& t : tokens) {
+                faceVerts.push_back(parseFaceVertex(t));
+            }
+            for (size_t i = 1; i + 1 < faceVerts.size(); ++i) {
+                const u16 i0 = faceVerts[0];
+                const u16 i1 = faceVerts[i];
+                const u16 i2 = faceVerts[i + 1];
+                if (normals.empty()) {
+                    const Vec3 e1 = outVertices[i1].position - outVertices[i0].position;
+                    const Vec3 e2 = outVertices[i2].position - outVertices[i0].position;
+                    const Vec3 fn = Vec3::Cross(e1, e2).Normalized();
+                    outVertices[i0].normal = fn;
+                    outVertices[i1].normal = fn;
+                    outVertices[i2].normal = fn;
+                }
+                outIndices.push_back(i0);
+                outIndices.push_back(i1);
+                outIndices.push_back(i2);
+            }
+        }
+    }
+
+    // Fallback automatic height-based humanoid skinning if no explicit 'bw' rows existed.
+    bool hasCustomWeights = false;
+    for (const SkinPair& sp : posSkins) {
+        if (sp.indices.x > 0.5f || sp.weights.y > 0.001f) {
+            hasCustomWeights = true;
+            break;
+        }
+    }
+    if (!hasCustomWeights && !outVertices.empty()) {
+        f32 minY = outVertices[0].position.y;
+        f32 maxY = outVertices[0].position.y;
+        for (const Vertex& v : outVertices) {
+            minY = std::min(minY, v.position.y);
+            maxY = std::max(maxY, v.position.y);
+        }
+        const f32 height = std::max(maxY - minY, 0.01f);
+        for (Vertex& v : outVertices) {
+            const f32 h = (v.position.y - minY) / height;
+            if (h > 0.80f) {
+                v.boneIndices = {3.0f, 2.0f, 0.0f, 0.0f};
+                v.boneWeights = {0.85f, 0.15f, 0.0f, 0.0f};
+            } else if (h > 0.58f) {
+                if (v.position.x < -0.22f) {
+                    v.boneIndices = {4.0f, 2.0f, 0.0f, 0.0f};
+                    v.boneWeights = {0.8f, 0.2f, 0.0f, 0.0f};
+                } else if (v.position.x > 0.22f) {
+                    v.boneIndices = {6.0f, 2.0f, 0.0f, 0.0f};
+                    v.boneWeights = {0.8f, 0.2f, 0.0f, 0.0f};
+                } else {
+                    v.boneIndices = {2.0f, 1.0f, 0.0f, 0.0f};
+                    v.boneWeights = {0.8f, 0.2f, 0.0f, 0.0f};
+                }
+            } else if (h > 0.42f) {
+                v.boneIndices = {0.0f, 1.0f, 0.0f, 0.0f};
+                v.boneWeights = {0.75f, 0.25f, 0.0f, 0.0f};
+            } else if (h > 0.22f) {
+                if (v.position.x < 0.0f) {
+                    v.boneIndices = {8.0f, 0.0f, 0.0f, 0.0f};
+                    v.boneWeights = {0.85f, 0.15f, 0.0f, 0.0f};
+                } else {
+                    v.boneIndices = {10.0f, 0.0f, 0.0f, 0.0f};
+                    v.boneWeights = {0.85f, 0.15f, 0.0f, 0.0f};
+                }
+            } else {
+                if (v.position.x < 0.0f) {
+                    v.boneIndices = {9.0f, 8.0f, 0.0f, 0.0f};
+                    v.boneWeights = {0.85f, 0.15f, 0.0f, 0.0f};
+                } else {
+                    v.boneIndices = {11.0f, 10.0f, 0.0f, 0.0f};
+                    v.boneWeights = {0.85f, 0.15f, 0.0f, 0.0f};
+                }
+            }
+        }
+    }
+
+    Mesh mesh;
+    if (!outVertices.empty() && !outIndices.empty()) {
+        mesh.Upload(outVertices, outIndices);
+        ASTA_LOGI("Imported skeletal OBJ mesh: %zu vertices, %zu triangles", outVertices.size(), outIndices.size() / 3);
+    }
+    return mesh;
+}
+
 // ======================== LineMesh ========================
 
 LineMesh::~LineMesh() {
@@ -628,6 +1046,38 @@ bool LineMesh::Upload(const std::vector<LineVertex>& vertices) {
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
+    m_vertexCount = static_cast<u32>(vertices.size());
+    return true;
+}
+
+bool LineMesh::UpdateDynamic(const std::vector<LineVertex>& vertices) {
+    if (vertices.empty()) {
+        m_vertexCount = 0;
+        return false;
+    }
+    if (m_vao == 0 || m_vbo == 0) {
+        glGenVertexArrays(1, &m_vao);
+        glGenBuffers(1, &m_vbo);
+        glBindVertexArray(m_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+        constexpr GLsizei kStride = static_cast<GLsizei>(sizeof(LineVertex));
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, kStride,
+                              reinterpret_cast<const void*>(offsetof(LineVertex, position)));
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, kStride,
+                              reinterpret_cast<const void*>(offsetof(LineVertex, color)));
+    } else {
+        glBindBuffer(GL_ARRAY_BUFFER, m_vbo);
+    }
+    glBufferData(
+        GL_ARRAY_BUFFER,
+        static_cast<GLsizeiptr>(vertices.size() * sizeof(LineVertex)),
+        vertices.data(),
+        GL_DYNAMIC_DRAW
+    );
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
     m_vertexCount = static_cast<u32>(vertices.size());
     return true;
 }

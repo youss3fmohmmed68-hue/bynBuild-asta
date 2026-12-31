@@ -1,25 +1,51 @@
 #include "renderer/Renderer.h"
 #include "core/Log.h"
+#include "math/Frustum.h"
 #include <GLES3/gl3.h>
 #include <array>
 #include <cmath>
+#include <unordered_set>
 #include <vector>
 
 namespace asta {
 
 namespace {
 
-// Pass 1: Shadow depth vertex/fragment shader
+// Pass 1: Shadow depth vertex/fragment shader (supports single, instanced, and GPU-skinned draws)
 const char* kShadowVertexShaderSrc = R"(#version 300 es
 precision highp float;
 
 layout(location = 0) in vec3 aPosition;
+layout(location = 4) in vec4 aInstCol0;
+layout(location = 5) in vec4 aInstCol1;
+layout(location = 6) in vec4 aInstCol2;
+layout(location = 7) in vec4 aInstCol3;
+layout(location = 9) in vec4 aBoneIndices;
+layout(location = 10) in vec4 aBoneWeights;
 
 uniform mat4 uLightSpaceMatrix;
 uniform mat4 uModel;
+uniform int uUseInstancing;
+uniform int uUseSkinning;
+uniform mat4 uBoneMatrices[32];
 
 void main() {
-    gl_Position = uLightSpaceMatrix * uModel * vec4(aPosition, 1.0);
+    mat4 modelMat = (uUseInstancing != 0)
+        ? mat4(aInstCol0, aInstCol1, aInstCol2, aInstCol3)
+        : uModel;
+    vec4 localPos = vec4(aPosition, 1.0);
+    if (uUseSkinning != 0) {
+        int b0 = clamp(int(aBoneIndices.x + 0.5), 0, 31);
+        int b1 = clamp(int(aBoneIndices.y + 0.5), 0, 31);
+        int b2 = clamp(int(aBoneIndices.z + 0.5), 0, 31);
+        int b3 = clamp(int(aBoneIndices.w + 0.5), 0, 31);
+        mat4 skinMat = uBoneMatrices[b0] * aBoneWeights.x +
+                       uBoneMatrices[b1] * aBoneWeights.y +
+                       uBoneMatrices[b2] * aBoneWeights.z +
+                       uBoneMatrices[b3] * aBoneWeights.w;
+        localPos = skinMat * localPos;
+    }
+    gl_Position = uLightSpaceMatrix * modelMat * localPos;
 }
 )";
 
@@ -30,7 +56,7 @@ void main() {
 }
 )";
 
-// Pass 2: Cook-Torrance PBR Forward Shader (Directional + 4 Point + 2 Spot + 3x3 PCF Shadows + Normal Map)
+// Pass 2: Cook-Torrance PBR Forward Shader (Directional + 4 Point + 2 Spot + 3x3 PCF Shadows + Normal Map + Instancing + GPU Skinning)
 const char* kPbrVertexShaderSrc = R"(#version 300 es
 precision highp float;
 
@@ -38,30 +64,60 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aColor;
 layout(location = 3) in vec2 aUv;
+layout(location = 4) in vec4 aInstCol0;
+layout(location = 5) in vec4 aInstCol1;
+layout(location = 6) in vec4 aInstCol2;
+layout(location = 7) in vec4 aInstCol3;
+layout(location = 8) in float aInstSelected;
+layout(location = 9) in vec4 aBoneIndices;
+layout(location = 10) in vec4 aBoneWeights;
 
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform mat4 uLightSpaceMatrix;
+uniform int uUseInstancing;
+uniform int uIsSelected;
+uniform int uUseSkinning;
+uniform mat4 uBoneMatrices[32];
 
 out vec3 vWorldPos;
 out vec3 vWorldNormal;
 out vec3 vColor;
 out vec2 vUv;
 out vec4 vLightSpacePos;
+flat out int vIsSelected;
 
 void main() {
-    vec4 worldPos = uModel * vec4(aPosition, 1.0);
+    mat4 modelMat = (uUseInstancing != 0)
+        ? mat4(aInstCol0, aInstCol1, aInstCol2, aInstCol3)
+        : uModel;
+    vec4 localPos = vec4(aPosition, 1.0);
+    vec3 localNormal = aNormal;
+    if (uUseSkinning != 0) {
+        int b0 = clamp(int(aBoneIndices.x + 0.5), 0, 31);
+        int b1 = clamp(int(aBoneIndices.y + 0.5), 0, 31);
+        int b2 = clamp(int(aBoneIndices.z + 0.5), 0, 31);
+        int b3 = clamp(int(aBoneIndices.w + 0.5), 0, 31);
+        mat4 skinMat = uBoneMatrices[b0] * aBoneWeights.x +
+                       uBoneMatrices[b1] * aBoneWeights.y +
+                       uBoneMatrices[b2] * aBoneWeights.z +
+                       uBoneMatrices[b3] * aBoneWeights.w;
+        localPos = skinMat * localPos;
+        localNormal = normalize(mat3(skinMat) * localNormal);
+    }
+    vec4 worldPos = modelMat * localPos;
     vWorldPos = worldPos.xyz;
-    // Cofactor / inverse-transpose safe approximation using normalized column basis for non-uniform scale.
+    // Safe non-uniform scale normal transform from column basis
     mat3 normalMat = mat3(
-        normalize(vec3(uModel[0].xyz)),
-        normalize(vec3(uModel[1].xyz)),
-        normalize(vec3(uModel[2].xyz))
+        normalize(vec3(modelMat[0].xyz)),
+        normalize(vec3(modelMat[1].xyz)),
+        normalize(vec3(modelMat[2].xyz))
     );
-    vWorldNormal = normalize(normalMat * aNormal);
+    vWorldNormal = normalize(normalMat * localNormal);
     vColor = aColor;
     vUv = aUv;
     vLightSpacePos = uLightSpaceMatrix * worldPos;
+    vIsSelected = (uUseInstancing != 0) ? int(aInstSelected + 0.5) : uIsSelected;
     gl_Position = uViewProj * worldPos;
 }
 )";
@@ -78,10 +134,10 @@ in vec3 vWorldNormal;
 in vec3 vColor;
 in vec2 vUv;
 in vec4 vLightSpacePos;
+flat in int vIsSelected;
 
 uniform vec3 uCameraPos;
 uniform int uShadingMode; // 0 = Lit PBR, 1 = Unlit
-uniform int uIsSelected;
 
 // Material uniforms
 uniform vec3 uBaseColor;
@@ -90,6 +146,7 @@ uniform float uRoughness;
 uniform float uNormalStrength;
 uniform vec3 uEmissive;
 uniform float uUvTiling;
+uniform float uAlpha;
 uniform int uUseAlbedoMap;
 uniform int uUseNormalMap;
 uniform sampler2D uAlbedoMap;
@@ -227,12 +284,12 @@ void main() {
 
     if (uShadingMode == 1) {
         vec3 unlit = albedo + uEmissive;
-        if (uIsSelected != 0) {
+        if (vIsSelected != 0) {
             vec3 V = normalize(uCameraPos - vWorldPos);
             float rim = pow(clamp(1.0 - max(dot(normalize(vWorldNormal), V), 0.0), 0.0001, 1.0), 3.0);
             unlit += vec3(0.98, 0.65, 0.14) * rim * 0.7;
         }
-        fragColor = vec4(clamp(unlit, 0.0, 1.0), 1.0);
+        fragColor = vec4(clamp(unlit, 0.0, 1.0), uAlpha);
         return;
     }
 
@@ -292,7 +349,7 @@ void main() {
     vec3 color = ambient + Lo + uEmissive;
 
     // Subtle selection rim outline in amber
-    if (uIsSelected != 0) {
+    if (vIsSelected != 0) {
         float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0001, 1.0), 3.2);
         color += vec3(0.98, 0.65, 0.14) * rim * 0.62;
     }
@@ -300,7 +357,7 @@ void main() {
     // ACES-like filmic tone mapping + gamma correction
     color = color / (color + vec3(1.0));
     color = pow(clamp(color, 0.0001, 1.0), vec3(1.0 / 2.2));
-    fragColor = vec4(color, 1.0);
+    fragColor = vec4(color, uAlpha);
 }
 )";
 
@@ -376,6 +433,8 @@ bool Renderer::Initialize() {
 
     m_textures.InitializeBuiltins();
     m_shadowMap.Initialize(static_cast<i32>(m_shadowQuality));
+    m_gpuMemTracker.SetShadowMap(m_shadowMap.GetGpuBytes(), m_shadowMap.IsValid() ? 2u : 0u);
+    m_profiler.Initialize();
 
     if (!BuildBuiltinMeshes()) {
         ASTA_LOGE("Renderer failed to build built-in procedural meshes.");
@@ -384,17 +443,26 @@ bool Renderer::Initialize() {
 
     glViewport(0, 0, m_viewportWidth, m_viewportHeight);
     m_initialized = true;
-    ASTA_LOGI("ASTA Renderer Phase 2 ready (%s | %s | Shadow=%d)",
-              m_gpuRenderer.c_str(), m_glVersion.c_str(), m_shadowMap.GetResolution());
+    ASTA_LOGI("ASTA Renderer 0.3 ready (%s | %s | Shadow=%d | GpuTimer=%d)",
+              m_gpuRenderer.c_str(), m_glVersion.c_str(), m_shadowMap.GetResolution(),
+              m_profiler.IsGpuTimingSupported() ? 1 : 0);
     return true;
 }
 
 void Renderer::Shutdown() {
+    m_profiler.Destroy();
+
     m_cubeMesh.Destroy();
     m_sphereMesh.Destroy();
     m_planeMesh.Destroy();
     m_cylinderMesh.Destroy();
     m_coneMesh.Destroy();
+    m_skinnedHumanoidMesh.Destroy();
+    if (m_terrainMesh.IsValid()) {
+        m_gpuMemTracker.RemoveMeshBuffer(m_terrainMesh.GetStaticGpuBytes(), 4u);
+        m_terrainMesh.Destroy();
+    }
+    m_terrainMeshBuilt = false;
     m_customMeshes.clear();
 
     m_gridMesh.Destroy();
@@ -403,9 +471,12 @@ void Renderer::Shutdown() {
     m_gizmoRotate.Destroy();
     m_gizmoScale.Destroy();
     m_lightDiamond.Destroy();
+    m_physicsDebugMesh.Destroy();
 
     m_shadowMap.Destroy();
     m_textures.ShutdownGpu();
+    m_assetManager.Clear();
+    m_gpuMemTracker.Reset();
 
     m_pbrShader.Destroy();
     m_shadowShader.Destroy();
@@ -430,15 +501,49 @@ void Renderer::SetShadowQuality(ShadowQuality quality) {
     m_shadowQuality = quality;
     if (m_initialized) {
         m_shadowMap.Resize(static_cast<i32>(quality));
+        m_gpuMemTracker.SetShadowMap(m_shadowMap.GetGpuBytes(), m_shadowMap.IsValid() ? 2u : 0u);
     }
 }
 
 u32 Renderer::RegisterCustomObjMesh(const std::string& objSource) {
+    const u64 hash = AssetManager::HashString(objSource);
+    u32 existingId = 0;
+    if (m_assetManager.FindMeshByHash(hash, existingId) &&
+        m_customMeshes.find(existingId) != m_customMeshes.end()) {
+        ASTA_LOGI("Reused cached OBJ mesh (id=%u, cacheHits=%u)", existingId, GetAssetCacheHits());
+        return existingId;
+    }
+
     Mesh mesh = Mesh::CreateFromObjSource(objSource);
     if (!mesh.IsValid()) {
         return 0;
     }
     const u32 id = m_nextCustomMeshId++;
+    const u64 gpuBytes = mesh.GetStaticGpuBytes();
+    m_gpuMemTracker.AddMeshBuffer(gpuBytes, 5u);
+    m_assetManager.RegisterMesh(id, "OBJ_" + std::to_string(id), hash, gpuBytes, false);
+    m_assetManager.AcquireMesh(id);
+    m_customMeshes.emplace(id, std::move(mesh));
+    return id;
+}
+
+u32 Renderer::RegisterCustomSkeletalMesh(const std::string& objSource) {
+    const u64 hash = AssetManager::HashString("SKEL_" + objSource);
+    u32 existingId = 0;
+    if (m_assetManager.FindMeshByHash(hash, existingId) &&
+        m_customMeshes.find(existingId) != m_customMeshes.end()) {
+        return existingId;
+    }
+
+    Mesh mesh = Mesh::CreateFromSkeletalObjSource(objSource);
+    if (!mesh.IsValid()) {
+        return 0;
+    }
+    const u32 id = m_nextCustomMeshId++;
+    const u64 gpuBytes = mesh.GetStaticGpuBytes();
+    m_gpuMemTracker.AddMeshBuffer(gpuBytes, 5u);
+    m_assetManager.RegisterMesh(id, "SKEL_" + std::to_string(id), hash, gpuBytes, false);
+    m_assetManager.AcquireMesh(id);
     m_customMeshes.emplace(id, std::move(mesh));
     return id;
 }
@@ -446,6 +551,64 @@ u32 Renderer::RegisterCustomObjMesh(const std::string& objSource) {
 u32 Renderer::RegisterTextureRGBA(const std::string& name, const u8* rgba, i32 w, i32 h, bool isNormal) {
     if (!m_initialized) return 0;
     return m_textures.RegisterTextureRGBA(name, rgba, w, h, isNormal);
+}
+
+u32 Renderer::ReleaseUnusedAssets(const Scene& scene, const MaterialLibrary& materials) {
+    std::unordered_set<u32> activeCustomMeshes;
+    std::unordered_set<u32> activeTextureIds;
+
+    for (const Entity& e : scene.GetEntities()) {
+        if ((e.type == EntityType::CustomMesh || e.type == EntityType::SkinnedMesh) && e.customMeshId != 0) {
+            activeCustomMeshes.insert(e.customMeshId);
+        }
+    }
+    for (const MaterialAsset& m : materials.GetAll()) {
+        if (m.albedoTextureId != 0) activeTextureIds.insert(m.albedoTextureId);
+        if (m.normalTextureId != 0) activeTextureIds.insert(m.normalTextureId);
+    }
+
+    u32 freedCount = 0;
+    const std::vector<u32> unusedMeshes = m_assetManager.CollectUnusedMeshes(activeCustomMeshes);
+    for (u32 meshId : unusedMeshes) {
+        auto it = m_customMeshes.find(meshId);
+        if (it != m_customMeshes.end()) {
+            m_gpuMemTracker.RemoveMeshBuffer(it->second.GetStaticGpuBytes(), 5u);
+            m_customMeshes.erase(it);
+            ++freedCount;
+        }
+    }
+
+    std::vector<u32> candidateTextures;
+    for (const auto& pair : m_textures.GetRecords()) {
+        if (!pair.second.persistent && activeTextureIds.find(pair.first) == activeTextureIds.end()) {
+            candidateTextures.push_back(pair.first);
+        }
+    }
+    for (u32 texId : candidateTextures) {
+        if (m_textures.RemoveTexture(texId)) {
+            ++freedCount;
+        }
+    }
+
+    if (freedCount > 0) {
+        ASTA_LOGI("Released %u unused GPU assets.", freedCount);
+    }
+    return freedCount;
+}
+
+GpuMemorySnapshot Renderer::GetGpuMemorySnapshot() const {
+    GpuMemorySnapshot snap = m_gpuMemTracker.GetSnapshot();
+    snap.textureBytes = m_textures.GetTotalGpuBytes();
+    snap.totalBytes = snap.meshBufferBytes + snap.instanceBufferBytes +
+                      snap.textureBytes + snap.shadowMapBytes;
+    if (snap.totalBytes > snap.peakBytes) {
+        snap.peakBytes = snap.totalBytes;
+    }
+    return snap;
+}
+
+u64 Renderer::GetTotalGpuMemoryBytes() const {
+    return GetGpuMemorySnapshot().totalBytes;
 }
 
 bool Renderer::BuildShaders() {
@@ -464,6 +627,14 @@ bool Renderer::BuildBuiltinMeshes() {
     m_planeMesh = Mesh::CreatePlane(14.0f, 1);
     m_cylinderMesh = Mesh::CreateCylinder(0.6f, 1.5f, 24);
     m_coneMesh = Mesh::CreateCone(0.68f, 1.6f, 24);
+    m_skinnedHumanoidMesh = Mesh::CreateSkinnedHumanoid();
+
+    m_gpuMemTracker.AddMeshBuffer(
+        m_cubeMesh.GetStaticGpuBytes() + m_sphereMesh.GetStaticGpuBytes() +
+        m_planeMesh.GetStaticGpuBytes() + m_cylinderMesh.GetStaticGpuBytes() +
+        m_coneMesh.GetStaticGpuBytes() + m_skinnedHumanoidMesh.GetStaticGpuBytes(),
+        30u
+    );
 
     m_gridMesh = LineMesh::CreateGrid(16, 0.5f);
     m_axesMesh = LineMesh::CreateAxes(2.2f);
@@ -473,7 +644,7 @@ bool Renderer::BuildBuiltinMeshes() {
     m_lightDiamond = LineMesh::CreateLightDiamond(0.28f);
 
     return m_cubeMesh.IsValid() && m_sphereMesh.IsValid() && m_planeMesh.IsValid() &&
-           m_cylinderMesh.IsValid() && m_coneMesh.IsValid();
+           m_cylinderMesh.IsValid() && m_coneMesh.IsValid() && m_skinnedHumanoidMesh.IsValid();
 }
 
 void Renderer::QueryGlCapabilities() {
@@ -502,6 +673,15 @@ const Mesh* Renderer::ResolveMesh(const Entity& entity) const {
             }
             return &m_cubeMesh;
         }
+        case EntityType::SkinnedMesh: {
+            if (entity.customMeshId != 0) {
+                const auto it = m_customMeshes.find(entity.customMeshId);
+                if (it != m_customMeshes.end() && it->second.IsValid()) {
+                    return &it->second;
+                }
+            }
+            return &m_skinnedHumanoidMesh;
+        }
         default: return nullptr;
     }
 }
@@ -523,7 +703,11 @@ void Renderer::RenderFrame(
     TransformTool activeTool,
     bool showGizmos,
     bool isPlaying,
-    RenderStats& outStats
+    RenderStats& outStats,
+    const PhysicsWorld* physicsWorld,
+    const TerrainSystem* terrain,
+    const VehiclePhysicsSystem* vehicleSystem,
+    const AnimationSystem* animationSystem
 ) {
     outStats.drawCalls = 0;
     outStats.triangleCount = 0;
@@ -534,31 +718,166 @@ void Renderer::RenderFrame(
     outStats.viewportHeight = m_viewportHeight;
     outStats.selectedEntityId = scene.GetSelectedEntityId();
     outStats.isPlaying = isPlaying;
+    outStats.visibleObjects = 0;
+    outStats.culledObjects = 0;
+    outStats.batchCount = 0;
+    outStats.instancedObjects = 0;
+    outStats.dirtyTransformUpdates = scene.GetLastDirtyTransformUpdates();
 
     if (!m_initialized) return;
 
-    // Gather active lights from the Scene without per-frame heap allocation
+    m_profiler.BeginFrame();
+
+    const bool terrainActive = (terrain != nullptr && terrain->IsEnabled());
+    if (terrainActive && (!m_terrainMeshBuilt || !m_terrainMesh.IsValid())) {
+        if (m_terrainMesh.IsValid()) {
+            m_gpuMemTracker.RemoveMeshBuffer(m_terrainMesh.GetStaticGpuBytes(), 4u);
+            m_terrainMesh.Destroy();
+        }
+        if (terrain->BuildTerrainMesh(m_terrainMesh)) {
+            m_gpuMemTracker.AddMeshBuffer(m_terrainMesh.GetStaticGpuBytes(), 4u);
+            m_terrainMeshBuilt = true;
+        }
+    }
+
+    const Mat4 viewProj = camera.GetViewProjectionMatrix();
+    const Vec3 cameraPos = camera.GetPosition();
+    const u32 selectedId = scene.GetSelectedEntityId();
+    const Frustum frustum = Frustum::FromViewProjection(viewProj);
+
+    // Gather active lights & cull/bucket mesh entities in a single pass
     const Entity* dirLight = nullptr;
     std::array<const Entity*, 4> pointLights{};
     size_t pointLightCount = 0;
     std::array<const Entity*, 2> spotLights{};
     size_t spotLightCount = 0;
 
+    m_shadowBatcher.Clear();
+    m_pbrBatcher.Clear();
+    const size_t entityCount = scene.GetEntities().size();
+    m_shadowBatcher.Reserve(entityCount);
+    m_pbrBatcher.Reserve(entityCount);
+
+    std::vector<const Entity*> visibleMeshesFallback;
+    if (!m_batchingEnabled) {
+        visibleMeshesFallback.reserve(entityCount);
+    }
+
     for (const Entity& e : scene.GetEntities()) {
         if (!scene.IsEffectivelyVisible(e.id)) continue;
+
         if (e.type == EntityType::DirectionalLight && !dirLight) {
             dirLight = &e;
             ++outStats.lightCount;
-        } else if (e.type == EntityType::PointLight && pointLightCount < pointLights.size()) {
+            continue;
+        }
+        if (e.type == EntityType::PointLight && pointLightCount < pointLights.size()) {
             pointLights[pointLightCount++] = &e;
             ++outStats.lightCount;
-        } else if (e.type == EntityType::SpotLight && spotLightCount < spotLights.size()) {
+            continue;
+        }
+        if (e.type == EntityType::SpotLight && spotLightCount < spotLights.size()) {
             spotLights[spotLightCount++] = &e;
             ++outStats.lightCount;
+            continue;
+        }
+
+        const Mesh* mesh = ResolveMesh(e);
+        if (!mesh || !mesh->IsValid()) continue;
+
+        // When procedural Terrain heightfield is enabled, avoid z-fighting with a flat origin Floor plane.
+        if (terrainActive && e.type == EntityType::Plane &&
+            std::fabs(e.transform.position.y) < 0.05f &&
+            std::fabs(e.transform.rotationDeg.x) < 0.5f &&
+            std::fabs(e.transform.rotationDeg.z) < 0.5f) {
+            continue;
+        }
+
+        const Mat4 world = scene.GetWorldMatrix(e.id);
+
+        const bool isSkinned = (e.type == EntityType::SkinnedMesh);
+
+        // Always keep shadow casters (off-screen objects can cast visible shadows).
+        if (e.castShadows) {
+            BatchKey sk{};
+            sk.mesh = mesh;
+            sk.materialId = 0;
+            sk.skinEntityId = isSkinned ? e.id : 0u;
+            sk.receiveShadows = false;
+            sk.isTransparent = false;
+            RenderInstanceItem si{};
+            si.model = world;
+            si.isSelected = 0.0f;
+            si.entityId = e.id;
+            m_shadowBatcher.Submit(sk, si);
+        }
+
+        // Real camera Frustum Culling (BoundingSphere fast-reject + Arvo AABB test)
+        if (m_frustumCullingEnabled) {
+            const BoundingBox localBox{mesh->GetBoundsMin(), mesh->GetBoundsMax()};
+            if (!frustum.IsVisible(localBox, mesh->GetBoundingRadius(), world)) {
+                ++outStats.culledObjects;
+                continue;
+            }
+        }
+
+        ++outStats.visibleObjects;
+
+        if (m_batchingEnabled) {
+            const MaterialAsset* mat = materials.Find(e.materialId);
+            if (!mat) mat = materials.GetFallback();
+            const u32 matId = mat ? mat->id : 0u;
+            const bool isTransparent = (mat != nullptr && mat->alpha < 0.999f);
+
+            BatchKey key{};
+            key.mesh = mesh;
+            key.materialId = matId;
+            key.skinEntityId = isSkinned ? e.id : 0u;
+            key.receiveShadows = e.receiveShadows;
+            key.isTransparent = isTransparent;
+
+            RenderInstanceItem item{};
+            item.model = world;
+            item.isSelected = (!isPlaying && e.id == selectedId) ? 1.0f : 0.0f;
+            item.entityId = e.id;
+            if (isTransparent) {
+                const Vec3 diff = world.GetTranslation() - cameraPos;
+                item.distSqToCamera = diff.LengthSq();
+            }
+            m_pbrBatcher.Submit(key, item);
+        } else {
+            visibleMeshesFallback.push_back(&e);
         }
     }
 
-    const bool shadowsActive = (dirLight != nullptr && dirLight->light.castShadows && m_shadowMap.IsValid() && m_renderMode != RenderMode::Unlit && m_renderMode != RenderMode::Wireframe);
+    // Submit heightfield Terrain mesh into PBR + Shadow pipeline when active
+    if (terrainActive && m_terrainMesh.IsValid() && m_batchingEnabled) {
+        const Mat4 identity = Mat4::Identity();
+        const BoundingBox terrainBox{m_terrainMesh.GetBoundsMin(), m_terrainMesh.GetBoundsMax()};
+        if (!m_frustumCullingEnabled || frustum.IsVisible(terrainBox, m_terrainMesh.GetBoundingRadius(), identity)) {
+            ++outStats.visibleObjects;
+            const MaterialAsset* terrainMat = materials.Find(2u);
+            if (!terrainMat) terrainMat = materials.GetFallback();
+            BatchKey tKey{};
+            tKey.mesh = &m_terrainMesh;
+            tKey.materialId = terrainMat ? terrainMat->id : 0u;
+            tKey.receiveShadows = true;
+            tKey.isTransparent = false;
+            RenderInstanceItem tItem{};
+            tItem.model = identity;
+            tItem.isSelected = 0.0f;
+            tItem.entityId = 0;
+            m_pbrBatcher.Submit(tKey, tItem);
+        }
+    }
+
+    m_shadowBatcher.Finalize();
+    if (m_batchingEnabled) {
+        m_pbrBatcher.Finalize();
+    }
+
+    const bool shadowsActive = (dirLight != nullptr && dirLight->light.castShadows && m_shadowMap.IsValid() &&
+                                m_renderMode != RenderMode::Unlit && m_renderMode != RenderMode::Wireframe);
 
     // ================= PASS 1: REAL-TIME SHADOW DEPTH MAP =================
     Vec3 dirLightDir{-0.45f, -0.78f, -0.42f};
@@ -576,13 +895,60 @@ void Renderer::RenderFrame(
         m_shadowShader.Bind();
         m_shadowShader.SetMat4("uLightSpaceMatrix", m_shadowMap.GetLightSpaceMatrix());
 
-        for (const Entity& e : scene.GetEntities()) {
-            if (!scene.IsEffectivelyVisible(e.id) || !e.castShadows) continue;
-            const Mesh* mesh = ResolveMesh(e);
-            if (!mesh || !mesh->IsValid()) continue;
-            m_shadowShader.SetMat4("uModel", scene.GetWorldMatrix(e.id));
-            mesh->DrawTriangles();
-            ++outStats.drawCalls;
+        if (m_batchingEnabled) {
+            for (const RenderBatch& batch : m_shadowBatcher.GetOpaqueBatches()) {
+                const u32 count = static_cast<u32>(batch.items.size());
+                if (count >= 2) {
+                    m_shadowBatcher.PackBatch(batch, m_instanceModelsScratch, m_instanceSelectedScratch);
+                    m_shadowShader.SetInt("uUseInstancing", 1);
+                    m_shadowShader.SetInt("uUseSkinning", 0);
+                    batch.key.mesh->DrawTrianglesInstanced(
+                        m_instanceModelsScratch.data(),
+                        m_instanceSelectedScratch.data(),
+                        count,
+                        &m_gpuMemTracker
+                    );
+                    ++outStats.drawCalls;
+                } else if (count == 1) {
+                    m_shadowShader.SetInt("uUseInstancing", 0);
+                    m_shadowShader.SetMat4("uModel", batch.items[0].model);
+                    const Entity* skinEnt = (batch.key.skinEntityId != 0)
+                        ? scene.FindEntity(batch.key.skinEntityId)
+                        : nullptr;
+                    if (skinEnt && skinEnt->anim.enabled && skinEnt->anim.activeBoneCount > 0) {
+                        m_shadowShader.SetInt("uUseSkinning", 1);
+                        m_shadowShader.SetMat4Array(
+                            "uBoneMatrices[0]",
+                            skinEnt->anim.skinMatrices.data(),
+                            static_cast<i32>(std::min<u32>(skinEnt->anim.activeBoneCount, kMaxSkinBones))
+                        );
+                    } else {
+                        m_shadowShader.SetInt("uUseSkinning", 0);
+                    }
+                    batch.key.mesh->DrawTriangles();
+                    ++outStats.drawCalls;
+                }
+            }
+        } else {
+            m_shadowShader.SetInt("uUseInstancing", 0);
+            for (const Entity& e : scene.GetEntities()) {
+                if (!scene.IsEffectivelyVisible(e.id) || !e.castShadows) continue;
+                const Mesh* mesh = ResolveMesh(e);
+                if (!mesh || !mesh->IsValid()) continue;
+                m_shadowShader.SetMat4("uModel", scene.GetWorldMatrix(e.id));
+                if (e.type == EntityType::SkinnedMesh && e.anim.enabled && e.anim.activeBoneCount > 0) {
+                    m_shadowShader.SetInt("uUseSkinning", 1);
+                    m_shadowShader.SetMat4Array(
+                        "uBoneMatrices[0]",
+                        e.anim.skinMatrices.data(),
+                        static_cast<i32>(std::min<u32>(e.anim.activeBoneCount, kMaxSkinBones))
+                    );
+                } else {
+                    m_shadowShader.SetInt("uUseSkinning", 0);
+                }
+                mesh->DrawTriangles();
+                ++outStats.drawCalls;
+            }
         }
         Shader::Unbind();
         m_shadowMap.EndPass(m_viewportWidth, m_viewportHeight);
@@ -591,12 +957,45 @@ void Renderer::RenderFrame(
     // ================= PASS 2: MAIN FORWARD PBR PASS =================
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    const Mat4 viewProj = camera.GetViewProjectionMatrix();
-    const Vec3 cameraPos = camera.GetPosition();
-    const u32 selectedId = scene.GetSelectedEntityId();
-
     const bool drawSolid = (m_renderMode != RenderMode::Wireframe);
     const bool drawWire = (m_renderMode == RenderMode::Wireframe || m_renderMode == RenderMode::LitWire);
+
+    auto bindMaterial = [&](const MaterialAsset* mat) {
+        if (!mat) return;
+        m_pbrShader.SetVec3("uBaseColor", mat->baseColor);
+        m_pbrShader.SetFloat("uMetallic", mat->metallic);
+        m_pbrShader.SetFloat("uRoughness", mat->roughness);
+        m_pbrShader.SetFloat("uNormalStrength", mat->normalStrength);
+        m_pbrShader.SetVec3("uEmissive", mat->emissive);
+        m_pbrShader.SetFloat("uUvTiling", mat->uvTiling);
+        m_pbrShader.SetFloat("uAlpha", mat->alpha);
+
+        const Texture* albedoTex = m_textures.GetTexture(mat->albedoTextureId);
+        if (albedoTex) {
+            albedoTex->Bind(0);
+            m_pbrShader.SetInt("uAlbedoMap", 0);
+            m_pbrShader.SetInt("uUseAlbedoMap", 1);
+        } else if (mat->useCheckerPattern) {
+            m_textures.GetChecker().Bind(0);
+            m_pbrShader.SetInt("uAlbedoMap", 0);
+            m_pbrShader.SetInt("uUseAlbedoMap", 1);
+        } else {
+            m_textures.GetDefaultWhite().Bind(0);
+            m_pbrShader.SetInt("uAlbedoMap", 0);
+            m_pbrShader.SetInt("uUseAlbedoMap", 0);
+        }
+
+        const Texture* normalTex = m_textures.GetTexture(mat->normalTextureId);
+        if (normalTex) {
+            normalTex->Bind(1);
+            m_pbrShader.SetInt("uNormalMap", 1);
+            m_pbrShader.SetInt("uUseNormalMap", 1);
+        } else {
+            m_textures.GetDefaultNormal().Bind(1);
+            m_pbrShader.SetInt("uNormalMap", 1);
+            m_pbrShader.SetInt("uUseNormalMap", 0);
+        }
+    };
 
     if (drawSolid && m_pbrShader.IsValid()) {
         if (drawWire) {
@@ -662,57 +1061,99 @@ void Renderer::RenderFrame(
             m_pbrShader.SetFloat(kSpotOuterNames[i], std::cos(Radians(sp->light.outerConeDeg)));
         }
 
-        // Draw Mesh Entities
-        for (const Entity& e : scene.GetEntities()) {
-            if (!scene.IsEffectivelyVisible(e.id)) continue;
-            const Mesh* mesh = ResolveMesh(e);
-            if (!mesh || !mesh->IsValid()) continue;
+        if (m_batchingEnabled) {
+            outStats.batchCount = m_pbrBatcher.GetTotalBatchCount();
+            u32 lastMatId = 0xFFFFFFFFu;
 
-            const MaterialAsset* mat = materials.Find(e.materialId);
-            if (!mat) mat = materials.GetFallback();
+            auto renderBatchList = [&](const std::vector<RenderBatch>& batches) {
+                for (const RenderBatch& batch : batches) {
+                    const u32 count = static_cast<u32>(batch.items.size());
+                    if (count == 0) continue;
 
-            m_pbrShader.SetMat4("uModel", scene.GetWorldMatrix(e.id));
-            m_pbrShader.SetInt("uIsSelected", (!isPlaying && e.id == selectedId) ? 1 : 0);
-            m_pbrShader.SetInt("uReceiveShadows", e.receiveShadows ? 1 : 0);
+                    if (batch.key.materialId != lastMatId) {
+                        const MaterialAsset* mat = materials.Find(batch.key.materialId);
+                        if (!mat) mat = materials.GetFallback();
+                        bindMaterial(mat);
+                        lastMatId = batch.key.materialId;
+                    }
+                    m_pbrShader.SetInt("uReceiveShadows", batch.key.receiveShadows ? 1 : 0);
 
-            if (mat) {
-                m_pbrShader.SetVec3("uBaseColor", mat->baseColor);
-                m_pbrShader.SetFloat("uMetallic", mat->metallic);
-                m_pbrShader.SetFloat("uRoughness", mat->roughness);
-                m_pbrShader.SetFloat("uNormalStrength", mat->normalStrength);
-                m_pbrShader.SetVec3("uEmissive", mat->emissive);
-                m_pbrShader.SetFloat("uUvTiling", mat->uvTiling);
-
-                const Texture* albedoTex = m_textures.GetTexture(mat->albedoTextureId);
-                if (albedoTex) {
-                    albedoTex->Bind(0);
-                    m_pbrShader.SetInt("uAlbedoMap", 0);
-                    m_pbrShader.SetInt("uUseAlbedoMap", 1);
-                } else if (mat->useCheckerPattern) {
-                    m_textures.GetChecker().Bind(0);
-                    m_pbrShader.SetInt("uAlbedoMap", 0);
-                    m_pbrShader.SetInt("uUseAlbedoMap", 1);
-                } else {
-                    m_textures.GetDefaultWhite().Bind(0);
-                    m_pbrShader.SetInt("uAlbedoMap", 0);
-                    m_pbrShader.SetInt("uUseAlbedoMap", 0);
+                    if (count >= 2) {
+                        m_pbrBatcher.PackBatch(batch, m_instanceModelsScratch, m_instanceSelectedScratch);
+                        m_pbrShader.SetInt("uUseInstancing", 1);
+                        m_pbrShader.SetInt("uUseSkinning", 0);
+                        batch.key.mesh->DrawTrianglesInstanced(
+                            m_instanceModelsScratch.data(),
+                            m_instanceSelectedScratch.data(),
+                            count,
+                            &m_gpuMemTracker
+                        );
+                        ++outStats.drawCalls;
+                        outStats.instancedObjects += count;
+                    } else {
+                        m_pbrShader.SetInt("uUseInstancing", 0);
+                        m_pbrShader.SetMat4("uModel", batch.items[0].model);
+                        m_pbrShader.SetInt("uIsSelected", batch.items[0].isSelected > 0.5f ? 1 : 0);
+                        const Entity* skinEnt = (batch.key.skinEntityId != 0)
+                            ? scene.FindEntity(batch.key.skinEntityId)
+                            : nullptr;
+                        if (skinEnt && skinEnt->anim.enabled && skinEnt->anim.activeBoneCount > 0) {
+                            m_pbrShader.SetInt("uUseSkinning", 1);
+                            m_pbrShader.SetMat4Array(
+                                "uBoneMatrices[0]",
+                                skinEnt->anim.skinMatrices.data(),
+                                static_cast<i32>(std::min<u32>(skinEnt->anim.activeBoneCount, kMaxSkinBones))
+                            );
+                        } else {
+                            m_pbrShader.SetInt("uUseSkinning", 0);
+                        }
+                        batch.key.mesh->DrawTriangles();
+                        ++outStats.drawCalls;
+                    }
+                    outStats.triangleCount += batch.key.mesh->GetTriangleCount() * count;
                 }
+            };
 
-                const Texture* normalTex = m_textures.GetTexture(mat->normalTextureId);
-                if (normalTex) {
-                    normalTex->Bind(1);
-                    m_pbrShader.SetInt("uNormalMap", 1);
-                    m_pbrShader.SetInt("uUseNormalMap", 1);
-                } else {
-                    m_textures.GetDefaultNormal().Bind(1);
-                    m_pbrShader.SetInt("uNormalMap", 1);
-                    m_pbrShader.SetInt("uUseNormalMap", 0);
-                }
+            // Opaque pass (depth write enabled, sorted by material)
+            renderBatchList(m_pbrBatcher.GetOpaqueBatches());
+
+            // Transparent pass (sorted back-to-front, depth write disabled)
+            if (!m_pbrBatcher.GetTransparentBatches().empty()) {
+                glDepthMask(GL_FALSE);
+                renderBatchList(m_pbrBatcher.GetTransparentBatches());
+                glDepthMask(GL_TRUE);
             }
+        } else {
+            // Unbatched direct draw path for A/B profiling comparison
+            m_pbrShader.SetInt("uUseInstancing", 0);
+            for (const Entity* ePtr : visibleMeshesFallback) {
+                const Entity& e = *ePtr;
+                const Mesh* mesh = ResolveMesh(e);
+                if (!mesh || !mesh->IsValid()) continue;
 
-            mesh->DrawTriangles();
-            ++outStats.drawCalls;
-            outStats.triangleCount += mesh->GetTriangleCount();
+                const MaterialAsset* mat = materials.Find(e.materialId);
+                if (!mat) mat = materials.GetFallback();
+
+                m_pbrShader.SetMat4("uModel", scene.GetWorldMatrix(e.id));
+                m_pbrShader.SetInt("uIsSelected", (!isPlaying && e.id == selectedId) ? 1 : 0);
+                m_pbrShader.SetInt("uReceiveShadows", e.receiveShadows ? 1 : 0);
+                if (e.type == EntityType::SkinnedMesh && e.anim.enabled && e.anim.activeBoneCount > 0) {
+                    m_pbrShader.SetInt("uUseSkinning", 1);
+                    m_pbrShader.SetMat4Array(
+                        "uBoneMatrices[0]",
+                        e.anim.skinMatrices.data(),
+                        static_cast<i32>(std::min<u32>(e.anim.activeBoneCount, kMaxSkinBones))
+                    );
+                } else {
+                    m_pbrShader.SetInt("uUseSkinning", 0);
+                }
+                bindMaterial(mat);
+
+                mesh->DrawTriangles();
+                ++outStats.drawCalls;
+                ++outStats.batchCount;
+                outStats.triangleCount += mesh->GetTriangleCount();
+            }
         }
 
         Shader::Unbind();
@@ -757,11 +1198,16 @@ void Renderer::RenderFrame(
                 if (!scene.IsEffectivelyVisible(e.id)) continue;
                 const Mesh* mesh = ResolveMesh(e);
                 if (!mesh || !mesh->IsValid()) continue;
+                const Mat4 world = scene.GetWorldMatrix(e.id);
+                if (m_frustumCullingEnabled) {
+                    const BoundingBox localBox{mesh->GetBoundsMin(), mesh->GetBoundsMax()};
+                    if (!frustum.IsVisible(localBox, mesh->GetBoundingRadius(), world)) continue;
+                }
                 const Vec4 entityCol = (e.id == selectedId && !isPlaying)
                     ? Vec4{0.98f, 0.65f, 0.14f, 0.95f}
                     : wireCol;
                 m_lineShader.SetVec4("uOverrideColor", entityCol);
-                m_lineShader.SetMat4("uModel", scene.GetWorldMatrix(e.id));
+                m_lineShader.SetMat4("uModel", world);
                 mesh->DrawWireframe();
                 ++outStats.drawCalls;
                 outStats.lineCount += mesh->GetWireframeLineCount();
@@ -815,8 +1261,46 @@ void Renderer::RenderFrame(
             }
         }
 
+        // Physics, Vehicle & Animation Skeleton Debug Visualization (zero overhead when disabled)
+        if ((m_showPhysicsDebug && physicsWorld != nullptr) ||
+            (m_showVehicleDebug && vehicleSystem != nullptr) ||
+            (m_showSkeletonDebug && animationSystem != nullptr)) {
+            m_physicsDebugLinesScratch.clear();
+            if (m_showPhysicsDebug && physicsWorld != nullptr) {
+                physicsWorld->BuildDebugLines(scene, terrain, m_physicsDebugLinesScratch);
+            }
+            if (m_showVehicleDebug && vehicleSystem != nullptr) {
+                vehicleSystem->BuildDebugLines(scene, m_physicsDebugLinesScratch);
+            }
+            if (m_showSkeletonDebug && animationSystem != nullptr) {
+                animationSystem->BuildDebugLines(scene, m_physicsDebugLinesScratch);
+            }
+            if (!m_physicsDebugLinesScratch.empty()) {
+                m_physicsDebugVertsScratch.clear();
+                m_physicsDebugVertsScratch.reserve(m_physicsDebugLinesScratch.size() * 2);
+                for (const PhysicsDebugLine& dl : m_physicsDebugLinesScratch) {
+                    m_physicsDebugVertsScratch.push_back({dl.a, dl.color});
+                    m_physicsDebugVertsScratch.push_back({dl.b, dl.color});
+                }
+                if (m_physicsDebugMesh.UpdateDynamic(m_physicsDebugVertsScratch)) {
+                    m_lineShader.SetInt("uEnableDistanceFade", 0);
+                    m_lineShader.SetInt("uUseOverrideColor", 0);
+                    m_lineShader.SetMat4("uModel", identity);
+                    m_physicsDebugMesh.Draw();
+                    ++outStats.drawCalls;
+                    outStats.lineCount += m_physicsDebugMesh.GetLineCount();
+                }
+            }
+        }
+
         Shader::Unbind();
     }
+
+    m_profiler.EndFrame();
+    outStats.cpuFrameTimeMs = m_profiler.GetCpuFrameTimeMs();
+    outStats.gpuFrameTimeMs = m_profiler.GetGpuFrameTimeMs();
+    outStats.gpuMemoryKb = static_cast<u32>(GetTotalGpuMemoryBytes() / 1024ULL);
+    outStats.assetCacheHits = GetAssetCacheHits();
 
     // Throttle GL error polling (every 60 frames) so mobile tile-based GPUs avoid pipeline stalls.
     ++m_frameCounter;

@@ -139,7 +139,7 @@ fun AstaEditorScreen(
                         )
                     }
 
-                    ContentBrowserPanel(
+                    BottomDockPanel(
                         uiState = uiState,
                         viewModel = viewModel,
                         onImportFile = onImportFile,

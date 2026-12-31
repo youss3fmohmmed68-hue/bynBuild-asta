@@ -1,18 +1,24 @@
 #pragma once
 
 #include "core/Types.h"
+#include "math/Mat4.h"
 #include "math/Vec.h"
 #include <GLES3/gl3.h>
+#include <cstddef>
 #include <string>
 #include <vector>
 
 namespace asta {
+
+class GpuMemoryTracker;
 
 struct Vertex {
     Vec3 position;
     Vec3 normal;
     Vec3 color;
     Vec2 uv;
+    Vec4 boneIndices{0.0f, 0.0f, 0.0f, 0.0f};
+    Vec4 boneWeights{1.0f, 0.0f, 0.0f, 0.0f};
 };
 
 struct LineVertex {
@@ -40,11 +46,20 @@ public:
     void Destroy();
 
     void DrawTriangles() const;
+    void DrawTrianglesInstanced(
+        const Mat4* models,
+        const f32* selectedFlags,
+        u32 count,
+        GpuMemoryTracker* memTracker = nullptr
+    ) const;
     void DrawWireframe() const;
 
     bool IsValid() const { return m_vao != 0 && m_indexCount > 0; }
     u32 GetTriangleCount() const { return m_indexCount / 3; }
     u32 GetWireframeLineCount() const { return m_wireIndexCount / 2; }
+    u64 GetGpuBytes() const { return m_gpuBytes + static_cast<u64>(m_instanceCapacityBytes); }
+    u64 GetStaticGpuBytes() const { return m_gpuBytes; }
+    u64 GetInstanceGpuBytes() const { return static_cast<u64>(m_instanceCapacityBytes); }
     const Vec3& GetBoundsMin() const { return m_boundsMin; }
     const Vec3& GetBoundsMax() const { return m_boundsMax; }
     f32 GetBoundingRadius() const { return m_boundingRadius; }
@@ -59,6 +74,10 @@ public:
     // Lightweight Wavefront .obj parser for real 3D model imports from the Content Browser
     static Mesh CreateFromObjSource(const std::string& objSource);
 
+    // ASTA 0.6 Articulated 12-bone GPU-skinned humanoid & skeletal .obj/.askel importer
+    static Mesh CreateSkinnedHumanoid();
+    static Mesh CreateFromSkeletalObjSource(const std::string& objSource);
+
 private:
     void ComputeBounds(const std::vector<Vertex>& vertices);
 
@@ -67,6 +86,10 @@ private:
     GLuint m_ebo = 0;
     GLuint m_wireVao = 0;
     GLuint m_wireEbo = 0;
+    mutable GLuint m_instanceVbo = 0;
+    mutable size_t m_instanceCapacityBytes = 0;
+    mutable GpuMemoryTracker* m_instanceMemOwner = nullptr;
+    u64 m_gpuBytes = 0;
     u32 m_indexCount = 0;
     u32 m_wireIndexCount = 0;
 
@@ -88,6 +111,7 @@ public:
     LineMesh& operator=(LineMesh&& other) noexcept;
 
     bool Upload(const std::vector<LineVertex>& vertices);
+    bool UpdateDynamic(const std::vector<LineVertex>& vertices);
     void Destroy();
     void Draw() const;
 

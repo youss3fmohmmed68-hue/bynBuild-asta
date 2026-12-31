@@ -57,7 +57,14 @@ enum class EntityType : i32 {
     CustomMesh       = 6,
     DirectionalLight = 7,
     PointLight       = 8,
-    SpotLight        = 9
+    SpotLight        = 9,
+    SkinnedMesh      = 10
+};
+
+enum class CollisionShape : i32 {
+    Box    = 0,
+    Sphere = 1,
+    AABB   = 2
 };
 
 struct RenderStats {
@@ -72,6 +79,49 @@ struct RenderStats {
     i32 viewportHeight = 0;
     u32 selectedEntityId = 0;
     bool isPlaying     = false;
+
+    // ASTA 0.3 Advanced Engine Core metrics
+    u32 visibleObjects        = 0;
+    u32 culledObjects         = 0;
+    u32 batchCount            = 0;
+    u32 instancedObjects      = 0;
+    f32 cpuFrameTimeMs        = 0.0f;
+    f32 gpuFrameTimeMs        = -1.0f; // -1 = unsupported or disjoint
+    u32 gpuMemoryKb           = 0;
+    u32 assetCacheHits        = 0;
+    u32 dirtyTransformUpdates = 0;
+
+    // ASTA 0.4 Physics & World metrics
+    u32 physicsBodies       = 0;
+    u32 activePhysicsBodies = 0;
+    u32 collisionCount      = 0;
+    u32 physicsSubsteps     = 0;
+    f32 physicsStepMs       = 0.0f;
+    u32 spatialCells        = 0;
+    u32 terrainEnabled      = 0;
+
+    // ASTA 0.5 Vehicle Physics metrics
+    u32 vehicleCount        = 0;
+    u32 activeVehicleId     = 0;
+    f32 vehicleSpeedKmh     = 0.0f;
+    i32 vehicleGear         = 1;
+    f32 vehicleRpm          = 850.0f;
+    f32 vehicleSteerDeg     = 0.0f;
+    u32 vehicleGroundedWheels = 0;
+    i32 vehicleCameraMode   = 0;
+    f32 vehicleStepMs       = 0.0f;
+
+    // ASTA 0.6 Advanced Animation metrics
+    u32 animatedEntities    = 0;
+    u32 skinnedMeshes       = 0;
+    u32 animClipCount       = 0;
+    u32 animSkeletonCount   = 0;
+    u32 activeAnimBones     = 0;
+    f32 animPlayheadSec     = 0.0f;
+    f32 animDurationSec     = 1.0f;
+    i32 animStateId         = 0;
+    f32 animBlendWeight     = 0.0f;
+    f32 animStepMs          = 0.0f;
 };
 
 struct EngineTelemetry {

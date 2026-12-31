@@ -40,6 +40,7 @@ void Camera::FocusOn(const Vec3& target, f32 distance) {
 }
 
 void Camera::Reset() {
+    m_useDirectLookAt = false;
     m_target = {0.0f, 0.7f, 0.0f};
     m_yawDeg = kDefaultYawDeg;
     m_pitchDeg = kDefaultPitchDeg;
@@ -48,6 +49,20 @@ void Camera::Reset() {
     m_projectionMode = ProjectionMode::Perspective;
     RecalculateView();
     RecalculateProjection();
+}
+
+void Camera::SetDirectLookAt(const Vec3& eye, const Vec3& target) {
+    m_useDirectLookAt = true;
+    m_directEye = eye;
+    m_target = target;
+    RecalculateView();
+}
+
+void Camera::ClearDirectLookAt() {
+    if (m_useDirectLookAt) {
+        m_useDirectLookAt = false;
+        RecalculateView();
+    }
 }
 
 void Camera::Orbit(f32 deltaYawDeg, f32 deltaPitchDeg) {
@@ -77,6 +92,9 @@ void Camera::Zoom(f32 scaleFactor) {
 }
 
 Vec3 Camera::GetPosition() const {
+    if (m_useDirectLookAt) {
+        return m_directEye;
+    }
     const f32 yawRad = Radians(m_yawDeg);
     const f32 pitchRad = Radians(m_pitchDeg);
     const f32 cosPitch = std::cos(pitchRad);

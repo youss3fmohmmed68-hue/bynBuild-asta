@@ -26,6 +26,7 @@ import kotlin.concurrent.withLock
 class AstaGLTextureView(context: Context) : TextureView(context), TextureView.SurfaceTextureListener {
 
     var onSceneSync: ((entities: List<SceneEntityUi>, materials: List<MaterialUi>, selectedId: Int) -> Unit)? = null
+    var onAnimationStateSync: ((clips: List<AnimClipUi>, bones: List<BoneUi>, keyframes: List<KeyframeUi>, events: String) -> Unit)? = null
     var onEntityPicked: ((entityId: Int) -> Unit)? = null
     var onTransformEditBegin: (() -> Unit)? = null
     var onTransformEdited: (() -> Unit)? = null
@@ -327,7 +328,21 @@ class AstaGLTextureView(context: Context) : TextureView(context), TextureView.Su
         } else {
             AstaNativeBridge.readTelemetrySnapshot().selectedEntityId
         }
-        post { onSceneSync?.invoke(entities, materials, selected) }
+        val selectedEnt = entities.firstOrNull { it.id == selected }
+            ?: entities.firstOrNull { it.animEnabled }
+        val clips = AstaNativeBridge.parseAnimClips(AstaNativeBridge.nativeGetAnimClipsState())
+        val skelId = selectedEnt?.animSkeletonId?.takeIf { it > 0 } ?: 1
+        val bones = AstaNativeBridge.parseSkeletonBones(AstaNativeBridge.nativeGetSkeletonState(skelId))
+        val keyframes = if (selectedEnt != null) {
+            AstaNativeBridge.parseEntityKeyframes(AstaNativeBridge.nativeGetEntityKeyframes(selectedEnt.id))
+        } else {
+            emptyList()
+        }
+        val events = AstaNativeBridge.nativeGetAnimEvents()
+        post {
+            onSceneSync?.invoke(entities, materials, selected)
+            onAnimationStateSync?.invoke(clips, bones, keyframes, events)
+        }
     }
 
     private fun enqueue(action: () -> Unit) {
