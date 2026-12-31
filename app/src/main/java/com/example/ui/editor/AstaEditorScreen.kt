@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -364,11 +366,17 @@ private fun UeBottomStatusBar(
             StatusDivider()
 
             // Cmd ▾ + live Enter Console Command input box
+            val cmdActive = uiState.showBottomPanel && uiState.bottomDockTab == 6
             Row(
                 modifier = Modifier
                     .width(56.dp)
                     .height(22.dp)
                     .clip(RoundedCornerShape(3.dp))
+                    .background(if (cmdActive) Color(0xFF18314B) else Color.Transparent)
+                    .then(
+                        if (cmdActive) Modifier.border(1.dp, Color(0xFF389BFF), RoundedCornerShape(3.dp))
+                        else Modifier
+                    )
                     .clickable {
                         if (!uiState.showBottomPanel) viewModel.toggleBottomPanel()
                         viewModel.setBottomDockTab(6)
@@ -377,8 +385,18 @@ private fun UeBottomStatusBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text("Cmd", fontSize = 10.5.sp, color = TextSecondary, fontWeight = FontWeight.Medium)
-                Icon(Icons.Outlined.ArrowDropDown, null, tint = TextMuted, modifier = Modifier.size(13.dp))
+                Text(
+                    "Cmd",
+                    fontSize = 10.5.sp,
+                    color = if (cmdActive) Color.White else TextSecondary,
+                    fontWeight = if (cmdActive) FontWeight.SemiBold else FontWeight.Medium,
+                )
+                Icon(
+                    Icons.Outlined.ArrowDropDown,
+                    null,
+                    tint = if (cmdActive) Color(0xFF9CD0FF) else TextMuted,
+                    modifier = Modifier.size(13.dp),
+                )
             }
 
             Row(
@@ -439,6 +457,12 @@ private fun UeBottomStatusBar(
             Row(
                 modifier = Modifier
                     .height(22.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(if (uiState.showStatsOverlay) Color(0xFF18314B) else Color.Transparent)
+                    .then(
+                        if (uiState.showStatsOverlay) Modifier.border(1.dp, Color(0xFF389BFF), RoundedCornerShape(3.dp))
+                        else Modifier
+                    )
                     .clickable { viewModel.toggleStatsOverlay() }
                     .padding(horizontal = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -453,20 +477,22 @@ private fun UeBottomStatusBar(
                 Text(
                     String.format(Locale.US, "GL Engine · %.0f fps", uiState.telemetry.fps),
                     fontSize = 10.5.sp,
-                    color = TextPrimary,
+                    fontWeight = if (uiState.showStatsOverlay) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (uiState.showStatsOverlay) Color.White else TextPrimary,
                     maxLines = 1,
                 )
             }
 
             StatusDivider()
 
-            // All Saved button
+            // All Saved / Unsaved* button
             StatusBarButton(
                 icon = Icons.Outlined.Save,
-                label = "All Saved",
-                active = false,
+                label = if (uiState.isDirty) "Unsaved*" else "All Saved",
+                active = uiState.isDirty,
+                tint = if (uiState.isDirty) StatusPaused else TextSecondary,
                 testTag = "status_save_all",
-                onClick = { viewModel.saveScene(uiState.currentSceneName) },
+                onClick = { viewModel.saveAllProjectAssets() },
             )
 
             // Revision Control (Undo/Redo menu)
@@ -474,7 +500,7 @@ private fun UeBottomStatusBar(
                 StatusBarButton(
                     icon = Icons.Outlined.History,
                     label = "Revision Control",
-                    active = false,
+                    active = menuController?.activeKey == "status_rev",
                     testTag = "status_revision_menu",
                     onClick = {
                         menuController?.open(
@@ -504,19 +530,37 @@ private fun StatusBarButton(
     testTag: String,
     onClick: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val bgColor = when {
+        active -> Color(0xFF18314B)
+        pressed -> Color(0xFF343434)
+        else -> Color.Transparent
+    }
     Row(
         modifier = Modifier
             .height(22.dp)
             .clip(RoundedCornerShape(3.dp))
-            .background(if (active) Color(0xFF282828) else Color.Transparent)
-            .clickable(onClick = onClick)
+            .background(bgColor)
+            .then(
+                if (active) Modifier.border(1.dp, Color(0xFF389BFF), RoundedCornerShape(3.dp))
+                else if (pressed) Modifier.border(1.dp, Color(0xFF606060), RoundedCornerShape(3.dp))
+                else Modifier
+            )
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(horizontal = 6.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(icon, label, tint = if (active) TextPrimary else tint, modifier = Modifier.size(14.dp))
-        Text(label, fontSize = 10.5.sp, color = if (active) TextPrimary else TextSecondary, maxLines = 1)
+        Icon(icon, label, tint = if (active || pressed) Color.White else tint, modifier = Modifier.size(14.dp))
+        Text(
+            label,
+            fontSize = 10.5.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (active || pressed) Color.White else TextSecondary,
+            maxLines = 1,
+        )
     }
 }
 

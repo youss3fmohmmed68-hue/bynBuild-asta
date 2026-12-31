@@ -264,6 +264,24 @@ fun ConsoleDock(
     modifier: Modifier = Modifier,
 ) {
     var input by remember { mutableStateOf("") }
+    var historyIdx by remember { mutableStateOf(-1) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(uiState.consoleHistory.size) {
+        val visibleCount = uiState.consoleHistory.takeLast(80).size
+        if (visibleCount > 0) {
+            listState.scrollToItem(visibleCount - 1)
+        }
+    }
+
+    val submitCommand = {
+        if (input.isNotBlank()) {
+            viewModel.executeConsoleCommand(input)
+            input = ""
+            historyIdx = -1
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize().background(SurfaceInput)) {
         Row(
             modifier = Modifier
@@ -276,14 +294,31 @@ fun ConsoleDock(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text("Quick:", fontSize = 9.sp, color = TextMuted)
-            listOf("help", "stat fps", "spawn cube", "spawn light", "spawn character", "spawn vehicle", "list actors", "test character", "clear").forEach { q ->
+            listOf(
+                "help",
+                "stat fps",
+                "spawn cube",
+                "spawn light",
+                "spawn character",
+                "spawn vehicle",
+                "lighting off",
+                "lighting on",
+                "saveall",
+                "backup",
+                "list actors",
+                "test character",
+                "clear",
+            ).forEach { q ->
                 Box(
                     modifier = Modifier
                         .height(16.dp)
                         .clip(RoundedCornerShape(3.dp))
                         .background(SurfaceChip)
                         .border(1.dp, BorderSubtle, RoundedCornerShape(3.dp))
-                        .clickable { viewModel.executeConsoleCommand(q) }
+                        .clickable {
+                            viewModel.executeConsoleCommand(q)
+                            historyIdx = -1
+                        }
                         .padding(horizontal = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -294,57 +329,99 @@ fun ConsoleDock(
         Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             items(uiState.consoleHistory.takeLast(80)) { line ->
+                val lineColor = when {
+                    line.startsWith(">") -> CyanBright
+                    line.contains("[ERR]", ignoreCase = true) || line.contains("Unsupported", ignoreCase = true) -> StatusDanger
+                    else -> TextPrimary
+                }
                 Text(
                     text = line,
                     fontSize = 9.5.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = if (line.startsWith(">")) CyanBright else TextPrimary,
+                    color = lineColor,
                 )
             }
         }
 
         Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
         Row(
-            modifier = Modifier.fillMaxWidth().height(22.dp).background(EditorBarBg).padding(horizontal = 6.dp),
+            modifier = Modifier.fillMaxWidth().height(24.dp).background(EditorBarBg).padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text("Cmd >", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = StatusLive, fontFamily = FontFamily.Monospace)
+            Box(
+                modifier = Modifier
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(SurfaceChip)
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(3.dp))
+                    .clickable(enabled = uiState.consoleCommandHistory.isNotEmpty()) {
+                        val hist = uiState.consoleCommandHistory
+                        if (hist.isNotEmpty()) {
+                            val nextIdx = (historyIdx + 1).coerceAtMost(hist.lastIndex)
+                            historyIdx = nextIdx
+                            input = hist[hist.lastIndex - nextIdx]
+                        }
+                    }
+                    .padding(horizontal = 5.dp)
+                    .testTag("console_history_up"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("↑", fontSize = 9.5.sp, color = if (uiState.consoleCommandHistory.isNotEmpty()) TextPrimary else TextMuted)
+            }
+            Box(
+                modifier = Modifier
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(SurfaceChip)
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(3.dp))
+                    .clickable(enabled = historyIdx >= 0) {
+                        val hist = uiState.consoleCommandHistory
+                        if (historyIdx > 0) {
+                            historyIdx -= 1
+                            input = hist[hist.lastIndex - historyIdx]
+                        } else {
+                            historyIdx = -1
+                            input = ""
+                        }
+                    }
+                    .padding(horizontal = 5.dp)
+                    .testTag("console_history_down"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("↓", fontSize = 9.5.sp, color = if (historyIdx >= 0) TextPrimary else TextMuted)
+            }
             BasicTextField(
                 value = input,
-                onValueChange = { input = it },
+                onValueChange = {
+                    input = it
+                    if (historyIdx != -1) historyIdx = -1
+                },
                 singleLine = true,
                 textStyle = TextStyle(color = TextPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace),
                 cursorBrush = SolidColor(CyanBright),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = {
-                    if (input.isNotBlank()) {
-                        viewModel.executeConsoleCommand(input)
-                        input = ""
-                    }
-                }),
+                keyboardActions = KeyboardActions(onSend = { submitCommand() }),
                 decorationBox = { inner ->
-                    if (input.isEmpty()) Text("Type command & press Enter...", color = TextMuted, fontSize = 9.sp)
+                    if (input.isEmpty()) Text("Type command & press Enter (↑/↓ history)...", color = TextMuted, fontSize = 9.sp)
                     inner()
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).testTag("console_command_input"),
             )
             Box(
                 modifier = Modifier
                     .height(17.dp)
                     .clip(RoundedCornerShape(3.dp))
                     .background(CyanPrimary)
-                    .clickable {
-                        if (input.isNotBlank()) {
-                            viewModel.executeConsoleCommand(input)
-                            input = ""
-                        }
-                    }
-                    .padding(horizontal = 8.dp),
+                    .clickable { submitCommand() }
+                    .padding(horizontal = 8.dp)
+                    .testTag("console_exec_button"),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("Exec", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)

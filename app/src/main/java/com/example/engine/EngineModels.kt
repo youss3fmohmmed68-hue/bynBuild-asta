@@ -97,6 +97,17 @@ enum class LightKindUi(val nativeValue: Int, val label: String) {
     }
 }
 
+enum class ActorMobility(val label: String) {
+    STATIC("Static"),
+    STATIONARY("Stationary"),
+    MOVABLE("Movable");
+
+    companion object {
+        fun fromName(raw: String?): ActorMobility =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) || it.label.equals(raw, ignoreCase = true) } ?: MOVABLE
+    }
+}
+
 enum class EditorWindowId(val title: String, val defaultDock: DockSlot) {
     VIEWPORT("Viewport", DockSlot.CENTER),
     WORLD_OUTLINER("World Outliner", DockSlot.RIGHT_TOP),
@@ -287,7 +298,16 @@ data class SceneEntityUi(
     val movementEnabled: Boolean = false,
     val movementLinearSpeed: Float = 2.0f,
     val movementRotateY: Float = 25f,
+    // Editor Upgrade: lock state & actor mobility
+    val locked: Boolean = false,
+    val mobility: ActorMobility = ActorMobility.MOVABLE,
 ) {
+    fun effectiveMobility(): ActorMobility = when {
+        isStatic -> ActorMobility.STATIC
+        isKinematic -> ActorMobility.STATIONARY
+        else -> mobility
+    }
+
     fun attachedComponents(): List<ComponentTypeUi> = buildList {
         if (hasStaticMeshComponent) add(ComponentTypeUi.STATIC_MESH)
         if (cameraEnabled) add(ComponentTypeUi.CAMERA)
@@ -440,16 +460,24 @@ data class SceneUndoSnapshot(
 enum class EditorDialogType {
     NONE,
     SETTINGS,
+    EDITOR_PREFERENCES,
     SAVE_SCENE,
     OPEN_SCENE,
     CREATE_FOLDER,
     CREATE_MATERIAL,
     RENAME_ASSET,
     RENAME_ENTITY,
+    CONFIRM_DELETE_ENTITY,
+    CONFIRM_DELETE_ASSET,
+    ASSET_PREVIEW,
+    PROJECT_BACKUP_RECOVER,
     BUILD_REPORT,
     PERF_MONITOR,
     DIAGNOSTICS,
     STRESS_VALIDATION,
+    DOCUMENTATION,
+    TUTORIALS,
+    ABOUT_ENGINE,
     HELP,
 }
 
@@ -571,6 +599,26 @@ data class EditorUiState(
     val showDetailsPanel: Boolean = true,
     val showPlaceActorsPanel: Boolean = false,
     val placeActorsCategory: String = "Basic",
+    // Editor Upgrade: clipboard, lighting toggle, save/backup/autosave, delete confirmation, preview & history
+    val clipboardEntities: List<SceneEntityUi> = emptyList(),
+    val clipboardIsCut: Boolean = false,
+    val clipboardAssetPath: String? = null,
+    val clipboardAssetIsCut: Boolean = false,
+    val lightingEnabled: Boolean = true,
+    val savedAmbientIntensityBeforeMute: Float = 0.28f,
+    val autoSaveEnabled: Boolean = true,
+    val lastAutoSaveTimeMs: Long = 0L,
+    val isDirty: Boolean = false,
+    val recentSceneFiles: List<String> = emptyList(),
+    val projectBackups: List<String> = emptyList(),
+    val pendingDeleteEntityIds: List<Int> = emptyList(),
+    val pendingDeleteAssetPath: String? = null,
+    val previewAssetEntry: AssetEntry? = null,
+    val previewAssetText: String = "",
+    val consoleCommandHistory: List<String> = emptyList(),
+    val activeLayoutPreset: String = "Default",
+    val folderNavBackStack: List<String> = emptyList(),
+    val folderNavForwardStack: List<String> = emptyList(),
 ) {
     val selectedEntity: SceneEntityUi?
         get() = entities.firstOrNull { it.id == selectedEntityId }

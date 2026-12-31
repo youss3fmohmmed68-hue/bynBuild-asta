@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +39,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -51,6 +56,7 @@ import com.example.ui.theme.CyanBright
 import com.example.ui.theme.CyanContainer
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.StatusDanger
 import com.example.ui.theme.SurfaceChip
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.SurfaceInput
@@ -67,6 +73,8 @@ fun EditorDialogHost(
 
         EditorDialogType.SETTINGS -> SettingsDialog(uiState, viewModel)
 
+        EditorDialogType.EDITOR_PREFERENCES -> EditorPreferencesDialog(uiState, viewModel)
+
         EditorDialogType.SAVE_SCENE -> TextInputDialog(
             title = "Save Scene",
             label = "Scene Name",
@@ -76,7 +84,7 @@ fun EditorDialogHost(
             onConfirm = { viewModel.saveScene(it) },
         )
 
-        EditorDialogType.OPEN_SCENE -> OpenSceneDialog(viewModel)
+        EditorDialogType.OPEN_SCENE -> OpenSceneDialog(uiState, viewModel)
 
         EditorDialogType.CREATE_FOLDER -> TextInputDialog(
             title = "Create Folder",
@@ -107,6 +115,14 @@ fun EditorDialogHost(
             onConfirm = { viewModel.renameSelectedEntity(it) },
         )
 
+        EditorDialogType.CONFIRM_DELETE_ENTITY -> ConfirmDeleteEntitiesDialog(uiState, viewModel)
+
+        EditorDialogType.CONFIRM_DELETE_ASSET -> ConfirmDeleteAssetDialog(uiState, viewModel)
+
+        EditorDialogType.ASSET_PREVIEW -> AssetPreviewDialog(uiState, viewModel)
+
+        EditorDialogType.PROJECT_BACKUP_RECOVER -> ProjectBackupRecoverDialog(uiState, viewModel)
+
         EditorDialogType.BUILD_REPORT -> InfoDialog(
             title = "Build & Shader Report",
             body = uiState.buildReportText,
@@ -118,6 +134,57 @@ fun EditorDialogHost(
         EditorDialogType.DIAGNOSTICS -> DiagnosticsDialog(uiState, viewModel)
 
         EditorDialogType.STRESS_VALIDATION -> StressValidationDialog(uiState, viewModel)
+
+        EditorDialogType.DOCUMENTATION -> InfoDialog(
+            title = "ASTA ENGINE Documentation",
+            body = "Top Menus\n" +
+                "• File: New/Open/Save/Save All/Backup & Recover/Import/Export/Settings/Exit\n" +
+                "• Edit: Undo/Redo/Cut/Copy/Paste/Duplicate/Delete/Preferences\n" +
+                "• Window: Toggle Viewport, Outliner, Details, Content Browser, Output Log, Console, Material/Blueprint/Animation Editors\n" +
+                "• Tools: Modeling, Material, Animation, Physics, Terrain, Asset Tools\n" +
+                "• Build: Build All, Lighting, Geometry, Navigation (report), Project\n" +
+                "• Select: All, None, Invert, Similar, By Type\n" +
+                "• Actor: Empty, Camera, Lights, Character, Vehicle, Primitives\n\n" +
+                "Console Commands\n" +
+                "• help · stat fps · stat unit · list actors · clear\n" +
+                "• spawn cube|sphere|light|camera|empty|character|vehicle\n" +
+                "• select all|none|invert · copy · cut · paste · delete\n" +
+                "• lighting on|off · axes on|off · lit · unlit · wireframe · step\n" +
+                "• save · saveall · backup · recover\n\n" +
+                "Asset Pipeline\n" +
+                "• Full import storage: .obj, .fbx, .gltf, .glb, .png, .jpg, .wav, .mp3, .asta, .abp\n" +
+                "• Note: Real-time 3D mesh rendering natively supports primitives and .obj meshes; binary .fbx/.gltf/.glb parsers are planned for a future C++ NDK update.",
+            onDismiss = { viewModel.closeDialog() },
+        )
+
+        EditorDialogType.TUTORIALS -> InfoDialog(
+            title = "ASTA ENGINE Quick-Start Tutorials",
+            body = "1. Building a Scene\n" +
+                "Use Actor → Add Cube/Light/Camera or the + icon in the toolbar. Select actors in the Viewport or Outliner, and scrub or tap numeric values in Details.\n\n" +
+                "2. Actor Locking & Mobility\n" +
+                "Lock important actors in World Outliner or Details to prevent accidental edits or deletion. Switch Mobility between Static, Stationary, and Movable.\n\n" +
+                "3. Physics, Vehicles & Animation\n" +
+                "Use Build → Load Vehicle Driving Track or Load Animation Showcase, then press Play. Use Step Frame while paused to inspect logic one frame at a time.\n\n" +
+                "4. Blueprints & Materials\n" +
+                "Open the Blueprints or Materials dock tabs to create .abp event graphs and PBR materials. Use Trigger to test graph actions live.\n\n" +
+                "5. Saving, Auto-Save & Backups\n" +
+                "Dirty changes show 'Unsaved*' in the status bar. Tap it or use File → Save All. Auto-Save runs every 60 seconds while editing, and File → Backup & Recover stores up to 20 snapshots.",
+            onDismiss = { viewModel.closeDialog() },
+        )
+
+        EditorDialogType.ABOUT_ENGINE -> InfoDialog(
+            title = "About ASTA ENGINE",
+            body = "ASTA ENGINE 0.6 — Mobile & Tablet 3D Game Editor\n\n" +
+                "Core Stack\n" +
+                "• Native Runtime: C++17 · Android NDK · JNI\n" +
+                "• Graphics: OpenGL ES 3.0 · PBR Materials · Real-Time Shadow Mapping\n" +
+                "• Subsystems: Scene Graph · Raycasting · Physics · Vehicles · Skeletal Animation · Procedural Terrain · Blueprint Scripting\n" +
+                "• UI Layer: Kotlin · Jetpack Compose · Material 3\n\n" +
+                "Active Session Renderer\n" +
+                "• GPU: ${uiState.telemetry.gpuRenderer}\n" +
+                "• API: ${uiState.telemetry.glVersion}",
+            onDismiss = { viewModel.closeDialog() },
+        )
 
         EditorDialogType.HELP -> InfoDialog(
             title = "ASTA ENGINE 0.6 · Controls, Physics, Vehicles & Animation",
@@ -164,6 +231,15 @@ private fun SettingsDialog(uiState: EditorUiState, viewModel: EditorViewModel) {
             colors = SliderDefaults.colors(thumbColor = CyanPrimary, activeTrackColor = CyanPrimary),
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Auto-Save Dirty Scenes (60s)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Switch(
+                checked = uiState.autoSaveEnabled,
+                onCheckedChange = { viewModel.setAutoSaveEnabled(it) },
+                colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
+                modifier = Modifier.testTag("settings_autosave_switch"),
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Show Viewport Stats Overlay", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             Switch(
                 checked = uiState.showStatsOverlay,
@@ -180,26 +256,264 @@ private fun SettingsDialog(uiState: EditorUiState, viewModel: EditorViewModel) {
 }
 
 @Composable
-private fun OpenSceneDialog(viewModel: EditorViewModel) {
-    val scenes = remember { viewModel.listSavedScenes() }
-    EditorModalFrame(title = "Open Scene (.asta)", onDismiss = { viewModel.closeDialog() }) {
-        if (scenes.isEmpty()) {
-            Text("No saved scenes found.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+private fun EditorPreferencesDialog(uiState: EditorUiState, viewModel: EditorViewModel) {
+    val snap = uiState.snapSettings
+    EditorModalFrame(title = "Editor Preferences", onDismiss = { viewModel.closeDialog() }) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            PrefToggleRow("Auto-Save Dirty Scenes (60s)", uiState.autoSaveEnabled) {
+                viewModel.setAutoSaveEnabled(it)
+            }
+            PrefToggleRow("Viewport Lighting Enabled", uiState.lightingEnabled) {
+                viewModel.toggleLightingEnabled()
+            }
+            PrefToggleRow("Show Viewport Stats Overlay", uiState.showStatsOverlay) {
+                viewModel.toggleStatsOverlay()
+            }
+            PrefToggleRow("Grid Snap (${snap.gridSnapSize}m)", snap.gridSnapEnabled) {
+                viewModel.setGridSnap(it)
+            }
+            PrefToggleRow("Rotation Snap (${snap.rotSnapDeg.toInt()}°)", snap.rotSnapEnabled) {
+                viewModel.setRotSnap(it)
+            }
+            PrefToggleRow("Scale Snap (${snap.scaleSnapStep})", snap.scaleSnapEnabled) {
+                viewModel.setScaleSnap(it)
+            }
+            Text(
+                text = "Active Layout: ${uiState.activeLayoutPreset}",
+                style = MaterialTheme.typography.labelSmall,
+                color = CyanBright,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PrefToggleRow(label: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SurfaceChip, RoundedCornerShape(6.dp))
+            .padding(horizontal = 10.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+        Switch(
+            checked = checked,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
+        )
+    }
+}
+
+@Composable
+private fun ConfirmDeleteEntitiesDialog(uiState: EditorUiState, viewModel: EditorViewModel) {
+    val targetIds = uiState.pendingDeleteEntityIds
+    val targetNames = remember(targetIds, uiState.entities) {
+        uiState.entities.filter { it.id in targetIds }.map { it.name }
+    }
+    EditorModalFrame(title = "Confirm Delete Actor", onDismiss = { viewModel.cancelPendingDelete() }) {
+        Text(
+            text = if (targetNames.size <= 1) {
+                "Delete actor '${targetNames.firstOrNull() ?: "selected"}' from the scene? You can Undo immediately after deleting."
+            } else {
+                "Delete ${targetNames.size} actors (${targetNames.take(4).joinToString(", ")}${if (targetNames.size > 4) "…" else ""})? You can Undo immediately after deleting."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = TextPrimary,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { viewModel.cancelPendingDelete() }) { Text("Cancel", color = TextSecondary) }
+            Button(
+                onClick = { viewModel.confirmDeletePendingEntities() },
+                colors = ButtonDefaults.buttonColors(containerColor = StatusDanger, contentColor = Color.White),
+                modifier = Modifier.testTag("confirm_delete_entity_button"),
+            ) {
+                Text("Delete")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmDeleteAssetDialog(uiState: EditorUiState, viewModel: EditorViewModel) {
+    val path = uiState.pendingDeleteAssetPath ?: ""
+    val label = path.substringAfterLast('/').ifBlank { path }
+    EditorModalFrame(title = "Confirm Delete Asset", onDismiss = { viewModel.cancelPendingDelete() }) {
+        Text(
+            text = "Permanently delete '$label' from disk?\nPath: $path",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextPrimary,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { viewModel.cancelPendingDelete() }) { Text("Cancel", color = TextSecondary) }
+            Button(
+                onClick = { viewModel.confirmDeletePendingAsset() },
+                colors = ButtonDefaults.buttonColors(containerColor = StatusDanger, contentColor = Color.White),
+                modifier = Modifier.testTag("confirm_delete_asset_button"),
+            ) {
+                Text("Delete")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssetPreviewDialog(uiState: EditorUiState, viewModel: EditorViewModel) {
+    val entry = uiState.previewAssetEntry
+    EditorModalFrame(title = "Asset Preview", onDismiss = { viewModel.closeDialog() }) {
+        if (entry == null) {
+            Text("No asset selected for preview.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                scenes.forEach { sceneName ->
-                    Row(
+                MetricRow("Name", entry.name)
+                MetricRow("Type", if (entry.isDirectory) "Folder" else entry.extension.uppercase().ifBlank { "FILE" })
+                MetricRow("Path", entry.path)
+                if (!entry.isDirectory) {
+                    val kb = entry.sizeBytes / 1024f
+                    MetricRow("Size", if (kb >= 1f) String.format(java.util.Locale.US, "%.1f KB (%d B)", kb, entry.sizeBytes) else "${entry.sizeBytes} B")
+                }
+                if (uiState.previewAssetText.isNotBlank()) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 80.dp, max = 220.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(SurfaceChip)
+                            .background(SurfaceInput)
                             .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
-                            .clickable { viewModel.openScene(sceneName) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .verticalScroll(rememberScrollState())
+                            .padding(8.dp),
                     ) {
-                        Text("$sceneName.asta", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                        Text("Open", style = MaterialTheme.typography.labelSmall, color = CyanBright)
+                        Text(
+                            text = uiState.previewAssetText,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = TextPrimary,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Binary asset (${entry.extension.uppercase()}). Stored on disk; text preview is available for .asta, .abp, .json, .txt, and .obj files.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProjectBackupRecoverDialog(uiState: EditorUiState, viewModel: EditorViewModel) {
+    EditorModalFrame(title = "Project Backup & Recovery", onDismiss = { viewModel.closeDialog() }) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { viewModel.createProjectBackup() },
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanPrimary, contentColor = ObsidianBg),
+                    modifier = Modifier.weight(1f).testTag("create_backup_button"),
+                ) {
+                    Text("Backup Now", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                Button(
+                    onClick = { viewModel.recoverFromAutoSave() },
+                    colors = ButtonDefaults.buttonColors(containerColor = SurfaceChip, contentColor = CyanBright),
+                    modifier = Modifier.weight(1f).testTag("recover_autosave_button"),
+                ) {
+                    Text("Recover Auto-Save", fontSize = 11.sp)
+                }
+            }
+            Text(
+                text = "Auto-Save: ${if (uiState.autoSaveEnabled) "ON (60s)" else "OFF"}" +
+                    if (uiState.lastAutoSaveTimeMs > 0L) " · Saved recently" else "",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(BorderSubtle))
+            Text("Saved Backups (${uiState.projectBackups.size})", style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+            if (uiState.projectBackups.isEmpty()) {
+                Text("No backups yet. Tap 'Backup Now' to create a snapshot.", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    uiState.projectBackups.forEach { fileName ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(SurfaceChip)
+                                .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                                .clickable { viewModel.restoreProjectBackup(fileName) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(fileName, style = MaterialTheme.typography.labelSmall, color = TextPrimary, modifier = Modifier.weight(1f))
+                            Text("Restore", style = MaterialTheme.typography.labelSmall, color = CyanBright, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpenSceneDialog(uiState: EditorUiState, viewModel: EditorViewModel) {
+    val scenes = remember { viewModel.listSavedScenes() }
+    EditorModalFrame(title = "Open Scene (.asta)", onDismiss = { viewModel.closeDialog() }) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (uiState.recentSceneFiles.isNotEmpty()) {
+                Text("Recent Scenes", style = MaterialTheme.typography.labelSmall, color = CyanBright, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    uiState.recentSceneFiles.forEach { recent ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(CyanContainer)
+                                .border(1.dp, CyanPrimary, RoundedCornerShape(5.dp))
+                                .clickable { viewModel.openScene(recent) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text("$recent.asta", style = MaterialTheme.typography.labelSmall, color = CyanBright)
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(BorderSubtle))
+            }
+            Text("All Saved Scenes", style = MaterialTheme.typography.labelSmall, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+            if (scenes.isEmpty()) {
+                Text("No saved scenes found.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            } else {
+                Column(
+                    modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    scenes.forEach { sceneName ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(SurfaceChip)
+                                .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                                .clickable { viewModel.openScene(sceneName) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("$sceneName.asta", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                            Text("Open", style = MaterialTheme.typography.labelSmall, color = CyanBright)
+                        }
                     }
                 }
             }

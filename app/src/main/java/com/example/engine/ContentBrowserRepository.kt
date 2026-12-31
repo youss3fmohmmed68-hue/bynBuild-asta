@@ -45,7 +45,7 @@ class ContentBrowserRepository(private val context: Context) {
         "UI",
     )
 
-    private val savedSubfolders = listOf("Logs", "Reports", "Config", "AutoSaves")
+    private val savedSubfolders = listOf("Logs", "Reports", "Config", "AutoSaves", "Backups")
     private val topLevelFolders = listOf("Config", "Content", "Plugins", "Scripts", "Source", "Saved", "Builds")
 
     fun ensureDefaultDirectories() {
@@ -287,6 +287,169 @@ class ContentBrowserRepository(private val context: Context) {
         val ok = if (target.isDirectory) target.deleteRecursively() else target.delete()
         if (ok) assetDatabase.rebuildIndex()
         return ok
+    }
+
+    fun moveAsset(srcRelativePath: String, destFolderRelative: String): AssetEntry? {
+        val rawDest = File(projectRoot, destFolderRelative)
+        if (!isWithinRoot(rawDest)) return null
+        val src = File(projectRoot, srcRelativePath)
+        val destDir = resolveFolder(destFolderRelative).apply { mkdirs() }
+        if (!isWithinRoot(src) || !isWithinRoot(destDir) || !src.exists() ||
+            src.canonicalPath == assetsRoot.canonicalPath ||
+            src.canonicalPath == contentRoot.canonicalPath ||
+            src.canonicalPath == projectRoot.canonicalPath
+        ) return null
+        if (src.isDirectory && destDir.canonicalPath.startsWith(src.canonicalPath + File.separator)) return null
+        val dst = uniqueDestinationFile(destDir, src.name)
+        if (!isWithinRoot(dst)) return null
+        val ok = src.renameTo(dst) || runCatching {
+            if (src.isDirectory) src.copyRecursively(dst, overwrite = false) else src.copyTo(dst, overwrite = false)
+            if (src.isDirectory) src.deleteRecursively() else src.delete()
+        }.getOrDefault(false)
+        if (!ok) return null
+        val newRel = dst.relativeTo(projectRoot).path.replace('\\', '/')
+        assetDatabase.updateReferencesOnRename(srcRelativePath, newRel)
+        assetDatabase.rebuildIndex()
+        return AssetEntry(
+            path = newRel,
+            name = dst.name,
+            isDirectory = dst.isDirectory,
+            extension = if (dst.isDirectory) "" else dst.extension.lowercase(),
+            sizeBytes = if (dst.isDirectory) 0L else dst.length(),
+        )
+    }
+
+    fun copyAssetToFolder(srcRelativePath: String, destFolderRelative: String): AssetEntry? {
+        val rawDest = File(projectRoot, destFolderRelative)
+        if (!isWithinRoot(rawDest)) return null
+        val src = File(projectRoot, srcRelativePath)
+        val destDir = resolveFolder(destFolderRelative).apply { mkdirs() }
+        if (!isWithinRoot(src) || !isWithinRoot(destDir) || !src.exists()) return null
+        val dst = uniqueDestinationFile(destDir, src.name)
+        if (!isWithinRoot(dst)) return null
+        val ok = runCatching {
+            if (src.isDirectory) src.copyRecursively(dst, overwrite = false) else src.copyTo(dst, overwrite = false)
+            true
+        }.getOrDefault(false)
+        if (!ok) return null
+        assetDatabase.rebuildIndex()
+        val newRel = dst.relativeTo(projectRoot).path.replace('\\', '/')
+        return AssetEntry(
+            path = newRel,
+            name = dst.name,
+            isDirectory = dst.isDirectory,
+            extension = if (dst.isDirectory) "" else dst.extension.lowercase(),
+            sizeBytes = if (dst.isDirectory) 0L else dst.length(),
+        )
+    }
+
+    private fun uniqueDestinationFile(destDir: File, originalName: String): File {
+        var candidate = File(destDir, originalName)
+        if (!candidate.exists()) return candidate
+        val dotIdx = originalName.lastIndexOf('.')
+        val base = if (dotIdx > 0) originalName.substring(0, dotIdx) else originalName
+        val ext = if (dotIdx > 0) originalName.substring(dotIdx) else ""
+        var idx = 1
+        while (candidate.exists() && idx < 200) {
+            candidate = File(destDir, "${base}_Copy$idx$ext")
+            idx++
+        }
+        return candidate
+    }
+
+    fun refreshAssetIndex(): Int {
+        assetDatabase.rebuildIndex()
+        return assetDatabase.getAll().size
+    }
+
+    fun saveAutoSave(sceneName: String, json: String): Boolean {
+        val clean = sanitizeName(sceneName).removeSuffix(".asta").ifEmpty { "Untitled" }
+        val dir = File(savedRoot, "AutoSaves").apply { mkdirs() }
+        return runCatching {
+            File(dir, "${clean}_AutoSave.asta").writeText(json)
+            File(dir, "LatestAutoSave.asta").writeText(json)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun loadAutoSave(sceneName: String? = null): String? {
+        val dir = File(savedRoot, "AutoSaves")
+        if (!dir.exists()) return null
+        val target = if (!sceneName.isNullOrBlank()) {
+            val clean = sanitizeName(sceneName).removeSuffix(".asta")
+            File(dir, "${clean}_AutoSave.asta").takeIf { it.exists() } ?: File(dir, "LatestAutoSave.asta")
+        } else {
+            File(dir, "LatestAutoSave.asta")
+        }
+        return if (target.exists() && isWithinRoot(target)) runCatching { target.readText() }.getOrNull() else null
+    }
+
+    fun listAutoSaves(): List<String> {
+        val dir = File(savedRoot, "AutoSaves")
+        if (!dir.exists()) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isFile && it.extension.equals("asta", ignoreCase = true) }
+            ?.sortedByDescending { it.lastModified() }
+            ?.map { it.name }
+            .orEmpty()
+    }
+
+    fun createBackup(sceneName: String, json: String): String? {
+        val clean = sanitizeName(sceneName).removeSuffix(".asta").ifEmpty { "Untitled" }
+        val dir = File(savedRoot, "Backups").apply { mkdirs() }
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+        var file = File(dir, "${clean}_$stamp.asta")
+        var seq = 1
+        while (file.exists() && seq < 50) {
+            file = File(dir, "${clean}_${stamp}_$seq.asta")
+            seq++
+        }
+        return runCatching {
+            file.writeText(json)
+            // Keep most recent 20 backups to avoid unbounded growth
+            dir.listFiles()
+                ?.filter { it.isFile && it.extension.equals("asta", ignoreCase = true) }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(20)
+                ?.forEach { it.delete() }
+            file.name
+        }.getOrNull()
+    }
+
+    fun listBackups(): List<String> {
+        val dir = File(savedRoot, "Backups")
+        if (!dir.exists()) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isFile && it.extension.equals("asta", ignoreCase = true) }
+            ?.sortedByDescending { it.lastModified() }
+            ?.map { it.name }
+            .orEmpty()
+    }
+
+    fun loadBackup(backupFileName: String): String? {
+        val clean = sanitizeName(backupFileName)
+        if (clean.isEmpty()) return null
+        val file = File(File(savedRoot, "Backups"), clean)
+        return if (isWithinRoot(file) && file.exists() && file.isFile) runCatching { file.readText() }.getOrNull() else null
+    }
+
+    fun saveRecentScenes(recent: List<String>): Boolean {
+        val file = File(configRoot.apply { mkdirs() }, "RecentScenes.json")
+        return runCatching {
+            val arr = JSONArray()
+            recent.distinct().take(12).forEach { arr.put(it) }
+            file.writeText(arr.toString(2))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun loadRecentScenes(): List<String> {
+        val file = File(configRoot, "RecentScenes.json")
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(file.readText())
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        }.getOrDefault(emptyList())
     }
 
     fun exportAssetToUri(relativePath: String, destinationUri: Uri): Boolean {
@@ -674,6 +837,8 @@ object SceneSerializer {
                 .put("movementEnabled", e.movementEnabled)
                 .put("movementLinearSpeed", e.movementLinearSpeed.toDouble())
                 .put("movementRotateY", e.movementRotateY.toDouble())
+                .put("locked", e.locked)
+                .put("mobility", e.effectiveMobility().name)
             entityCustomClipNames[e.id]?.let { clipName ->
                 obj.put("animCustomClipName", clipName)
             }
@@ -846,6 +1011,16 @@ object SceneSerializer {
                             movementEnabled = o.optBoolean("movementEnabled", false),
                             movementLinearSpeed = o.optDouble("movementLinearSpeed", 2.0).toFloat(),
                             movementRotateY = o.optDouble("movementRotateY", 25.0).toFloat(),
+                            locked = o.optBoolean("locked", false),
+                            mobility = ActorMobility.fromName(
+                                o.optString("mobility", "").ifBlank {
+                                    when {
+                                        o.optBoolean("isStatic", false) -> "STATIC"
+                                        o.optBoolean("isKinematic", false) -> "STATIONARY"
+                                        else -> "MOVABLE"
+                                    }
+                                }
+                            ),
                         )
                     )
                 }

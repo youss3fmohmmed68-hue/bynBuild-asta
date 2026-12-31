@@ -22,9 +22,12 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Animation
@@ -38,8 +41,8 @@ import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Schema
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -109,6 +112,8 @@ fun ContentBrowserPanel(
     val menuController = LocalEditorMenuController.current
     var addAnchor by remember { mutableStateOf(Rect.Zero) }
     var filterAnchor by remember { mutableStateOf(Rect.Zero) }
+    var breadcrumbAnchor by remember { mutableStateOf(Rect.Zero) }
+    var cbSettingsAnchor by remember { mutableStateOf(Rect.Zero) }
     var sortAscending by remember { mutableStateOf(true) }
     var navLocked by remember { mutableStateOf(false) }
 
@@ -287,8 +292,8 @@ fun ContentBrowserPanel(
                     modifier = Modifier
                         .height(23.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(UeAddGreen.copy(alpha = 0.22f))
-                        .border(1.dp, UeAddGreen.copy(alpha = 0.7f), RoundedCornerShape(3.dp))
+                        .background(Color(0xFF1F2D1F))
+                        .border(1.dp, Color(0xFF3E6B3E), RoundedCornerShape(3.dp))
                         .onGloballyPositioned { addAnchor = it.boundsInRoot() }
                         .clickable {
                             menuController?.open(
@@ -312,7 +317,7 @@ fun ContentBrowserPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Icon(Icons.Outlined.Add, null, tint = UeAddGreen, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Filled.Add, null, tint = UeAddGreen, modifier = Modifier.size(14.dp))
                     Text("Add", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
                 }
 
@@ -326,95 +331,196 @@ fun ContentBrowserPanel(
 
                 // Save All
                 CbToolbarButton(
-                    icon = Icons.Outlined.Save,
+                    icon = Icons.Filled.Save,
                     label = "Save All",
                     testTag = "cb_save_all_button",
-                    onClick = { viewModel.saveScene(uiState.currentSceneName) },
+                    onClick = { viewModel.saveAllProjectAssets() },
                 )
 
-                // Nav back / forward
-                Icon(
-                    Icons.Outlined.ArrowBack,
-                    contentDescription = "Parent Folder",
-                    tint = if (uiState.currentFolder.contains("/")) TextSecondary else TextMuted.copy(alpha = 0.4f),
+                // Paste chip when clipboard holds an asset
+                if (uiState.clipboardAssetPath != null) {
+                    CbToolbarButton(
+                        icon = Icons.Filled.Add,
+                        label = if (uiState.clipboardAssetIsCut) "Move Here" else "Paste",
+                        testTag = "cb_paste_button",
+                        onClick = { viewModel.pasteAssetToCurrentFolder() },
+                    )
+                }
+
+                // Circled Nav back / forward matching UE5 screenshot (←) (→)
+                val canBack = !navLocked && (uiState.folderNavBackStack.isNotEmpty() || uiState.currentFolder.contains("/"))
+                val canFwd = !navLocked && uiState.folderNavForwardStack.isNotEmpty()
+                Box(
                     modifier = Modifier
-                        .size(13.dp)
-                        .clickable {
-                            if (uiState.currentFolder.contains("/")) {
-                                viewModel.openFolder(uiState.currentFolder.substringBeforeLast('/'))
-                            }
-                        },
-                )
-                Icon(
-                    Icons.Outlined.ArrowForward,
-                    contentDescription = "Forward",
-                    tint = TextMuted.copy(alpha = 0.4f),
-                    modifier = Modifier.size(13.dp),
-                )
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF202020))
+                        .border(1.dp, if (canBack) Color(0xFF525252) else Color(0xFF323232), CircleShape)
+                        .clickable(enabled = canBack) { viewModel.navigateFolderBack() }
+                        .testTag("cb_back_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = if (canBack) TextPrimary else TextMuted.copy(alpha = 0.45f),
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF202020))
+                        .border(1.dp, if (canFwd) Color(0xFF525252) else Color(0xFF323232), CircleShape)
+                        .clickable(enabled = canFwd) { viewModel.navigateFolderForward() }
+                        .testTag("cb_forward_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.ArrowForward,
+                        contentDescription = "Forward",
+                        tint = if (canFwd) TextPrimary else TextMuted.copy(alpha = 0.45f),
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
 
-                // Breadcrumb path well
+                // Breadcrumb path well [All > ... ▾]
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(18.dp)
+                        .height(21.dp)
                         .background(SurfaceInput, RoundedCornerShape(3.dp))
                         .border(1.dp, BorderSubtle, RoundedCornerShape(3.dp))
+                        .onGloballyPositioned { breadcrumbAnchor = it.boundsInRoot() }
                         .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    val parts = uiState.currentFolder.split("/").filter { it.isNotBlank() }
-                    Text(
-                        "All",
-                        fontSize = 8.5.sp,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { viewModel.openFolder("Content") },
-                    )
-                    parts.drop(1).forEachIndexed { idx, seg ->
-                        Text("›", fontSize = 9.sp, color = TextMuted)
-                        val target = (listOf(parts.first()) + parts.drop(1).take(idx + 1)).joinToString("/")
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        val parts = uiState.currentFolder.split("/").filter { it.isNotBlank() }
                         Text(
-                            seg,
-                            fontSize = 8.5.sp,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { viewModel.openFolder(target) },
+                            "All",
+                            fontSize = 9.sp,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clickable(enabled = !navLocked) { viewModel.openFolder("Content") },
                         )
+                        parts.drop(1).forEachIndexed { idx, seg ->
+                            Text("›", fontSize = 9.5.sp, color = TextMuted)
+                            val target = (listOf(parts.first()) + parts.drop(1).take(idx + 1)).joinToString("/")
+                            Text(
+                                seg,
+                                fontSize = 9.sp,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clickable(enabled = !navLocked) { viewModel.openFolder(target) },
+                            )
+                        }
                     }
+                    Icon(
+                        Icons.Outlined.ArrowDropDown,
+                        contentDescription = "Browse Folders",
+                        tint = TextSecondary,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clickable(enabled = !navLocked) {
+                                val folders = (listOf("Content") + uiState.assetFolders).distinct().take(16)
+                                menuController?.open(
+                                    key = "cb_breadcrumb_jump",
+                                    anchor = breadcrumbAnchor,
+                                    items = folders.map { folder ->
+                                        val label = if (folder == "Content") "All (Content)" else folder.removePrefix("Content/")
+                                        InWindowMenuEntry.Action("${if (uiState.currentFolder == folder) "● " else "   "}$label") {
+                                            viewModel.openFolder(folder)
+                                        }
+                                    },
+                                    minWidthDp = 175f,
+                                )
+                            },
+                    )
                 }
 
-                // Lock & gear icons
-                Icon(
-                    Icons.Outlined.Lock,
-                    contentDescription = "Lock Navigation",
-                    tint = if (navLocked) CyanBright else TextMuted,
-                    modifier = Modifier.size(12.dp).clickable { navLocked = !navLocked },
-                )
-                Icon(
-                    Icons.Outlined.Settings,
-                    contentDescription = "Browser Settings",
-                    tint = TextMuted,
-                    modifier = Modifier.size(12.dp).clickable { viewModel.openDialog(EditorDialogType.CREATE_MATERIAL) },
-                )
+                // Lock & Settings gear icons
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (navLocked) Color(0xFF18314B) else Color.Transparent)
+                        .then(if (navLocked) Modifier.border(1.dp, Color(0xFF389BFF), RoundedCornerShape(3.dp)) else Modifier)
+                        .clickable { navLocked = !navLocked },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (navLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                        contentDescription = "Lock Navigation",
+                        tint = if (navLocked) Color(0xFF52ACFF) else TextSecondary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                val cbGearOpen = menuController?.activeKey == "cb_settings_menu"
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (cbGearOpen) Color(0xFF233B57) else Color.Transparent)
+                        .then(if (cbGearOpen) Modifier.border(1.dp, Color(0xFF389BFF), RoundedCornerShape(3.dp)) else Modifier)
+                        .onGloballyPositioned { cbSettingsAnchor = it.boundsInRoot() }
+                        .clickable {
+                            menuController?.open(
+                                key = "cb_settings_menu",
+                                anchor = cbSettingsAnchor,
+                                items = listOf(
+                                    InWindowMenuEntry.Action("Refresh Asset Index") { viewModel.refreshContentBrowserFull() },
+                                    InWindowMenuEntry.Divider,
+                                    InWindowMenuEntry.Action("New Folder...") { viewModel.openDialog(EditorDialogType.CREATE_FOLDER) },
+                                    InWindowMenuEntry.Action("New PBR Material...") { viewModel.openDialog(EditorDialogType.CREATE_MATERIAL) },
+                                    InWindowMenuEntry.Action("New Blueprint (.abp)") {
+                                        viewModel.createNewBlueprint("BP_Asset_${uiState.blueprintAssets.size + 1}")
+                                        viewModel.setBottomDockTab(4)
+                                    },
+                                    InWindowMenuEntry.Divider,
+                                    InWindowMenuEntry.Action("Sort Order: ${if (sortAscending) "A -> Z" else "Z -> A"}") {
+                                        sortAscending = !sortAscending
+                                    },
+                                ),
+                                minWidthDp = 185f,
+                            )
+                        }
+                        .testTag("cb_settings_button"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.Settings,
+                        contentDescription = "Content Browser Settings",
+                        tint = if (cbGearOpen) Color.White else TextSecondary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
 
             // Filter & Search Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(22.dp)
+                    .height(23.dp)
                     .background(UeContentGridBg)
                     .padding(horizontal = 5.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                val filterActive = uiState.assetTypeFilter != "All" || menuController?.activeKey == "cb_filter"
                 Row(
                     modifier = Modifier
-                        .height(17.dp)
+                        .height(18.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(SurfaceChip)
+                        .background(if (filterActive) Color(0xFF18314B) else SurfaceChip)
+                        .then(if (filterActive) Modifier.border(1.dp, Color(0xFF389BFF), RoundedCornerShape(3.dp)) else Modifier)
                         .onGloballyPositioned { filterAnchor = it.boundsInRoot() }
                         .clickable {
                             menuController?.open(
@@ -431,21 +537,21 @@ fun ContentBrowserPanel(
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Outlined.FilterAlt, "Filter", tint = TextSecondary, modifier = Modifier.size(11.dp))
+                    Icon(Icons.Outlined.FilterAlt, "Filter", tint = if (filterActive) Color(0xFF52ACFF) else TextSecondary, modifier = Modifier.size(11.dp))
                     if (uiState.assetTypeFilter != "All") {
-                        Text(uiState.assetTypeFilter, fontSize = 8.sp, color = CyanBright, modifier = Modifier.padding(start = 2.dp))
+                        Text(uiState.assetTypeFilter, fontSize = 8.sp, color = Color.White, modifier = Modifier.padding(start = 2.dp))
                     }
-                    Icon(Icons.Outlined.ArrowDropDown, null, tint = TextMuted, modifier = Modifier.size(10.dp))
+                    Icon(Icons.Outlined.ArrowDropDown, null, tint = if (filterActive) Color(0xFF9CD0FF) else TextMuted, modifier = Modifier.size(10.dp))
                 }
 
-                // Search All dark well
+                // Search All dark pill well
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(17.dp)
-                        .background(SurfaceInput, RoundedCornerShape(3.dp))
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(3.dp))
-                        .padding(horizontal = 5.dp),
+                        .height(18.dp)
+                        .background(SurfaceInput, RoundedCornerShape(9.dp))
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(9.dp))
+                        .padding(horizontal = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Outlined.Search, null, tint = TextMuted, modifier = Modifier.size(10.dp))
@@ -464,12 +570,22 @@ fun ContentBrowserPanel(
                     )
                 }
 
-                Icon(
-                    Icons.Outlined.SortByAlpha,
-                    contentDescription = "Sort Order",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(13.dp).clickable { sortAscending = !sortAscending },
-                )
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (!sortAscending) Color(0xFF18314B) else Color.Transparent)
+                        .then(if (!sortAscending) Modifier.border(1.dp, Color(0xFF389BFF), RoundedCornerShape(3.dp)) else Modifier)
+                        .clickable { sortAscending = !sortAscending },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.SortByAlpha,
+                        contentDescription = "Sort Order",
+                        tint = if (!sortAscending) Color(0xFF52ACFF) else TextSecondary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
             }
 
             // Asset / Folder Grid
@@ -502,6 +618,8 @@ fun ContentBrowserPanel(
 
             // Inline selected asset action strip (shows only when an asset is selected)
             if (uiState.selectedAssetPath != null) {
+                val selEntry = uiState.assetEntries.firstOrNull { it.path == uiState.selectedAssetPath }
+                var moveAnchor by remember { mutableStateOf(Rect.Zero) }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
                 Row(
                     modifier = Modifier
@@ -510,7 +628,7 @@ fun ContentBrowserPanel(
                         .background(Color(0xFF171717))
                         .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         uiState.selectedAssetPath.substringAfterLast('/'),
@@ -520,32 +638,72 @@ fun ContentBrowserPanel(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    if (selEntry != null && !selEntry.isDirectory) {
+                        Text(
+                            "Preview",
+                            fontSize = 8.sp,
+                            color = TextSecondary,
+                            modifier = Modifier.clickable { viewModel.openAssetPreview(selEntry) }.testTag("cb_preview_button"),
+                        )
+                        Text(
+                            "Drop",
+                            fontSize = 8.sp,
+                            color = CyanBright,
+                            modifier = Modifier.clickable {
+                                viewModel.startAssetDrag(uiState.selectedAssetPath)
+                                viewModel.dropAssetIntoViewport()
+                            },
+                        )
+                    }
                     Text(
-                        "Drop",
-                        fontSize = 8.5.sp,
-                        color = CyanBright,
-                        modifier = Modifier.clickable {
-                            viewModel.startAssetDrag(uiState.selectedAssetPath)
-                            viewModel.dropAssetIntoViewport()
-                        },
+                        "Copy",
+                        fontSize = 8.sp,
+                        color = TextSecondary,
+                        modifier = Modifier.clickable { viewModel.copyAssetToClipboard(uiState.selectedAssetPath) }.testTag("cb_copy_button"),
                     )
                     Text(
+                        "Cut",
+                        fontSize = 8.sp,
+                        color = TextSecondary,
+                        modifier = Modifier.clickable { viewModel.cutAssetToClipboard(uiState.selectedAssetPath) }.testTag("cb_cut_button"),
+                    )
+                    Box(modifier = Modifier.onGloballyPositioned { moveAnchor = it.boundsInRoot() }) {
+                        Text(
+                            "Move ▾",
+                            fontSize = 8.sp,
+                            color = TextSecondary,
+                            modifier = Modifier.clickable {
+                                val targets = uiState.assetFolders.filter { it.startsWith("Content/") && it != uiState.currentFolder }.take(12)
+                                menuController?.open(
+                                    key = "cb_move_to",
+                                    anchor = moveAnchor,
+                                    items = targets.map { dst ->
+                                        InWindowMenuEntry.Action("-> $dst") {
+                                            viewModel.moveAssetToFolder(uiState.selectedAssetPath, dst)
+                                        }
+                                    }.ifEmpty { listOf(InWindowMenuEntry.Action("No target folders", enabled = false) {}) },
+                                    minWidthDp = 175f,
+                                )
+                            }.testTag("cb_move_button"),
+                        )
+                    }
+                    Text(
                         "Rename",
-                        fontSize = 8.5.sp,
+                        fontSize = 8.sp,
                         color = TextSecondary,
                         modifier = Modifier.clickable { viewModel.openDialog(EditorDialogType.RENAME_ASSET) }.testTag("cb_rename_button"),
                     )
                     Text(
                         "Dup",
-                        fontSize = 8.5.sp,
+                        fontSize = 8.sp,
                         color = TextSecondary,
                         modifier = Modifier.clickable { viewModel.duplicateSelectedAsset() },
                     )
                     Text(
                         "Delete",
-                        fontSize = 8.5.sp,
+                        fontSize = 8.sp,
                         color = StatusDanger,
-                        modifier = Modifier.clickable { viewModel.deleteSelectedAsset() }.testTag("cb_delete_button"),
+                        modifier = Modifier.clickable { viewModel.requestDeleteAsset(uiState.selectedAssetPath) }.testTag("cb_delete_button"),
                     )
                 }
             }
@@ -581,15 +739,15 @@ private fun CbToolbarButton(
         modifier = Modifier
             .height(23.dp)
             .clip(RoundedCornerShape(3.dp))
-            .background(SurfaceChip)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(3.dp))
+            .background(Color(0xFF282828))
+            .border(1.dp, Color(0xFF3A3A3A), RoundedCornerShape(3.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(icon, label, tint = TextSecondary, modifier = Modifier.size(13.dp))
+        Icon(icon, label, tint = TextPrimary.copy(alpha = 0.9f), modifier = Modifier.size(13.dp))
         Text(label, fontSize = 10.sp, color = TextPrimary, maxLines = 1)
     }
 }
@@ -640,7 +798,7 @@ private fun UeAssetTile(
         } else {
             val (icon, tint) = when {
                 entry.extension in listOf("png", "jpg", "jpeg", "webp") -> Icons.Outlined.Image to TealSecondary
-                entry.extension in listOf("amesh", "obj") -> Icons.Outlined.ViewInAr to CyanBright
+                entry.extension in listOf("amesh", "obj", "fbx", "gltf", "glb") -> Icons.Outlined.ViewInAr to CyanBright
                 entry.extension == "aanim" -> Icons.Outlined.Animation to Color(0xFF38BDF8)
                 entry.extension == "askel" -> Icons.Outlined.AccessibilityNew to UeFolderGold
                 entry.extension == "amat" -> Icons.Outlined.Palette to Color(0xFFC084FC)

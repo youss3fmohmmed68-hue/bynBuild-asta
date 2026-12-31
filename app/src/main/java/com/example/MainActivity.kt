@@ -141,6 +141,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Periodic editor auto-save (every 60s when editing & autoSaveEnabled)
+                LaunchedEffect(uiState.isInLauncher, uiState.autoSaveEnabled) {
+                    if (uiState.isInLauncher || !uiState.autoSaveEnabled) return@LaunchedEffect
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        while (true) {
+                            delay(60_000L)
+                            viewModel.triggerAutoSaveIfDirty()
+                        }
+                    }
+                }
+
                 if (uiState.isInLauncher) {
                     BackHandler {
                         viewModel.requestExitLauncher { finish() }

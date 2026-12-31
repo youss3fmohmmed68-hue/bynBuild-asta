@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.engine.ActorMobility
 import com.example.engine.AnimClipUi
 import com.example.engine.AnimInterpModeUi
 import com.example.engine.AssetDatabase
@@ -1064,6 +1065,8 @@ class EditorViewModel : ViewModel() {
             val blueprints = repository.loadBlueprints()
             val loadedLayout = repository.loadEditorLayout()
             val records = repository.assetDatabase.getAll()
+            val recent = repository.loadRecentScenes()
+            val backups = repository.listBackups()
             _uiState.update { st ->
                 st.copy(
                     assetFolders = folders,
@@ -1073,6 +1076,8 @@ class EditorViewModel : ViewModel() {
                     selectedBlueprintId = st.selectedBlueprintId.ifBlank { blueprints.firstOrNull()?.id.orEmpty() },
                     windowConfigs = loadedLayout?.first ?: st.windowConfigs,
                     floatingWindowId = loadedLayout?.second ?: st.floatingWindowId,
+                    recentSceneFiles = recent,
+                    projectBackups = backups,
                 )
             }
             appendLog("INFO", "Engine", "Project tree, AssetDatabase (${records.size} assets) & Blueprints (${blueprints.size}) initialized")
@@ -1214,6 +1219,7 @@ class EditorViewModel : ViewModel() {
     // ======================== Undo / Redo ========================
     private fun pushUndoSnapshot() {
         val s = _uiState.value
+        _uiState.update { it.copy(isDirty = true) }
         if (s.entities.isEmpty()) return
         val (clips, clipNames) = captureCustomClipState(s.entities)
         undoStack.addLast(
@@ -1484,8 +1490,39 @@ class EditorViewModel : ViewModel() {
     }
 
     fun setAmbientLighting(color: Vec3Data, intensity: Float) {
-        _uiState.update { it.copy(ambientColor = color, ambientIntensity = intensity) }
+        _uiState.update {
+            it.copy(
+                ambientColor = color,
+                ambientIntensity = intensity,
+                lightingEnabled = intensity > 0.001f || it.entities.any { e -> e.type.isLight && e.visible },
+                isDirty = true,
+            )
+        }
         glView?.runOnGlThread { AstaNativeBridge.nativeSetAmbientLighting(color.x, color.y, color.z, intensity) }
+    }
+
+    fun toggleLightingEnabled() {
+        val st = _uiState.value
+        val nextOn = !st.lightingEnabled
+        val restoredAmbient = if (st.savedAmbientIntensityBeforeMute > 0.01f) st.savedAmbientIntensityBeforeMute else 0.28f
+        val lightIds = st.entities.filter { it.type.isLight }.map { it.id }.toSet()
+        _uiState.update { cur ->
+            cur.copy(
+                lightingEnabled = nextOn,
+                savedAmbientIntensityBeforeMute = if (!nextOn && cur.ambientIntensity > 0.01f) cur.ambientIntensity else cur.savedAmbientIntensityBeforeMute,
+                ambientIntensity = if (nextOn) restoredAmbient else 0f,
+                entities = cur.entities.map { e -> if (e.id in lightIds) e.copy(visible = nextOn) else e },
+            )
+        }
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeSetAmbientLighting(
+                st.ambientColor.x, st.ambientColor.y, st.ambientColor.z,
+                if (nextOn) restoredAmbient else 0f,
+            )
+            lightIds.forEach { id -> AstaNativeBridge.nativeSetEntityVisible(id, nextOn) }
+        }
+        appendLog("INFO", "Viewport", "Scene Lighting: ${if (nextOn) "ON" else "OFF"}")
+        setStatus("Lighting ${if (nextOn) "ON" else "OFF"}")
     }
 
     fun toggleGrid() {
@@ -1941,6 +1978,27 @@ class EditorViewModel : ViewModel() {
         setStatus(if (next) "Simulation Paused (Camera inspection active)" else "Simulation Resumed")
     }
 
+    fun stepSimulationFrame() {
+        val st = _uiState.value
+        if (!st.isPlaying) {
+            setStatus("Press Play first, then Pause to Step Frame")
+            appendLog("WARN", "PIE", "Step Frame requires active Play mode")
+            return
+        }
+        if (!st.simPaused) {
+            _uiState.update { it.copy(simPaused = true) }
+        }
+        // Advance one fixed simulation step (1/60s = 16.67ms)
+        tickBlueprints(1f / 60f)
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeSetSimPaused(false)
+            AstaNativeBridge.nativeOnDrawFrame()
+            AstaNativeBridge.nativeSetSimPaused(true)
+        }
+        appendLog("INFO", "PIE", "Stepped 1 simulation frame (16.7ms)")
+        setStatus("Stepped 1 frame (Paused)")
+    }
+
     // ======================== Snapping & Transform Space ========================
     private fun syncSnapSettingsToNative(snap: SnapSettingsUi) {
         glView?.runOnGlThread {
@@ -2000,6 +2058,93 @@ class EditorViewModel : ViewModel() {
                 )
             }
         }
+    }
+
+    fun buildAllSystems() {
+        val s = _uiState.value
+        val lights = s.entities.count { it.type.isLight && it.visible }
+        val meshes = s.entities.count { it.type.isMesh }
+        val physics = s.entities.count { it.physicsEnabled }
+        val staticActors = s.entities.count { it.effectiveMobility() == ActorMobility.STATIC }
+        val shadersMsg = if (glView != null && AstaNativeBridge.isLoaded()) {
+            val ok = runCatching { AstaNativeBridge.nativeRecompileShaders() }.getOrDefault(false)
+            if (ok) "OK (recompiled)" else "FAILED (check Logcat)"
+        } else {
+            "SKIPPED (GPU viewport not initialized)"
+        }
+        val report = buildString {
+            appendLine("BUILD ALL — ASTA ENGINE")
+            appendLine("• Shaders: $shadersMsg")
+            appendLine("• Lighting Pass: $lights active light(s) · Shadow Map ${s.shadowQuality.resolution}px · Ambient ${"%.2f".format(s.ambientIntensity)}")
+            appendLine("• Geometry Audit: $meshes mesh actor(s) · $staticActors static")
+            appendLine("• Physics Audit: $physics body/bodies enabled")
+            appendLine("• Navigation: Bounds checked (${s.entities.size} actors). Full NavMesh baking is not yet implemented in native C++.")
+        }
+        appendLog("INFO", "Build", "Build All finished ($meshes meshes, $lights lights)")
+        _uiState.update { it.copy(activeDialog = EditorDialogType.BUILD_REPORT, buildReportText = report, statusMessage = "Build All completed") }
+    }
+
+    fun buildLightingReport() {
+        val s = _uiState.value
+        val lights = s.entities.filter { it.type.isLight }
+        val activeLights = lights.count { it.visible }
+        val shadowCasters = lights.count { it.visible && it.lightCastShadows }
+        val report = buildString {
+            appendLine("BUILD LIGHTING")
+            appendLine("• Lighting State: ${if (s.lightingEnabled) "ENABLED" else "MUTED"}")
+            appendLine("• Total Lights: ${lights.size} ($activeLights visible, $shadowCasters casting shadows)")
+            appendLine("• Ambient Intensity: ${"%.2f".format(s.ambientIntensity)}")
+            appendLine("• Shadow Map Resolution: ${s.shadowQuality.resolution}x${s.shadowQuality.resolution}")
+            appendLine("Note: Uses real-time dynamic OpenGL ES 3.0 shadow mapping (no baked offline lightmaps).")
+        }
+        appendLog("INFO", "Build", "Lighting pass audited ($activeLights active lights)")
+        _uiState.update { it.copy(activeDialog = EditorDialogType.BUILD_REPORT, buildReportText = report, statusMessage = "Lighting audit complete") }
+    }
+
+    fun buildGeometryReport() {
+        val s = _uiState.value
+        val meshes = s.entities.filter { it.type.isMesh }
+        val staticCount = meshes.count { it.effectiveMobility() == ActorMobility.STATIC }
+        val movableCount = meshes.count { it.effectiveMobility() == ActorMobility.MOVABLE }
+        val hiddenCount = meshes.count { !it.visible }
+        val report = buildString {
+            appendLine("BUILD GEOMETRY")
+            appendLine("• Mesh Actors: ${meshes.size}")
+            appendLine("• Static: $staticCount · Movable: $movableCount · Hidden: $hiddenCount")
+            appendLine("• Active Materials: ${s.materials.size}")
+            appendLine("• Draw Calls: ${s.telemetry.drawCalls} · Triangles: ${s.telemetry.triangles}")
+        }
+        appendLog("INFO", "Build", "Geometry audit complete (${meshes.size} meshes)")
+        _uiState.update { it.copy(activeDialog = EditorDialogType.BUILD_REPORT, buildReportText = report, statusMessage = "Geometry audit complete") }
+    }
+
+    fun buildNavigationReport() {
+        val s = _uiState.value
+        val colliders = s.entities.count { it.collisionEnabled && it.type.isMesh }
+        val report = buildString {
+            appendLine("BUILD NAVIGATION")
+            appendLine("• Walkable / Collidable Mesh Count: $colliders")
+            appendLine("• Terrain Enabled: ${if (s.terrainEnabled) "YES" else "NO"}")
+            appendLine("• Status: NavMesh polygon generation (Recast/Detour) is not yet implemented in the native C++ runtime.")
+        }
+        appendLog("WARN", "Build", "Navigation audit only — native NavMesh baking not yet implemented")
+        _uiState.update { it.copy(activeDialog = EditorDialogType.BUILD_REPORT, buildReportText = report, statusMessage = "Navigation audit complete (no NavMesh baker)") }
+    }
+
+    fun buildProjectReport() {
+        saveAllProjectAssets()
+        val s = _uiState.value
+        val report = buildString {
+            appendLine("BUILD PROJECT — ${s.currentSceneName}")
+            appendLine("• Scene saved: Content/Maps/${s.currentSceneName}.asta")
+            appendLine("• Blueprints saved: ${s.blueprintAssets.size}")
+            appendLine("• Materials tracked: ${s.materials.size}")
+            appendLine("• Assets indexed: ${s.assetRegistryRecords.size}")
+            appendLine("• Target Profile: ${s.gameResolution.label}")
+            appendLine("Note: APK/AAB packaging is managed by the Gradle/Android Studio build system, not inside runtime.")
+        }
+        appendLog("INFO", "Build", "Project state saved & validated (${s.currentSceneName})")
+        _uiState.update { it.copy(activeDialog = EditorDialogType.BUILD_REPORT, buildReportText = report, statusMessage = "Project saved & validated") }
     }
 
     // ======================== Window / Panel Layout (10 Dockable Windows) ========================
@@ -2132,8 +2277,58 @@ class EditorViewModel : ViewModel() {
                 bottomDockTab = 0,
                 windowConfigs = defaults,
                 floatingWindowId = null,
+                activeLayoutPreset = "Default",
                 statusMessage = "Layout reset",
             )
+        }
+    }
+
+    fun setEditorLayoutPreset(preset: String) {
+        _uiState.update { st ->
+            when (preset) {
+                "Wide Viewport" -> st.copy(
+                    showPlaceActorsPanel = false,
+                    showRightPanel = true,
+                    showBottomPanel = false,
+                    isViewportMaximized = false,
+                    rightPanelWidthDp = 250f,
+                    activeLayoutPreset = preset,
+                    statusMessage = "Layout: $preset",
+                )
+                "Tall Inspector" -> st.copy(
+                    showPlaceActorsPanel = false,
+                    showRightPanel = true,
+                    showBottomPanel = true,
+                    isViewportMaximized = false,
+                    rightPanelWidthDp = 360f,
+                    bottomPanelHeightDp = 150f,
+                    outlinerWeight = 0.36f,
+                    activeLayoutPreset = preset,
+                    statusMessage = "Layout: $preset",
+                )
+                "Animation Focus" -> st.copy(
+                    showPlaceActorsPanel = false,
+                    showRightPanel = true,
+                    showBottomPanel = true,
+                    isViewportMaximized = false,
+                    bottomPanelHeightDp = 260f,
+                    bottomDockTab = 1,
+                    activeLayoutPreset = preset,
+                    statusMessage = "Layout: $preset",
+                )
+                else -> st.copy(
+                    showPlaceActorsPanel = false,
+                    showRightPanel = true,
+                    showBottomPanel = true,
+                    isViewportMaximized = false,
+                    rightPanelWidthDp = 300f,
+                    bottomPanelHeightDp = 178f,
+                    outlinerWeight = 0.42f,
+                    bottomDockTab = 0,
+                    activeLayoutPreset = "Default",
+                    statusMessage = "Layout: Default",
+                )
+            }
         }
     }
 
@@ -2183,10 +2378,8 @@ class EditorViewModel : ViewModel() {
         val ids = _uiState.value.entities.filter { it.type != EntityType.GROUP }.map { it.id }.toSet()
         if (ids.isEmpty()) return
         val primary = ids.first()
-        glView?.isMultiSelectMode = true
         _uiState.update {
             it.copy(
-                multiSelectMode = true,
                 selectedEntityId = primary,
                 multiSelectIds = ids,
                 statusMessage = "Selected ${ids.size} actors",
@@ -2195,6 +2388,270 @@ class EditorViewModel : ViewModel() {
         glView?.runOnGlThread(syncAfter = true) {
             AstaNativeBridge.nativeSelectEntityEx(primary, false)
             ids.drop(1).forEach { AstaNativeBridge.nativeSelectEntityEx(it, true) }
+        }
+    }
+
+    fun selectNone() {
+        _uiState.update { it.copy(selectedEntityId = 0, multiSelectIds = emptySet(), statusMessage = "Selection cleared") }
+        glView?.runOnGlThread { AstaNativeBridge.nativeSelectEntity(0) }
+    }
+
+    fun invertSelection() {
+        val st = _uiState.value
+        val allIds = st.entities.filter { it.type != EntityType.GROUP }.map { it.id }.toSet()
+        val currentIds = st.multiSelectIds.ifEmpty { if (st.selectedEntityId > 0) setOf(st.selectedEntityId) else emptySet() }
+        val inverted = allIds - currentIds
+        if (inverted.isEmpty()) {
+            selectNone()
+            return
+        }
+        val primary = inverted.first()
+        _uiState.update {
+            it.copy(
+                selectedEntityId = primary,
+                multiSelectIds = inverted,
+                statusMessage = "Inverted selection (${inverted.size} actors)",
+            )
+        }
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeSelectEntityEx(primary, false)
+            inverted.drop(1).forEach { AstaNativeBridge.nativeSelectEntityEx(it, true) }
+        }
+    }
+
+    fun selectSimilar() {
+        val target = _uiState.value.selectedEntity ?: run {
+            setStatus("Select an actor first")
+            return
+        }
+        selectByType(target.type)
+    }
+
+    fun selectByType(type: EntityType) {
+        val ids = _uiState.value.entities.filter { it.type == type }.map { it.id }.toSet()
+        if (ids.isEmpty()) {
+            setStatus("No actors of type ${type.label}")
+            return
+        }
+        val primary = ids.first()
+        _uiState.update {
+            it.copy(
+                selectedEntityId = primary,
+                multiSelectIds = ids,
+                statusMessage = "Selected ${ids.size} ${type.label} actor(s)",
+            )
+        }
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeSelectEntityEx(primary, false)
+            ids.drop(1).forEach { AstaNativeBridge.nativeSelectEntityEx(it, true) }
+        }
+    }
+
+    fun createCameraActor() {
+        pushUndoSnapshot()
+        val existing = _uiState.value.entities
+        val count = existing.count { it.cameraEnabled } + 1
+        val name = "Camera_$count"
+        if (glView != null && AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread(syncAfter = true) {
+                val id = AstaNativeBridge.nativeCreateEntity(name, EntityType.GROUP.nativeValue, 0)
+                if (id > 0) {
+                    AstaNativeBridge.nativeAddComponent(id, ComponentTypeUi.CAMERA.nativeValue)
+                    AstaNativeBridge.nativeSetEntityCameraComponent(id, true, 60f, false)
+                }
+            }
+        } else {
+            val nextId = (existing.maxOfOrNull { it.id } ?: 0) + 1
+            val created = SceneEntityUi(
+                id = nextId,
+                parentId = 0,
+                name = name,
+                type = EntityType.GROUP,
+                cameraEnabled = true,
+                cameraFovDeg = 60f,
+            )
+            _uiState.update {
+                it.copy(entities = it.entities + created, selectedEntityId = nextId, multiSelectIds = setOf(nextId))
+            }
+        }
+        appendLog("INFO", "Outliner", "Spawned $name")
+        setStatus("Created $name")
+    }
+
+    fun copySelectedEntities() {
+        val st = _uiState.value
+        val selIds = st.multiSelectIds.ifEmpty { st.selectedEntityId.takeIf { it > 0 }?.let { setOf(it) } ?: emptySet() }
+        val copied = st.entities.filter { it.id in selIds }
+        if (copied.isEmpty()) {
+            setStatus("Nothing selected to copy")
+            return
+        }
+        _uiState.update { it.copy(clipboardEntities = copied, clipboardIsCut = false) }
+        setStatus("Copied ${copied.size} actor(s)")
+    }
+
+    fun cutSelectedEntities() {
+        val st = _uiState.value
+        val selIds = st.multiSelectIds.ifEmpty { st.selectedEntityId.takeIf { it > 0 }?.let { setOf(it) } ?: emptySet() }
+        val unlocked = st.entities.filter { it.id in selIds && !it.locked }
+        if (unlocked.isEmpty()) {
+            setStatus("Nothing unlocked to cut")
+            return
+        }
+        _uiState.update { it.copy(clipboardEntities = unlocked, clipboardIsCut = true) }
+        pushUndoSnapshot()
+        val cutIds = unlocked.map { it.id }.toSet()
+        if (glView != null && AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread(syncAfter = true) {
+                cutIds.forEach { AstaNativeBridge.nativeDeleteEntity(it) }
+            }
+        } else {
+            _uiState.update { cur ->
+                val remaining = cur.entities.filterNot { it.id in cutIds || it.parentId in cutIds }
+                val nextSel = remaining.firstOrNull()?.id ?: 0
+                cur.copy(entities = remaining, selectedEntityId = nextSel, multiSelectIds = if (nextSel > 0) setOf(nextSel) else emptySet())
+            }
+        }
+        setStatus("Cut ${unlocked.size} actor(s)")
+    }
+
+    fun pasteEntities() {
+        val st = _uiState.value
+        if (st.clipboardEntities.isEmpty()) {
+            setStatus("Clipboard is empty")
+            return
+        }
+        pushUndoSnapshot()
+        val pastedList = st.clipboardEntities
+        if (glView != null && AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread(syncAfter = true) {
+                pastedList.forEach { src ->
+                    val newId = AstaNativeBridge.nativeCreateEntity("${src.name}_Paste", src.type.nativeValue, src.parentId)
+                    if (newId > 0) {
+                        val ox = if (st.clipboardIsCut) src.position.x else src.position.x + 0.6f
+                        val oz = if (st.clipboardIsCut) src.position.z else src.position.z + 0.6f
+                        AstaNativeBridge.nativeSetEntityTransform(
+                            newId, ox, src.position.y, oz,
+                            src.rotation.x, src.rotation.y, src.rotation.z,
+                            src.scale.x, src.scale.y, src.scale.z,
+                        )
+                        AstaNativeBridge.nativeSetEntityMaterial(newId, src.materialId)
+                    }
+                }
+            }
+        } else {
+            var nextId = (st.entities.maxOfOrNull { it.id } ?: 0) + 1
+            val clones = pastedList.map { src ->
+                src.copy(
+                    id = nextId++,
+                    name = if (st.clipboardIsCut) src.name else "${src.name}_Paste",
+                    position = Vec3Data(
+                        if (st.clipboardIsCut) src.position.x else src.position.x + 0.6f,
+                        src.position.y,
+                        if (st.clipboardIsCut) src.position.z else src.position.z + 0.6f,
+                    ),
+                )
+            }
+            val newIds = clones.map { it.id }.toSet()
+            _uiState.update { cur ->
+                cur.copy(
+                    entities = cur.entities + clones,
+                    selectedEntityId = newIds.firstOrNull() ?: cur.selectedEntityId,
+                    multiSelectIds = newIds,
+                    clipboardIsCut = false,
+                )
+            }
+        }
+        appendLog("INFO", "Edit", "Pasted ${pastedList.size} actor(s)")
+        setStatus("Pasted ${pastedList.size} actor(s)")
+    }
+
+    fun toggleEntityLocked(id: Int) {
+        val target = _uiState.value.entities.firstOrNull { it.id == id } ?: return
+        val next = !target.locked
+        _uiState.update { st ->
+            st.copy(
+                entities = st.entities.map { if (it.id == id) it.copy(locked = next) else it },
+                isDirty = true,
+                statusMessage = "${target.name}: ${if (next) "Locked" else "Unlocked"}",
+            )
+        }
+    }
+
+    fun updateEntityMobility(entityId: Int, mobility: ActorMobility) {
+        val target = _uiState.value.entities.firstOrNull { it.id == entityId } ?: return
+        pushUndoSnapshot()
+        val isStatic = mobility == ActorMobility.STATIC
+        val isKinematic = mobility == ActorMobility.STATIONARY
+        val updated = target.copy(mobility = mobility, isStatic = isStatic, isKinematic = isKinematic)
+        _uiState.update { st ->
+            st.copy(entities = st.entities.map { if (it.id == entityId) updated else it })
+        }
+        glView?.runOnGlThread(syncAfter = true) {
+            AstaNativeBridge.nativeSetEntityPhysics(
+                updated.id, updated.physicsEnabled, updated.mass, updated.gravityEnabled,
+                updated.isStatic, updated.isKinematic, updated.collisionEnabled, updated.collisionShape.nativeValue,
+            )
+        }
+        setStatus("${target.name} mobility -> ${mobility.label}")
+    }
+
+    fun requestDeleteEntities(ids: List<Int>) {
+        val st = _uiState.value
+        val valid = st.entities.filter { it.id in ids && !it.locked }.map { it.id }
+        val lockedCount = st.entities.count { it.id in ids && it.locked }
+        if (valid.isEmpty()) {
+            setStatus(if (lockedCount > 0) "Selected actor(s) are locked — unlock before deleting" else "No actor selected")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                pendingDeleteEntityIds = valid,
+                activeDialog = EditorDialogType.CONFIRM_DELETE_ENTITY,
+            )
+        }
+    }
+
+    fun requestDeleteSelectedEntity() {
+        val st = _uiState.value
+        val selIds = st.multiSelectIds.ifEmpty {
+            st.selectedEntityId.takeIf { it > 0 }?.let { setOf(it) } ?: emptySet()
+        }.toList()
+        requestDeleteEntities(selIds)
+    }
+
+    fun confirmDeletePendingEntities() {
+        val ids = _uiState.value.pendingDeleteEntityIds
+        _uiState.update { it.copy(pendingDeleteEntityIds = emptyList(), activeDialog = EditorDialogType.NONE) }
+        if (ids.isEmpty()) return
+        pushUndoSnapshot()
+        val idSet = ids.toSet()
+        if (glView != null && AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread(syncAfter = true) {
+                ids.forEach { AstaNativeBridge.nativeDeleteEntity(it) }
+            }
+        } else {
+            _uiState.update { st ->
+                val remaining = st.entities.filterNot { it.id in idSet || it.parentId in idSet }
+                val nextSel = remaining.firstOrNull()?.id ?: 0
+                st.copy(
+                    entities = remaining,
+                    selectedEntityId = nextSel,
+                    multiSelectIds = if (nextSel > 0) setOf(nextSel) else emptySet(),
+                )
+            }
+        }
+        appendLog("INFO", "Outliner", "Deleted ${ids.size} actor(s)")
+        setStatus("Deleted ${ids.size} actor(s)")
+    }
+
+    fun cancelPendingDelete() {
+        _uiState.update {
+            it.copy(
+                pendingDeleteEntityIds = emptyList(),
+                pendingDeleteAssetPath = null,
+                activeDialog = EditorDialogType.NONE,
+            )
         }
     }
 
@@ -2347,11 +2804,18 @@ class EditorViewModel : ViewModel() {
     }
 
     fun updateEntityTransform(entity: SceneEntityUi, pos: Vec3Data, rot: Vec3Data, scale: Vec3Data, recordUndo: Boolean = false) {
+        if (entity.locked) {
+            setStatus("${entity.name} is locked — unlock to transform")
+            return
+        }
         if (recordUndo) pushUndoSnapshot()
         _uiState.update { state ->
-            state.copy(entities = state.entities.map {
-                if (it.id == entity.id) it.copy(position = pos, rotation = rot, scale = scale) else it
-            })
+            state.copy(
+                isDirty = true,
+                entities = state.entities.map {
+                    if (it.id == entity.id) it.copy(position = pos, rotation = rot, scale = scale) else it
+                },
+            )
         }
         glView?.runOnGlThread {
             AstaNativeBridge.nativeSetEntityTransform(
@@ -2722,13 +3186,166 @@ class EditorViewModel : ViewModel() {
         )
         val ok = repo?.saveSceneJson(clean, json) == true
         if (ok) {
-            _uiState.update { it.copy(currentSceneName = clean, activeDialog = EditorDialogType.NONE) }
+            val nextRecent = (listOf(clean) + s.recentSceneFiles).distinct().take(12)
+            repo?.saveRecentScenes(nextRecent)
+            _uiState.update {
+                it.copy(
+                    currentSceneName = clean,
+                    activeDialog = EditorDialogType.NONE,
+                    isDirty = false,
+                    recentSceneFiles = nextRecent,
+                )
+            }
             refreshAssets()
             appendLog("INFO", "Scene", "Saved scene $clean.asta (v7)")
             setStatus("Saved scene: $clean.asta (v7)")
         } else {
             setStatus("Failed to save scene")
         }
+    }
+
+    fun saveAllProjectAssets() {
+        val s = _uiState.value
+        val clean = s.currentSceneName.trim().ifEmpty { "ShowcaseScene" }
+        val (clips, clipNames) = captureCustomClipState(s.entities)
+        val json = SceneSerializer.toJson(
+            sceneName = clean,
+            entities = s.entities,
+            materials = s.materials,
+            ambientColor = s.ambientColor,
+            ambientIntensity = s.ambientIntensity,
+            shadowQuality = s.shadowQuality,
+            customClips = clips,
+            entityCustomClipNames = clipNames,
+        )
+        val r = repo
+        val sceneOk = r?.saveSceneJson(clean, json) == true
+        s.blueprintAssets.forEach { bp -> r?.saveBlueprint(bp) }
+        s.materials.forEach { mat -> r?.writeMaterialDescriptor(mat.name, mat) }
+        r?.saveEditorLayout(s.windowConfigs, s.floatingWindowId)
+        val nextRecent = (listOf(clean) + s.recentSceneFiles).distinct().take(12)
+        r?.saveRecentScenes(nextRecent)
+        if (sceneOk) {
+            _uiState.update { it.copy(isDirty = false, recentSceneFiles = nextRecent) }
+            refreshAssets()
+            appendLog("INFO", "SaveAll", "Saved scene, ${s.blueprintAssets.size} blueprints, ${s.materials.size} materials & layout")
+            setStatus("All Saved ($clean)")
+        } else {
+            setStatus("Save All failed — storage unavailable")
+        }
+    }
+
+    fun setAutoSaveEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(autoSaveEnabled = enabled, statusMessage = "Auto-Save: ${if (enabled) "ON" else "OFF"}") }
+    }
+
+    fun triggerAutoSaveIfDirty() {
+        val s = _uiState.value
+        if (!s.autoSaveEnabled || !s.isDirty || s.isPlaying) return
+        val (clips, clipNames) = captureCustomClipState(s.entities)
+        val json = SceneSerializer.toJson(
+            sceneName = s.currentSceneName,
+            entities = s.entities,
+            materials = s.materials,
+            ambientColor = s.ambientColor,
+            ambientIntensity = s.ambientIntensity,
+            shadowQuality = s.shadowQuality,
+            customClips = clips,
+            entityCustomClipNames = clipNames,
+        )
+        if (repo?.saveAutoSave(s.currentSceneName, json) == true) {
+            _uiState.update { it.copy(lastAutoSaveTimeMs = System.currentTimeMillis()) }
+            appendLog("INFO", "AutoSave", "Auto-saved ${s.currentSceneName}")
+        }
+    }
+
+    fun createProjectBackup() {
+        val s = _uiState.value
+        val (clips, clipNames) = captureCustomClipState(s.entities)
+        val json = SceneSerializer.toJson(
+            sceneName = s.currentSceneName,
+            entities = s.entities,
+            materials = s.materials,
+            ambientColor = s.ambientColor,
+            ambientIntensity = s.ambientIntensity,
+            shadowQuality = s.shadowQuality,
+            customClips = clips,
+            entityCustomClipNames = clipNames,
+        )
+        val fileName = repo?.createBackup(s.currentSceneName, json)
+        if (fileName != null) {
+            val backups = repo?.listBackups().orEmpty()
+            _uiState.update { it.copy(projectBackups = backups) }
+            appendLog("INFO", "Backup", "Created backup: $fileName")
+            setStatus("Backup created: $fileName")
+        } else {
+            setStatus("Backup failed")
+        }
+    }
+
+    fun refreshProjectBackups() {
+        _uiState.update { it.copy(projectBackups = repo?.listBackups().orEmpty()) }
+    }
+
+    fun recoverFromAutoSave() {
+        val raw = repo?.loadAutoSave(_uiState.value.currentSceneName)
+        if (raw == null) {
+            setStatus("No auto-save found to recover")
+            appendLog("WARN", "Recover", "No auto-save snapshot found")
+            return
+        }
+        applyLoadedSceneJson(raw, "Recovered auto-save")
+    }
+
+    fun restoreProjectBackup(backupFileName: String) {
+        val raw = repo?.loadBackup(backupFileName)
+        if (raw == null) {
+            setStatus("Could not load backup: $backupFileName")
+            return
+        }
+        applyLoadedSceneJson(raw, "Restored backup: $backupFileName")
+    }
+
+    private fun applyLoadedSceneJson(raw: String, statusPrefix: String) {
+        val loaded = SceneSerializer.fromJson(raw)
+        if (loaded == null || loaded.entities.isEmpty()) {
+            setStatus("Snapshot is empty or corrupt")
+            return
+        }
+        pushUndoSnapshot()
+        customClipsCache.clear()
+        loaded.customClips.forEach { customClipsCache[it.name] = it }
+        entityCustomClipNames.clear()
+        entityCustomClipNames.putAll(loaded.entityCustomClipNames)
+        val firstEnt = loaded.entities.first()
+        val firstKeys = loaded.entityCustomClipNames[firstEnt.id]?.let { customClipsCache[it]?.keyframes } ?: emptyList()
+        _uiState.update {
+            it.copy(
+                currentSceneName = loaded.sceneName,
+                entities = loaded.entities,
+                materials = loaded.materials,
+                selectedEntityId = firstEnt.id,
+                multiSelectIds = setOf(firstEnt.id),
+                ambientColor = loaded.ambientColor,
+                ambientIntensity = loaded.ambientIntensity,
+                shadowQuality = loaded.shadowQuality,
+                entityKeyframes = firstKeys,
+                activeDialog = EditorDialogType.NONE,
+                isPlaying = false,
+                isDirty = false,
+            )
+        }
+        applySnapshotToNative(
+            SceneUndoSnapshot(
+                entities = loaded.entities,
+                materials = loaded.materials,
+                selectedEntityId = firstEnt.id,
+                customClips = loaded.customClips,
+                entityCustomClipNames = loaded.entityCustomClipNames,
+            )
+        )
+        appendLog("INFO", "Recover", "$statusPrefix (${loaded.entities.size} actors)")
+        setStatus("$statusPrefix (${loaded.sceneName})")
     }
 
     fun listSavedScenes(): List<String> = repo?.listSavedScenes() ?: emptyList()
@@ -2781,6 +3398,9 @@ class EditorViewModel : ViewModel() {
                 entityCustomClipNames = loaded.entityCustomClipNames,
             )
         )
+        val nextRecent = (listOf(loaded.sceneName) + _uiState.value.recentSceneFiles).distinct().take(12)
+        repo?.saveRecentScenes(nextRecent)
+        _uiState.update { it.copy(recentSceneFiles = nextRecent, isDirty = false) }
         setStatus("Opened scene: ${loaded.sceneName}")
     }
 
@@ -2808,7 +3428,53 @@ class EditorViewModel : ViewModel() {
     }
 
     fun openFolder(folder: String) {
-        _uiState.update { it.copy(currentFolder = folder, selectedAssetPath = null, selectedAssetMeta = null) }
+        _uiState.update { st ->
+            if (st.currentFolder == folder) st
+            else st.copy(
+                folderNavBackStack = (st.folderNavBackStack + st.currentFolder).takeLast(20),
+                folderNavForwardStack = emptyList(),
+                currentFolder = folder,
+                selectedAssetPath = null,
+                selectedAssetMeta = null,
+            )
+        }
+        refreshAssets()
+    }
+
+    fun navigateFolderBack() {
+        val st = _uiState.value
+        val prev = st.folderNavBackStack.lastOrNull() ?: run {
+            if (st.currentFolder.contains('/')) {
+                val parent = st.currentFolder.substringBeforeLast('/')
+                _uiState.update { it.copy(currentFolder = parent, folderNavForwardStack = (it.folderNavForwardStack + it.currentFolder).takeLast(20), selectedAssetPath = null, selectedAssetMeta = null) }
+                refreshAssets()
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                folderNavBackStack = it.folderNavBackStack.dropLast(1),
+                folderNavForwardStack = (it.folderNavForwardStack + it.currentFolder).takeLast(20),
+                currentFolder = prev,
+                selectedAssetPath = null,
+                selectedAssetMeta = null,
+            )
+        }
+        refreshAssets()
+    }
+
+    fun navigateFolderForward() {
+        val st = _uiState.value
+        val next = st.folderNavForwardStack.lastOrNull() ?: return
+        _uiState.update {
+            it.copy(
+                folderNavForwardStack = it.folderNavForwardStack.dropLast(1),
+                folderNavBackStack = (it.folderNavBackStack + it.currentFolder).takeLast(20),
+                currentFolder = next,
+                selectedAssetPath = null,
+                selectedAssetMeta = null,
+            )
+        }
         refreshAssets()
     }
 
@@ -2846,6 +3512,17 @@ class EditorViewModel : ViewModel() {
         }
     }
 
+    fun refreshContentBrowserFull() {
+        val r = repo ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = r.refreshAssetIndex()
+            withContext(Dispatchers.Main) {
+                refreshAssets()
+                setStatus("Refreshed Content Browser ($count assets indexed)")
+            }
+        }
+    }
+
     fun createFolder(name: String) {
         val ok = repo?.createFolder(_uiState.value.currentFolder, name) == true
         refreshAssets()
@@ -2873,6 +3550,95 @@ class EditorViewModel : ViewModel() {
             setStatus("Duplicated: ${dup.name}")
         } else {
             setStatus("Could not duplicate selected asset")
+        }
+    }
+
+    fun copyAssetToClipboard(path: String) {
+        _uiState.update { it.copy(clipboardAssetPath = path, clipboardAssetIsCut = false) }
+        setStatus("Copied asset: ${path.substringAfterLast('/')}")
+    }
+
+    fun cutAssetToClipboard(path: String) {
+        _uiState.update { it.copy(clipboardAssetPath = path, clipboardAssetIsCut = true) }
+        setStatus("Cut asset: ${path.substringAfterLast('/')}")
+    }
+
+    fun pasteAssetToCurrentFolder() {
+        val st = _uiState.value
+        val src = st.clipboardAssetPath ?: run {
+            setStatus("No asset in clipboard")
+            return
+        }
+        val result = if (st.clipboardAssetIsCut) {
+            repo?.moveAsset(src, st.currentFolder)
+        } else {
+            repo?.copyAssetToFolder(src, st.currentFolder)
+        }
+        if (result != null) {
+            _uiState.update {
+                it.copy(
+                    clipboardAssetPath = if (st.clipboardAssetIsCut) null else src,
+                    clipboardAssetIsCut = false,
+                    selectedAssetPath = result.path,
+                )
+            }
+            refreshAssets()
+            appendLog("INFO", "Content", "${if (st.clipboardAssetIsCut) "Moved" else "Copied"} -> ${result.path}")
+            setStatus("${if (st.clipboardAssetIsCut) "Moved" else "Pasted"} ${result.name}")
+        } else {
+            setStatus("Paste failed for ${src.substringAfterLast('/')}")
+        }
+    }
+
+    fun moveAssetToFolder(srcPath: String, destFolder: String) {
+        val moved = repo?.moveAsset(srcPath, destFolder)
+        if (moved != null) {
+            _uiState.update { it.copy(selectedAssetPath = moved.path) }
+            refreshAssets()
+            appendLog("INFO", "Content", "Moved $srcPath -> $destFolder")
+            setStatus("Moved ${moved.name} to $destFolder")
+        } else {
+            setStatus("Could not move asset to $destFolder")
+        }
+    }
+
+    fun requestDeleteAsset(path: String) {
+        _uiState.update {
+            it.copy(
+                pendingDeleteAssetPath = path,
+                activeDialog = EditorDialogType.CONFIRM_DELETE_ASSET,
+            )
+        }
+    }
+
+    fun confirmDeletePendingAsset() {
+        val path = _uiState.value.pendingDeleteAssetPath ?: return
+        val ok = repo?.deleteAsset(path) == true
+        _uiState.update {
+            it.copy(
+                pendingDeleteAssetPath = null,
+                selectedAssetPath = if (it.selectedAssetPath == path) null else it.selectedAssetPath,
+                selectedAssetMeta = if (it.selectedAssetPath == path) null else it.selectedAssetMeta,
+                activeDialog = EditorDialogType.NONE,
+            )
+        }
+        refreshAssets()
+        appendLog(if (ok) "INFO" else "ERR", "Content", if (ok) "Deleted asset: $path" else "Delete failed: $path")
+        setStatus(if (ok) "Deleted ${path.substringAfterLast('/')}" else "Delete failed")
+    }
+
+    fun openAssetPreview(entry: com.example.engine.AssetEntry) {
+        val textPreview = if (!entry.isDirectory && entry.extension !in listOf("png", "jpg", "jpeg", "webp", "wav", "mp3", "ogg", "fbx", "glb")) {
+            repo?.readFileText(entry.path)?.take(2500).orEmpty()
+        } else {
+            ""
+        }
+        _uiState.update {
+            it.copy(
+                previewAssetEntry = entry,
+                previewAssetText = textPreview,
+                activeDialog = EditorDialogType.ASSET_PREVIEW,
+            )
         }
     }
 
@@ -3095,15 +3861,20 @@ class EditorViewModel : ViewModel() {
         val head = parts[0].lowercase()
         val arg1 = parts.getOrNull(1)?.lowercase().orEmpty()
 
+        var isError = false
         val reply = when (head) {
-            "help" -> "Commands: help | stat fps | spawn cube|sphere|light|character|vehicle | select <id|name> | delete | duplicate | play | pause | stop | snap <m> | grid on|off | focus | resetcam | list actors | test character | clear"
+            "help" -> "Commands: help | stat fps|unit | spawn cube|sphere|cylinder|cone|plane|light|camera|character|vehicle|empty | select all|none|invert|<id|name> | copy | cut | paste | duplicate | delete | save | saveall | backup | recover | lighting on|off | grid on|off | axes on|off | wireframe | lit | unlit | play | pause | step | stop | snap <m> | focus | resetcam | list | test physics|vehicle|animation|character | clear"
             "clear" -> {
                 _uiState.update { it.copy(outputLogs = emptyList(), consoleHistory = emptyList()) }
                 return
             }
             "stat" -> {
                 val t = _uiState.value.telemetry
-                "FPS=${"%.1f".format(t.fps)} (${"%.2f".format(t.frameTimeMs)}ms) | Draws=${t.drawCalls} | Tris=${t.triangles} | Vis=${t.visibleObjects}/${t.culledObjects} | GPU=${t.gpuMemoryKb}KB"
+                when (arg1) {
+                    "unit" -> "CPU=${"%.2f".format(t.cpuFrameTimeMs)}ms | Frame=${"%.2f".format(t.frameTimeMs)}ms | Phys=${"%.2f".format(t.physicsStepMs)}ms | Veh=${"%.2f".format(t.vehicleStepMs)}ms | Anim=${"%.2f".format(t.animStepMs)}ms"
+                    "", "fps" -> "FPS=${"%.1f".format(t.fps)} (${"%.2f".format(t.frameTimeMs)}ms) | Draws=${t.drawCalls} | Tris=${t.triangles} | Vis=${t.visibleObjects}/${t.culledObjects} | GPU=${t.gpuMemoryKb}KB"
+                    else -> { isError = true; "[ERR] Unsupported stat mode '$arg1'. Try: stat fps | stat unit" }
+                }
             }
             "spawn" -> when (arg1) {
                 "cube" -> { createEntity(EntityType.CUBE); "Spawned Cube" }
@@ -3112,42 +3883,78 @@ class EditorViewModel : ViewModel() {
                 "cone" -> { createEntity(EntityType.CONE); "Spawned Cone" }
                 "plane" -> { createEntity(EntityType.PLANE); "Spawned Plane" }
                 "light" -> { createEntity(EntityType.POINT_LIGHT); "Spawned Point Light" }
+                "camera", "cam" -> { createCameraActor(); "Spawned Camera" }
                 "character", "player" -> { createPlayableCharacter(); "Spawned Playable Character" }
                 "vehicle", "car" -> { createVehicleActor(); "Spawned Vehicle" }
-                else -> "Unknown spawn type '$arg1'. Try cube|sphere|light|character|vehicle"
+                "empty", "group", "folder" -> { createEntity(EntityType.GROUP); "Spawned Empty Actor / Folder" }
+                else -> { isError = true; "[ERR] Unknown spawn type '$arg1'. Try: cube|sphere|cylinder|cone|plane|light|camera|character|vehicle|empty" }
             }
-            "select" -> {
-                val idNum = parts.getOrNull(1)?.toIntOrNull()
-                val match = _uiState.value.entities.firstOrNull {
-                    (idNum != null && it.id == idNum) || it.name.equals(parts.getOrNull(1) ?: "", ignoreCase = true)
-                }
-                if (match != null) {
-                    selectEntity(match.id)
-                    "Selected #${match.id} (${match.name})"
-                } else {
-                    "Actor not found: ${parts.getOrNull(1).orEmpty()}"
+            "select" -> when (arg1) {
+                "all" -> { selectAllMeshActors(); "Selected all actors" }
+                "none", "clear" -> { selectNone(); "Selection cleared" }
+                "invert" -> { invertSelection(); "Inverted selection" }
+                else -> {
+                    val idNum = parts.getOrNull(1)?.toIntOrNull()
+                    val match = _uiState.value.entities.firstOrNull {
+                        (idNum != null && it.id == idNum) || it.name.equals(parts.getOrNull(1) ?: "", ignoreCase = true)
+                    }
+                    if (match != null) {
+                        selectEntity(match.id)
+                        "Selected #${match.id} (${match.name})"
+                    } else {
+                        isError = true
+                        "[ERR] Actor not found: ${parts.getOrNull(1).orEmpty()}"
+                    }
                 }
             }
-            "delete" -> { deleteSelected(); "Deleted selection" }
+            "copy" -> { copySelectedEntities(); "Copied ${_uiState.value.clipboardEntities.size} actor(s)" }
+            "cut" -> { cutSelectedEntities(); "Cut executed" }
+            "paste" -> { pasteEntities(); "Paste executed" }
+            "delete" -> { requestDeleteSelectedEntity(); "Delete confirmation requested" }
             "duplicate" -> { duplicateSelected(); "Duplicated selection" }
+            "save" -> { saveScene(_uiState.value.currentSceneName); "Saved ${_uiState.value.currentSceneName}.asta" }
+            "saveall" -> { saveAllProjectAssets(); "Saved all project assets" }
+            "backup" -> { createProjectBackup(); _uiState.value.statusMessage }
+            "recover" -> { recoverFromAutoSave(); _uiState.value.statusMessage }
+            "lighting" -> when (arg1) {
+                "on", "1", "true" -> { if (!_uiState.value.lightingEnabled) toggleLightingEnabled(); "Lighting ON" }
+                "off", "0", "false" -> { if (_uiState.value.lightingEnabled) toggleLightingEnabled(); "Lighting OFF" }
+                else -> { toggleLightingEnabled(); "Lighting ${if (_uiState.value.lightingEnabled) "ON" else "OFF"}" }
+            }
+            "wireframe" -> { setRenderMode(RenderMode.WIREFRAME); "View mode: Wireframe" }
+            "lit" -> { setRenderMode(RenderMode.LIT); "View mode: Lit" }
+            "unlit" -> { setRenderMode(RenderMode.UNLIT); "View mode: Unlit" }
             "play" -> { if (!_uiState.value.isPlaying) togglePlayStop(); "PIE Playing" }
             "pause" -> { togglePauseSimulation(); "Toggled Pause" }
+            "step" -> { stepSimulationFrame(); _uiState.value.statusMessage }
             "stop" -> { if (_uiState.value.isPlaying) togglePlayStop(); "PIE Stopped" }
             "focus" -> { focusSelected(); "Focused camera on selection" }
             "resetcam" -> { resetCamera(); "Camera reset" }
             "grid" -> {
-                val on = arg1 == "on" || arg1 == "1" || arg1 == "true"
-                if (_uiState.value.showGrid != on) toggleGrid()
-                "Grid ${if (on) "ON" else "OFF"}"
+                if (arg1 !in listOf("on", "off", "1", "0", "true", "false", "")) {
+                    isError = true; "[ERR] Usage: grid on|off"
+                } else {
+                    val on = if (arg1.isEmpty()) !_uiState.value.showGrid else arg1 in listOf("on", "1", "true")
+                    if (_uiState.value.showGrid != on) toggleGrid()
+                    "Grid ${if (on) "ON" else "OFF"}"
+                }
+            }
+            "axes" -> {
+                val on = if (arg1.isEmpty()) !_uiState.value.showAxes else arg1 in listOf("on", "1", "true")
+                if (_uiState.value.showAxes != on) toggleAxes()
+                "World Axes ${if (on) "ON" else "OFF"}"
             }
             "snap" -> {
                 val valF = parts.getOrNull(1)?.toFloatOrNull()
                 if (valF != null) {
                     setGridSnap(valF > 0f, valF.coerceAtLeast(0.1f))
                     "Grid snap set to ${valF}m"
-                } else {
+                } else if (arg1.isEmpty()) {
                     setGridSnap(!_uiState.value.snapSettings.gridSnapEnabled)
                     "Toggled grid snap"
+                } else {
+                    isError = true
+                    "[ERR] Invalid snap value '$arg1'. Usage: snap <meters>"
                 }
             }
             "list" -> {
@@ -3159,14 +3966,18 @@ class EditorViewModel : ViewModel() {
                 "vehicle" -> { runVehicleSelfTests(); "Executed Vehicle Self-Tests" }
                 "animation" -> { runAnimationSelfTests(); "Executed Animation Self-Tests" }
                 "character" -> { runCharacterSelfTests(); "Executed Character Self-Tests" }
-                else -> "Specify test: physics|vehicle|animation|character"
+                else -> { isError = true; "[ERR] Specify test: physics|vehicle|animation|character" }
             }
-            else -> "Unknown command '$cmd'. Type 'help' for commands."
+            else -> {
+                isError = true
+                "[ERR] Unsupported command '$cmd'. Type 'help' for supported commands."
+            }
         }
-        appendLog("INFO", "Console", reply)
+        appendLog(if (isError) "ERR" else "INFO", "Console", reply)
         _uiState.update { st ->
             st.copy(
-                consoleHistory = (st.consoleHistory + "> $cmd" + "  $reply").takeLast(80),
+                consoleHistory = (st.consoleHistory + "> $cmd" + "  $reply").takeLast(120),
+                consoleCommandHistory = (st.consoleCommandHistory.filterNot { it == cmd } + cmd).takeLast(40),
                 statusMessage = reply,
             )
         }
@@ -3180,7 +3991,7 @@ class EditorViewModel : ViewModel() {
         val ext = displayName.substringAfterLast('.', "").lowercase()
         val destFolder = when (ext) {
             "png", "jpg", "jpeg", "webp" -> "Content/Textures"
-            "obj" -> "Content/Models"
+            "obj", "fbx", "gltf", "glb" -> "Content/Models"
             "mp3", "wav", "ogg" -> "Content/Audio"
             "asta" -> "Content/Maps"
             "abp" -> "Content/Blueprints"

@@ -34,6 +34,8 @@ import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.ListAlt
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
@@ -56,7 +58,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -70,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.ActorMobility
 import com.example.engine.CollisionShapeUi
 import com.example.engine.ComponentTypeUi
 import com.example.engine.EditorDialogType
@@ -162,30 +168,37 @@ private fun WorldOutlinerSection(
     var sortAsc by remember { mutableStateOf(true) }
 
     Column(modifier = modifier.fillMaxWidth().background(SurfacePanel)) {
-        // Tab header: Outliner x
+        // Tab header: [≡ Outliner         x]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(26.dp)
+                .height(25.dp)
                 .background(EditorBarBg)
-                .padding(horizontal = 5.dp),
+                .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             Row(
                 modifier = Modifier
-                    .height(23.dp)
+                    .width(136.dp)
+                    .height(24.dp)
                     .background(UeToolbarBg, RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(Icons.Outlined.ListAlt, null, tint = TextPrimary, modifier = Modifier.size(13.dp))
-                Text("Outliner", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                Text(
+                    "Outliner",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
                 Icon(
                     Icons.Outlined.Close,
                     "Toggle Right Panel",
                     tint = TextMuted,
-                    modifier = Modifier.size(12.dp).clickable { viewModel.toggleRightPanel() },
+                    modifier = Modifier.size(11.dp).clickable { viewModel.toggleRightPanel() },
                 )
             }
         }
@@ -206,9 +219,9 @@ private fun WorldOutlinerSection(
                 modifier = Modifier
                     .weight(1f)
                     .height(21.dp)
-                    .background(SurfaceInput, RoundedCornerShape(3.dp))
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(3.dp))
-                    .padding(horizontal = 6.dp),
+                    .background(SurfaceInput, RoundedCornerShape(10.dp))
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Outlined.Search, null, tint = TextMuted, modifier = Modifier.size(12.dp))
@@ -256,17 +269,43 @@ private fun WorldOutlinerSection(
                         .testTag("outliner_add_button"),
                 )
             }
-            Icon(
-                Icons.Outlined.Settings,
-                contentDescription = "Outliner Settings",
-                tint = TextMuted,
-                modifier = Modifier
-                    .size(13.dp)
-                    .clickable {
-                        viewModel.duplicateSelected()
-                    }
-                    .testTag("outliner_duplicate_button"),
-            )
+            var outlinerMenuAnchor by remember { mutableStateOf(Rect.Zero) }
+            Box(modifier = Modifier.onGloballyPositioned { outlinerMenuAnchor = it.boundsInRoot() }) {
+                Icon(
+                    Icons.Outlined.Settings,
+                    contentDescription = "Outliner Actions",
+                    tint = TextMuted,
+                    modifier = Modifier
+                        .size(13.dp)
+                        .clickable {
+                            val sel = uiState.selectedEntity
+                            val folders = uiState.entities.filter { it.type == EntityType.GROUP && it.id != sel?.id }
+                            menuController?.open(
+                                key = "outliner_actions",
+                                anchor = outlinerMenuAnchor,
+                                items = buildList {
+                                    add(InWindowMenuEntry.Action("Create Folder") { viewModel.createEntity(EntityType.GROUP) })
+                                    if (sel != null) {
+                                        add(InWindowMenuEntry.Action("Rename ${sel.name}...") { viewModel.openDialog(EditorDialogType.RENAME_ENTITY) })
+                                        add(InWindowMenuEntry.Action("Duplicate") { viewModel.duplicateSelected() })
+                                        add(InWindowMenuEntry.Action(if (sel.locked) "Unlock Actor" else "Lock Actor") { viewModel.toggleEntityLocked(sel.id) })
+                                        add(InWindowMenuEntry.Divider)
+                                        add(InWindowMenuEntry.Action("Move to Root") { viewModel.moveEntityToGroup(sel.id, 0) })
+                                        folders.forEach { fld ->
+                                            add(InWindowMenuEntry.Action("Move -> ${fld.name}") { viewModel.moveEntityToGroup(sel.id, fld.id) })
+                                        }
+                                        add(InWindowMenuEntry.Divider)
+                                        add(InWindowMenuEntry.Action("Delete...") { viewModel.requestDeleteSelectedEntity() })
+                                    }
+                                    add(InWindowMenuEntry.Divider)
+                                    add(InWindowMenuEntry.Action("${if (uiState.multiSelectMode) "✓ " else "   "}Multi-Select Mode") { viewModel.toggleMultiSelectMode() })
+                                },
+                                minWidthDp = 175f,
+                            )
+                        }
+                        .testTag("outliner_duplicate_button"),
+                )
+            }
         }
 
         // Table Header: [Eye] [*] [Item Label ▲] [Type]
@@ -335,13 +374,21 @@ private fun WorldOutlinerSection(
             }
 
             items(ordered, key = { it.first.id }) { (entity, depth) ->
-                val selected = entity.id == uiState.selectedEntityId
+                val isPrimary = entity.id == uiState.selectedEntityId
+                val isMultiSelected = entity.id in uiState.multiSelectIds
+                val rowBg = when {
+                    isPrimary -> CyanPrimary
+                    isMultiSelected -> CyanPrimary.copy(alpha = 0.42f)
+                    else -> Color.Transparent
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(23.dp)
-                        .background(if (selected) CyanPrimary else Color.Transparent)
-                        .clickable { viewModel.selectEntity(entity.id) }
+                        .background(rowBg)
+                        .clickable {
+                            viewModel.selectEntity(entity.id, additive = uiState.multiSelectMode)
+                        }
                         .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -349,7 +396,7 @@ private fun WorldOutlinerSection(
                         imageVector = if (entity.visible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                         contentDescription = "Toggle Visibility",
                         tint = when {
-                            selected -> Color.White
+                            isPrimary -> Color.White
                             entity.visible -> TextMuted
                             else -> StatusDanger.copy(alpha = 0.8f)
                         },
@@ -357,12 +404,23 @@ private fun WorldOutlinerSection(
                             .size(13.dp)
                             .clickable { viewModel.toggleEntityVisible(entity.id, entity.visible) },
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Box(modifier = Modifier.width(12.dp), contentAlignment = Alignment.Center) {
-                        if (entity.vehicleEnabled || entity.characterEnabled) {
-                            Text("●", fontSize = 8.sp, color = if (selected) Color.White else UeAddGreen)
-                        }
-                    }
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (entity.locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                        contentDescription = if (entity.locked) "Unlock Actor" else "Lock Actor",
+                        tint = when {
+                            entity.locked && isPrimary -> AmberTertiary
+                            entity.locked -> AmberTertiary.copy(alpha = 0.85f)
+                            isPrimary -> Color.White.copy(alpha = 0.55f)
+                            else -> TextMuted.copy(alpha = 0.35f)
+                        },
+                        modifier = Modifier
+                            .size(11.dp)
+                            .clickable { viewModel.toggleEntityLocked(entity.id) }
+                            .testTag("outliner_lock_${entity.id}"),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    val selected = isPrimary || isMultiSelected
                     Row(
                         modifier = Modifier
                             .weight(0.64f)
@@ -420,15 +478,26 @@ private fun WorldOutlinerSection(
                 color = TextSecondary,
             )
             if (uiState.selectedEntity != null) {
-                Icon(
-                    Icons.Outlined.Delete,
-                    contentDescription = "Delete Selected",
-                    tint = TextMuted,
-                    modifier = Modifier
-                        .size(13.dp)
-                        .clickable { uiState.selectedEntity?.let { viewModel.deleteEntity(it.id) } }
-                        .testTag("outliner_delete_button"),
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.Edit,
+                        contentDescription = "Rename Selected",
+                        tint = TextMuted,
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clickable { viewModel.openDialog(EditorDialogType.RENAME_ENTITY) }
+                            .testTag("outliner_rename_button"),
+                    )
+                    Icon(
+                        Icons.Outlined.Delete,
+                        contentDescription = "Delete Selected",
+                        tint = StatusDanger.copy(alpha = 0.85f),
+                        modifier = Modifier
+                            .size(13.dp)
+                            .clickable { viewModel.requestDeleteSelectedEntity() }
+                            .testTag("outliner_delete_button"),
+                    )
+                }
             }
         }
     }
@@ -501,9 +570,9 @@ private fun DetailsInspectorSection(
                 modifier = Modifier
                     .weight(1f)
                     .height(20.dp)
-                    .background(SurfaceInput, RoundedCornerShape(3.dp))
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(3.dp))
-                    .padding(horizontal = 6.dp),
+                    .background(SurfaceInput, RoundedCornerShape(10.dp))
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Outlined.Search, null, tint = TextMuted, modifier = Modifier.size(12.dp))
@@ -549,6 +618,16 @@ private fun UeDetailsTab(icon: ImageVector, label: String, selected: Boolean, on
             .height(23.dp)
             .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
             .background(if (selected) UeToolbarBg else Color.Transparent)
+            .drawBehind {
+                if (selected) {
+                    val stroke = 1.5.dp.toPx()
+                    drawRect(
+                        color = CyanPrimary,
+                        topLeft = Offset(0f, size.height - stroke),
+                        size = Size(size.width, stroke),
+                    )
+                }
+            }
             .clickable(onClick = onClick)
             .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -581,7 +660,7 @@ private fun ObjectDetailsAccordions(
     val q = searchQuery.trim().lowercase()
     fun match(section: String): Boolean = q.isEmpty() || section.lowercase().contains(q)
 
-    // Selected actor name header
+    // Selected actor name header (clickable rename) + Type badge
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -590,21 +669,71 @@ private fun ObjectDetailsAccordions(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(entity.name, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Row(
+            modifier = Modifier.weight(1f).clickable { viewModel.openDialog(EditorDialogType.RENAME_ENTITY) },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(entity.name, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Outlined.Edit, "Rename Actor", tint = TextMuted, modifier = Modifier.size(10.dp))
+        }
         Text(ueActorTypeLabel(entity), fontSize = 8.5.sp, color = CyanBright)
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
 
-    if (entity.type != EntityType.GROUP && match("transform location rotation scale")) {
+    if (entity.type != EntityType.GROUP && match("transform location rotation scale mobility")) {
         UeAccordion("Transform", initiallyExpanded = true) {
-            UeVec3Row("Location", entity.position, -8f..8f) { next ->
+            if (entity.locked) {
+                Text(
+                    "Actor is locked — unlock in Outliner or below to transform.",
+                    fontSize = 7.5.sp,
+                    color = AmberTertiary,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            UeVec3Row("Location", entity.position, -50f..50f) { next ->
                 viewModel.updateEntityTransform(entity, next, entity.rotation, entity.scale)
             }
-            UeVec3Row("Rotation", entity.rotation, -180f..180f) { next ->
+            UeVec3Row("Rotation", entity.rotation, -360f..360f) { next ->
                 viewModel.updateEntityTransform(entity, entity.position, next, entity.scale)
             }
-            UeVec3Row("Scale", entity.scale, 0.2f..4f) { next ->
+            UeVec3Row("Scale", entity.scale, 0.05f..10f) { next ->
                 viewModel.updateEntityTransform(entity, entity.position, entity.rotation, next)
+            }
+            // Mobility selector (Static / Stationary / Movable)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text("Mobility", fontSize = 8.sp, color = TextSecondary, modifier = Modifier.width(42.dp))
+                val currentMob = entity.effectiveMobility()
+                ActorMobility.entries.forEach { mob ->
+                    val active = currentMob == mob
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(17.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (active) CyanPrimary else SurfaceChip)
+                            .clickable { viewModel.updateEntityMobility(entity.id, mob) }
+                            .testTag("details_mobility_${mob.name.lowercase()}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(mob.label, fontSize = 7.5.sp, color = if (active) Color.White else TextSecondary, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+
+    if (match("properties visibility lock")) {
+        UeAccordion("Properties", initiallyExpanded = true) {
+            UeBoolRow("Visible", entity.visible, "details_visible_switch") {
+                if (it != entity.visible) viewModel.toggleEntityVisible(entity.id, entity.visible)
+            }
+            UeBoolRow("Locked", entity.locked, "details_locked_switch") {
+                if (it != entity.locked) viewModel.toggleEntityLocked(entity.id)
             }
         }
     }
@@ -1147,29 +1276,74 @@ private fun androidx.compose.foundation.layout.RowScope.UeAxisValueChip(
     onChange: (Float) -> Unit,
 ) {
     val step = ((range.endInclusive - range.start) / 40f).coerceAtLeast(0.1f)
+    var editing by remember { mutableStateOf(false) }
+    var textBuf by remember(value) { mutableStateOf(String.format(Locale.US, "%.2f", value)) }
+
     Row(
         modifier = Modifier
             .weight(1f)
             .height(17.dp)
             .background(SurfaceInput, RoundedCornerShape(2.dp))
-            .border(1.dp, BorderSubtle, RoundedCornerShape(2.dp))
-            .pointerInput(axis, value) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    val next = (value + dragAmount.x * step * 0.15f).coerceIn(range.start, range.endInclusive)
-                    onChange(next)
+            .border(1.dp, if (editing) CyanBright else BorderSubtle, RoundedCornerShape(2.dp))
+            .clickable {
+                textBuf = String.format(Locale.US, "%.2f", value)
+                editing = true
+            }
+            .pointerInput(axis, value, editing) {
+                if (!editing) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        val next = (value + dragAmount.x * step * 0.15f).coerceIn(range.start, range.endInclusive)
+                        onChange(next)
+                    }
                 }
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.width(3.dp).fillMaxHeight().background(color))
-        Text(
-            String.format(Locale.US, "%.2f", value),
-            fontSize = 8.sp,
-            color = TextPrimary,
-            maxLines = 1,
-            modifier = Modifier.padding(start = 4.dp),
-        )
+        if (editing) {
+            BasicTextField(
+                value = textBuf,
+                onValueChange = { textBuf = it },
+                singleLine = true,
+                textStyle = TextStyle(color = TextPrimary, fontSize = 8.sp),
+                cursorBrush = SolidColor(CyanBright),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onDone = {
+                        textBuf.toFloatOrNull()?.let { parsed ->
+                            onChange(parsed.coerceIn(range.start, range.endInclusive))
+                        }
+                        editing = false
+                    }
+                ),
+                modifier = Modifier.weight(1f).padding(horizontal = 3.dp),
+            )
+            Text(
+                "✓",
+                fontSize = 8.sp,
+                color = CyanBright,
+                modifier = Modifier
+                    .clickable {
+                        textBuf.toFloatOrNull()?.let { parsed ->
+                            onChange(parsed.coerceIn(range.start, range.endInclusive))
+                        }
+                        editing = false
+                    }
+                    .padding(end = 3.dp),
+            )
+        } else {
+            Text(
+                String.format(Locale.US, "%.2f", value),
+                fontSize = 8.sp,
+                color = TextPrimary,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
     }
 }
 

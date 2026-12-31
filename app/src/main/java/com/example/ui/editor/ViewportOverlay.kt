@@ -9,8 +9,11 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,18 +27,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.AspectRatio
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Grid4x4
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.LensBlur
-import androidx.compose.material.icons.outlined.NearMe
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Icon
@@ -52,10 +51,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -86,12 +90,13 @@ import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.UeToolbarBg
 import java.util.Locale
 
+private val UeActiveBlue = Color(0xFF389BFF)
+
 /**
- * Exact Unreal Engine 5 Viewport Header Bar docked ABOVE the OpenGL ES 3.0 surface.
- * Contains transform gizmos, world/local space, snap controls, projection, view mode,
- * show flags, camera menu, gold realtime toggle, settings, and maximize viewport.
+ * Literal Unreal Engine 5 Viewport Header Bar docked ABOVE the OpenGL ES 3.0 surface.
  */
 @Composable
 fun ViewportHeaderBar(
@@ -102,250 +107,394 @@ fun ViewportHeaderBar(
     val menuController = LocalEditorMenuController.current
     val snap = uiState.snapSettings
 
-    Column(modifier = modifier.fillMaxWidth().background(SurfacePanel)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(30.dp)
-                .background(SurfacePanel)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            // Left cluster: Transform Tools + Space + Snap controls (all visible on desktop canvas)
+    Column(modifier = modifier.fillMaxWidth().background(UeToolbarBg)) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val minRowWidth = maxWidth
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .widthIn(min = minRowWidth)
+                    .height(29.dp)
+                    .background(Color(0xFF202020))
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                VpToolIcon(
-                    icon = Icons.Outlined.NearMe,
-                    desc = "Select",
-                    active = uiState.transformTool == TransformTool.SELECT,
-                    testTag = "tool_select",
-                    onClick = { viewModel.setTransformTool(TransformTool.SELECT) },
-                )
-                VpToolIcon(
-                    icon = Icons.Outlined.OpenWith,
-                    desc = "Move",
-                    active = uiState.transformTool == TransformTool.TRANSLATE,
-                    testTag = "tool_translate",
-                    onClick = { viewModel.setTransformTool(TransformTool.TRANSLATE) },
-                )
-                VpToolIcon(
-                    icon = Icons.Outlined.Sync,
-                    desc = "Rotate",
-                    active = uiState.transformTool == TransformTool.ROTATE,
-                    testTag = "tool_rotate",
-                    onClick = { viewModel.setTransformTool(TransformTool.ROTATE) },
-                )
-                VpToolIcon(
-                    icon = Icons.Outlined.AspectRatio,
-                    desc = "Scale",
-                    active = uiState.transformTool == TransformTool.SCALE,
-                    testTag = "tool_scale",
-                    onClick = { viewModel.setTransformTool(TransformTool.SCALE) },
-                )
-                VpDivider()
-
-                // World / Local coordinate space toggle
-                VpToolIcon(
-                    icon = Icons.Outlined.Public,
-                    desc = if (snap.localSpace) "Local Space" else "World Space",
-                    active = snap.localSpace,
-                    testTag = "viewport_space_toggle",
-                    onClick = { viewModel.setLocalSpace(!snap.localSpace) },
-                )
-                VpDivider()
-
-                // Grid Snap dropdown
-                VpDropdownButton(
-                    menuKey = "vp_grid_snap",
-                    icon = Icons.Outlined.Grid4x4,
-                    label = if (snap.gridSnapEnabled) formatSnap(snap.gridSnapSize) else "10",
-                    active = snap.gridSnapEnabled,
-                    testTag = "viewport_grid_snap",
-                    itemsProvider = {
-                        buildList {
-                            add(
-                                InWindowMenuEntry.Action(
-                                    if (snap.gridSnapEnabled) "✓ Grid Snap Enabled" else "   Enable Grid Snap"
-                                ) { viewModel.setGridSnap(!snap.gridSnapEnabled, snap.gridSnapSize) }
-                            )
-                            add(InWindowMenuEntry.Divider)
-                            listOf(0.25f, 0.5f, 1f, 2f, 5f, 10f).forEach { sz ->
-                                add(
-                                    InWindowMenuEntry.Action(
-                                        "${if (snap.gridSnapSize == sz) "● " else "   "}${formatSnap(sz)}"
-                                    ) { viewModel.setGridSnap(true, sz) }
-                                )
-                            }
-                        }
-                    },
-                )
-
-                // Rotation Snap dropdown
-                VpDropdownButton(
-                    menuKey = "vp_rot_snap",
-                    icon = Icons.Outlined.Sync,
-                    label = "${snap.rotSnapDeg.toInt()}°",
-                    active = snap.rotSnapEnabled,
-                    testTag = "viewport_rot_snap",
-                    itemsProvider = {
-                        buildList {
-                            add(
-                                InWindowMenuEntry.Action(
-                                    if (snap.rotSnapEnabled) "✓ Rotation Snap Enabled" else "   Enable Rotation Snap"
-                                ) { viewModel.setRotSnap(!snap.rotSnapEnabled, snap.rotSnapDeg) }
-                            )
-                            add(InWindowMenuEntry.Divider)
-                            listOf(5f, 10f, 15f, 30f, 45f, 90f).forEach { deg ->
-                                add(
-                                    InWindowMenuEntry.Action(
-                                        "${if (snap.rotSnapDeg == deg) "● " else "   "}${deg.toInt()}°"
-                                    ) { viewModel.setRotSnap(true, deg) }
-                                )
-                            }
-                        }
-                    },
-                )
-
-                // Scale Snap dropdown
-                VpDropdownButton(
-                    menuKey = "vp_scale_snap",
-                    icon = Icons.Outlined.AspectRatio,
-                    label = formatSnap(snap.scaleSnapStep),
-                    active = snap.scaleSnapEnabled,
-                    testTag = "viewport_scale_snap",
-                    itemsProvider = {
-                        buildList {
-                            add(
-                                InWindowMenuEntry.Action(
-                                    if (snap.scaleSnapEnabled) "✓ Scale Snap Enabled" else "   Enable Scale Snap"
-                                ) { viewModel.setScaleSnap(!snap.scaleSnapEnabled, snap.scaleSnapStep) }
-                            )
-                            add(InWindowMenuEntry.Divider)
-                            listOf(0.1f, 0.25f, 0.5f, 1f).forEach { step ->
-                                add(
-                                    InWindowMenuEntry.Action(
-                                        "${if (snap.scaleSnapStep == step) "● " else "   "}${formatSnap(step)}"
-                                    ) { viewModel.setScaleSnap(true, step) }
-                                )
-                            }
-                        }
-                    },
-                )
-            }
-
-            Spacer(Modifier.width(4.dp))
-
-            // Right cluster: Perspective | Lit | Show | Camera | Gold Toggle | Gear | Maximize
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                VpDropdownButton(
-                    menuKey = "vp_projection",
-                    icon = Icons.Outlined.Videocam,
-                    label = uiState.projectionMode.label,
-                    active = false,
-                    testTag = "viewport_projection_toggle",
-                    itemsProvider = {
-                        ProjectionMode.entries.map { mode ->
-                            InWindowMenuEntry.Action(
-                                "${if (uiState.projectionMode == mode) "● " else "   "}${mode.label}"
-                            ) { viewModel.setProjectionMode(mode) }
-                        }
-                    },
-                )
-
-                VpDropdownButton(
-                    menuKey = "vp_lit",
-                    icon = Icons.Outlined.LensBlur,
-                    label = uiState.renderMode.label,
-                    active = false,
-                    testTag = "viewport_lit_menu",
-                    itemsProvider = {
-                        RenderMode.entries.map { mode ->
-                            InWindowMenuEntry.Action(
-                                "${if (uiState.renderMode == mode) "● " else "   "}${mode.label}"
-                            ) { viewModel.setRenderMode(mode) }
-                        }
-                    },
-                )
-
-                VpDropdownButton(
-                    menuKey = "vp_show",
-                    icon = Icons.Outlined.Visibility,
-                    label = "",
-                    active = false,
-                    testTag = "viewport_show_menu",
-                    itemsProvider = {
-                        listOf(
-                            InWindowMenuEntry.Action("${if (uiState.showGrid) "✓ " else "   "}Grid") { viewModel.toggleGrid() },
-                            InWindowMenuEntry.Action("${if (uiState.showAxes) "✓ " else "   "}World Axes") { viewModel.toggleAxes() },
-                            InWindowMenuEntry.Action("${if (uiState.showGizmos) "✓ " else "   "}Transform Gizmo") { viewModel.toggleGizmos() },
-                            InWindowMenuEntry.Divider,
-                            InWindowMenuEntry.Action("${if (uiState.physicsDebugVisible) "✓ " else "   "}Physics Debug") { viewModel.togglePhysicsDebug() },
-                            InWindowMenuEntry.Action("${if (uiState.vehicleDebugVisible) "✓ " else "   "}Vehicle Debug") { viewModel.toggleVehicleDebug() },
-                            InWindowMenuEntry.Action("${if (uiState.skeletonDebugVisible) "✓ " else "   "}Skeleton Debug") { viewModel.toggleSkeletonDebug() },
-                            InWindowMenuEntry.Action("${if (uiState.terrainEnabled) "✓ " else "   "}Terrain") { viewModel.toggleTerrainEnabled() },
-                            InWindowMenuEntry.Divider,
-                            InWindowMenuEntry.Action("${if (uiState.showStatsOverlay) "✓ " else "   "}Show FPS") { viewModel.toggleStatsOverlay() },
-                        )
-                    },
-                )
-
-                VpDropdownButton(
-                    menuKey = "vp_cam",
-                    icon = Icons.Outlined.Speed,
-                    label = "",
-                    active = false,
-                    testTag = "viewport_camera_menu",
-                    itemsProvider = {
-                        listOf(
-                            InWindowMenuEntry.Action("Focus Selected (F)") { viewModel.focusSelected() },
-                            InWindowMenuEntry.Action("Reset Camera") { viewModel.resetCamera() },
-                            InWindowMenuEntry.Divider,
-                            InWindowMenuEntry.Action("Vehicle Cam: ${uiState.vehicleCameraMode.label}") { viewModel.cycleVehicleCameraMode() },
-                        )
-                    },
-                )
-
-                // Exact UE5 Gold Realtime / Game Preview toggle pill
-                Box(
-                    modifier = Modifier
-                        .size(26.dp, 22.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(if (uiState.isGamePreviewMode) AmberTertiary else AmberTertiary.copy(alpha = 0.85f))
-                        .clickable { viewModel.toggleGamePreviewMode() }
-                        .testTag("viewport_realtime_gold_toggle"),
-                    contentAlignment = Alignment.Center,
+                // LEFT CLUSTER: [Cube+Arrow ⌄] [↖] [✥] [↻] [⊡] | [🌐] ⋮ [🧲 ⌄] [📐 0 ⌄] [🟦 10 ⌄] [↻ 90° ⌄]
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    // Viewport Options [Cube+Pointer ⌄]
+                    VpCustomDropdownButton(
+                        menuKey = "vp_options_cube",
+                        label = "",
+                        active = false,
+                        recessed = false,
+                        testTag = "viewport_options_menu",
+                        leadingIcon = { UeCubePointerIcon(modifier = Modifier.size(15.dp)) },
+                        itemsProvider = {
+                            buildList {
+                                add(InWindowMenuEntry.Action("${if (uiState.lightingEnabled) "✓ " else "   "}Lighting") { viewModel.toggleLightingEnabled() })
+                                add(InWindowMenuEntry.Action("${if (uiState.showGrid) "✓ " else "   "}Show Grid") { viewModel.toggleGrid() })
+                                add(InWindowMenuEntry.Action("${if (uiState.showAxes) "✓ " else "   "}Show World Axes") { viewModel.toggleAxes() })
+                                add(InWindowMenuEntry.Action("${if (uiState.showStatsOverlay) "✓ " else "   "}Show FPS") { viewModel.toggleStatsOverlay() })
+                                add(InWindowMenuEntry.Divider)
+                                add(InWindowMenuEntry.Action("Focus Selected (F)") { viewModel.focusSelected() })
+                                add(InWindowMenuEntry.Action("Reset Camera") { viewModel.resetCamera() })
+                                add(InWindowMenuEntry.Divider)
+                                listOf("Default", "Wide Viewport", "Tall Inspector", "Animation Focus").forEach { preset ->
+                                    add(
+                                        InWindowMenuEntry.Action("${if (uiState.activeLayoutPreset == preset) "● " else "   "}Layout: $preset") {
+                                            viewModel.setEditorLayoutPreset(preset)
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                    )
+
+                    // Select (Up-left pointer arrow)
+                    VpCustomToolBox(
+                        active = uiState.transformTool == TransformTool.SELECT,
+                        testTag = "tool_select",
+                        onClick = { viewModel.setTransformTool(TransformTool.SELECT) },
+                    ) { tint -> UePointerArrowIcon(tint = tint, modifier = Modifier.size(14.dp)) }
+
+                    // Move (4-way arrow, blue when active)
+                    VpToolIcon(
+                        icon = Icons.Outlined.OpenWith,
+                        desc = "Move",
+                        active = uiState.transformTool == TransformTool.TRANSLATE,
+                        testTag = "tool_translate",
+                        onClick = { viewModel.setTransformTool(TransformTool.TRANSLATE) },
+                    )
+
+                    // Rotate (Circular arc arrow)
+                    VpCustomToolBox(
+                        active = uiState.transformTool == TransformTool.ROTATE,
+                        testTag = "tool_rotate",
+                        onClick = { viewModel.setTransformTool(TransformTool.ROTATE) },
+                    ) { tint -> UeRotateArcIcon(tint = tint, modifier = Modifier.size(14.dp)) }
+
+                    // Scale (Cornered inner box)
+                    VpCustomToolBox(
+                        active = uiState.transformTool == TransformTool.SCALE,
+                        testTag = "tool_scale",
+                        onClick = { viewModel.setTransformTool(TransformTool.SCALE) },
+                    ) { tint -> UeScaleBoxIcon(tint = tint, modifier = Modifier.size(14.dp)) }
+
+                    VpDivider()
+
+                    // World / Local coordinate space toggle (Globe)
+                    VpToolIcon(
+                        icon = Icons.Outlined.Public,
+                        desc = if (snap.localSpace) "Local Space" else "World Space",
+                        active = snap.localSpace,
+                        testTag = "viewport_space_toggle",
+                        onClick = { viewModel.setLocalSpace(!snap.localSpace) },
+                    )
+
+                    // Small 3-dot grip divider matching UE5
                     Icon(
-                        imageVector = Icons.Outlined.Bolt,
-                        contentDescription = "Toggle Game Preview",
-                        tint = Color(0xFF1A1400),
-                        modifier = Modifier.size(16.dp),
+                        Icons.Outlined.MoreVert,
+                        contentDescription = null,
+                        tint = Color(0xFF5E5E5E),
+                        modifier = Modifier.size(11.dp),
+                    )
+
+                    // Surface / Actor Snap Magnet [🧲 ⌄]
+                    VpCustomDropdownButton(
+                        menuKey = "vp_surface_snap",
+                        label = "",
+                        active = snap.gridSnapEnabled || snap.rotSnapEnabled || snap.scaleSnapEnabled,
+                        recessed = true,
+                        testTag = "viewport_surface_snap",
+                        leadingIcon = { tint -> UeMagnetIcon(tint = tint, modifier = Modifier.size(13.dp)) },
+                        itemsProvider = {
+                            listOf(
+                                InWindowMenuEntry.Action(
+                                    "${if (snap.gridSnapEnabled && snap.rotSnapEnabled) "✓ " else "   "}Enable All Snapping"
+                                ) {
+                                    val enable = !(snap.gridSnapEnabled && snap.rotSnapEnabled)
+                                    viewModel.setGridSnap(enable, snap.gridSnapSize)
+                                    viewModel.setRotSnap(enable, snap.rotSnapDeg)
+                                },
+                                InWindowMenuEntry.Action(
+                                    "${if (snap.gridSnapEnabled) "✓ " else "   "}Grid Position Snap"
+                                ) { viewModel.setGridSnap(!snap.gridSnapEnabled, snap.gridSnapSize) },
+                                InWindowMenuEntry.Action(
+                                    "${if (snap.rotSnapEnabled) "✓ " else "   "}Angle Rotation Snap"
+                                ) { viewModel.setRotSnap(!snap.rotSnapEnabled, snap.rotSnapDeg) },
+                                InWindowMenuEntry.Action(
+                                    "${if (snap.scaleSnapEnabled) "✓ " else "   "}Scale Snap"
+                                ) { viewModel.setScaleSnap(!snap.scaleSnapEnabled, snap.scaleSnapStep) },
+                            )
+                        },
+                    )
+
+                    // Scale / Vertex Snap (`0 ⌄`)
+                    VpCustomDropdownButton(
+                        menuKey = "vp_scale_snap",
+                        label = if (snap.scaleSnapEnabled) formatSnap(snap.scaleSnapStep) else "0",
+                        active = snap.scaleSnapEnabled,
+                        recessed = false,
+                        testTag = "viewport_scale_snap",
+                        leadingIcon = { tint -> UeSnapAngleHookIcon(tint = tint, modifier = Modifier.size(13.dp)) },
+                        itemsProvider = {
+                            buildList {
+                                add(
+                                    InWindowMenuEntry.Action(
+                                        if (snap.scaleSnapEnabled) "✓ Scale Snap Enabled" else "   Enable Scale Snap"
+                                    ) { viewModel.setScaleSnap(!snap.scaleSnapEnabled, snap.scaleSnapStep) }
+                                )
+                                add(InWindowMenuEntry.Divider)
+                                listOf(0.1f, 0.25f, 0.5f, 1f).forEach { step ->
+                                    add(
+                                        InWindowMenuEntry.Action(
+                                            "${if (snap.scaleSnapStep == step) "● " else "   "}${formatSnap(step)}"
+                                        ) { viewModel.setScaleSnap(true, step) }
+                                    )
+                                }
+                            }
+                        },
+                    )
+
+                    // Grid Snap (`10 ⌄` with blue grid icon)
+                    VpDropdownButton(
+                        menuKey = "vp_grid_snap",
+                        icon = Icons.Outlined.Grid4x4,
+                        label = if (snap.gridSnapEnabled) formatSnap(snap.gridSnapSize) else "10",
+                        active = snap.gridSnapEnabled,
+                        recessed = false,
+                        testTag = "viewport_grid_snap",
+                        itemsProvider = {
+                            buildList {
+                                add(
+                                    InWindowMenuEntry.Action(
+                                        if (snap.gridSnapEnabled) "✓ Grid Snap Enabled" else "   Enable Grid Snap"
+                                    ) { viewModel.setGridSnap(!snap.gridSnapEnabled, snap.gridSnapSize) }
+                                )
+                                add(InWindowMenuEntry.Divider)
+                                listOf(0.25f, 0.5f, 1f, 2f, 5f, 10f).forEach { sz ->
+                                    add(
+                                        InWindowMenuEntry.Action(
+                                            "${if (snap.gridSnapSize == sz) "● " else "   "}${formatSnap(sz)}"
+                                        ) { viewModel.setGridSnap(true, sz) }
+                                    )
+                                }
+                            }
+                        },
+                    )
+
+                    // Rotation Snap (`90° ⌄` with blue arc icon)
+                    VpCustomDropdownButton(
+                        menuKey = "vp_rot_snap",
+                        label = "${snap.rotSnapDeg.toInt()}°",
+                        active = snap.rotSnapEnabled,
+                        recessed = false,
+                        testTag = "viewport_rot_snap",
+                        leadingIcon = { tint -> UeRotateArcIcon(tint = tint, modifier = Modifier.size(13.dp)) },
+                        itemsProvider = {
+                            buildList {
+                                add(
+                                    InWindowMenuEntry.Action(
+                                        if (snap.rotSnapEnabled) "✓ Rotation Snap Enabled" else "   Enable Rotation Snap"
+                                    ) { viewModel.setRotSnap(!snap.rotSnapEnabled, snap.rotSnapDeg) }
+                                )
+                                add(InWindowMenuEntry.Divider)
+                                listOf(5f, 10f, 15f, 30f, 45f, 90f).forEach { deg ->
+                                    add(
+                                        InWindowMenuEntry.Action(
+                                            "${if (snap.rotSnapDeg == deg) "● " else "   "}${deg.toInt()}°"
+                                        ) { viewModel.setRotSnap(true, deg) }
+                                    )
+                                }
+                            }
+                        },
                     )
                 }
 
-                // Settings gear
-                VpToolIcon(
-                    icon = Icons.Outlined.Settings,
-                    desc = "Editor Settings",
-                    active = false,
-                    testTag = "viewport_settings_button",
-                    onClick = { viewModel.openDialog(EditorDialogType.SETTINGS) },
-                )
+                Spacer(Modifier.weight(1f).widthIn(min = 10.dp))
 
-                // 4-pane / Maximize toggle
-                VpToolIcon(
-                    icon = Icons.Outlined.GridView,
-                    desc = "Maximize Viewport",
-                    active = uiState.isViewportMaximized,
-                    testTag = "viewport_maximize_button",
-                    onClick = { viewModel.toggleMaximizeViewport() },
-                )
+                // RIGHT CLUSTER: [📹 Perspective ⌄] [🌗 Lit ⌄] [👁 ⌄] [⏱ ⌄] [✨] [⚙ ⌄] [⋮] [⊞]
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    VpDropdownButton(
+                        menuKey = "vp_projection",
+                        icon = Icons.Outlined.Videocam,
+                        label = uiState.projectionMode.label,
+                        active = uiState.projectionMode != ProjectionMode.PERSPECTIVE,
+                        recessed = true,
+                        testTag = "viewport_projection_toggle",
+                        itemsProvider = {
+                            ProjectionMode.entries.map { mode ->
+                                InWindowMenuEntry.Action(
+                                    "${if (uiState.projectionMode == mode) "● " else "   "}${mode.label}"
+                                ) { viewModel.setProjectionMode(mode) }
+                            }
+                        },
+                    )
+
+                    VpCustomDropdownButton(
+                        menuKey = "vp_lit",
+                        label = if (!uiState.lightingEnabled && uiState.renderMode == RenderMode.LIT) "Lit (Off)" else uiState.renderMode.label,
+                        active = uiState.renderMode != RenderMode.LIT || !uiState.lightingEnabled,
+                        recessed = true,
+                        testTag = "viewport_lit_menu",
+                        leadingIcon = { tint -> UeLitSphereIcon(tint = tint, modifier = Modifier.size(13.dp)) },
+                        itemsProvider = {
+                            buildList {
+                                RenderMode.entries.forEach { mode ->
+                                    add(
+                                        InWindowMenuEntry.Action(
+                                            "${if (uiState.renderMode == mode) "● " else "   "}${mode.label}"
+                                        ) { viewModel.setRenderMode(mode) }
+                                    )
+                                }
+                                add(InWindowMenuEntry.Divider)
+                                add(
+                                    InWindowMenuEntry.Action(
+                                        "${if (uiState.lightingEnabled) "✓ " else "   "}Scene Lighting"
+                                    ) { viewModel.toggleLightingEnabled() }
+                                )
+                            }
+                        },
+                    )
+
+                    VpDropdownButton(
+                        menuKey = "vp_show",
+                        icon = Icons.Outlined.Visibility,
+                        label = "",
+                        active = !uiState.showGrid || !uiState.showAxes || !uiState.showGizmos ||
+                            uiState.physicsDebugVisible || uiState.vehicleDebugVisible ||
+                            uiState.skeletonDebugVisible || uiState.showStatsOverlay,
+                        recessed = true,
+                        testTag = "viewport_show_menu",
+                        itemsProvider = {
+                            listOf(
+                                InWindowMenuEntry.Action("${if (uiState.lightingEnabled) "✓ " else "   "}Lighting") { viewModel.toggleLightingEnabled() },
+                                InWindowMenuEntry.Action("${if (uiState.showGrid) "✓ " else "   "}Grid") { viewModel.toggleGrid() },
+                                InWindowMenuEntry.Action("${if (uiState.showAxes) "✓ " else "   "}World Axes") { viewModel.toggleAxes() },
+                                InWindowMenuEntry.Action("${if (uiState.showGizmos) "✓ " else "   "}Transform Gizmo") { viewModel.toggleGizmos() },
+                                InWindowMenuEntry.Divider,
+                                InWindowMenuEntry.Action("${if (uiState.physicsDebugVisible) "✓ " else "   "}Physics Debug") { viewModel.togglePhysicsDebug() },
+                                InWindowMenuEntry.Action("${if (uiState.vehicleDebugVisible) "✓ " else "   "}Vehicle Debug") { viewModel.toggleVehicleDebug() },
+                                InWindowMenuEntry.Action("${if (uiState.skeletonDebugVisible) "✓ " else "   "}Skeleton Debug") { viewModel.toggleSkeletonDebug() },
+                                InWindowMenuEntry.Action("${if (uiState.terrainEnabled) "✓ " else "   "}Terrain") { viewModel.toggleTerrainEnabled() },
+                                InWindowMenuEntry.Divider,
+                                InWindowMenuEntry.Action("${if (uiState.showStatsOverlay) "✓ " else "   "}Show FPS") { viewModel.toggleStatsOverlay() },
+                            )
+                        },
+                    )
+
+                    VpDropdownButton(
+                        menuKey = "vp_cam",
+                        icon = Icons.Outlined.Speed,
+                        label = "",
+                        active = false,
+                        recessed = true,
+                        testTag = "viewport_camera_menu",
+                        itemsProvider = {
+                            listOf(
+                                InWindowMenuEntry.Action("Focus Selected (F)") { viewModel.focusSelected() },
+                                InWindowMenuEntry.Action("Reset Camera") { viewModel.resetCamera() },
+                                InWindowMenuEntry.Divider,
+                                InWindowMenuEntry.Action("Vehicle Cam: ${uiState.vehicleCameraMode.label}") { viewModel.cycleVehicleCameraMode() },
+                                InWindowMenuEntry.Action("Performance Monitor...") { viewModel.openDialog(EditorDialogType.PERF_MONITOR) },
+                            )
+                        },
+                    )
+
+                    // Gold square with curved arrow + sparkles (literal copy of UE5 icon)
+                    Box(
+                        modifier = Modifier
+                            .size(23.dp, 22.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (uiState.isGamePreviewMode) Color(0xFFFFCA3A) else Color(0xFFF7B519))
+                            .then(
+                                if (uiState.isGamePreviewMode) Modifier.border(1.5.dp, Color.White, RoundedCornerShape(4.dp))
+                                else Modifier
+                            )
+                            .clickable { viewModel.toggleGamePreviewMode() }
+                            .testTag("viewport_realtime_gold_toggle"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        UeGoldSparkleArrowIcon(modifier = Modifier.size(15.dp))
+                    }
+
+                    // Settings gear with dropdown chevron [⚙ ⌄]
+                    VpDropdownButton(
+                        menuKey = "vp_settings",
+                        icon = Icons.Outlined.Settings,
+                        label = "",
+                        active = false,
+                        recessed = true,
+                        testTag = "viewport_settings_button",
+                        itemsProvider = {
+                            listOf(
+                                InWindowMenuEntry.Action("Project Settings...") { viewModel.openDialog(EditorDialogType.SETTINGS) },
+                                InWindowMenuEntry.Action("Editor Preferences...") { viewModel.openDialog(EditorDialogType.EDITOR_PREFERENCES) },
+                                InWindowMenuEntry.Divider,
+                                InWindowMenuEntry.Action("${if (uiState.lightingEnabled) "✓ " else "   "}Scene Lighting") { viewModel.toggleLightingEnabled() },
+                                InWindowMenuEntry.Action("${if (uiState.showStatsOverlay) "✓ " else "   "}Show Viewport FPS") { viewModel.toggleStatsOverlay() },
+                                InWindowMenuEntry.Action("Reset Camera") { viewModel.resetCamera() },
+                            )
+                        },
+                    )
+
+                    // 3 vertical dots
+                    var vpMoreAnchor by remember { mutableStateOf(Rect.Zero) }
+                    val moreOpen = menuController?.activeKey == "vp_more_menu"
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp, 22.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(if (moreOpen) Color(0xFF233B57) else Color.Transparent)
+                            .then(if (moreOpen) Modifier.border(1.dp, UeActiveBlue, RoundedCornerShape(3.dp)) else Modifier)
+                            .onGloballyPositioned { vpMoreAnchor = it.boundsInRoot() }
+                            .clickable {
+                                menuController?.open(
+                                    key = "vp_more_menu",
+                                    anchor = vpMoreAnchor,
+                                    items = buildList {
+                                        add(InWindowMenuEntry.Action("${if (uiState.lightingEnabled) "✓ " else "   "}Lighting Enabled") { viewModel.toggleLightingEnabled() })
+                                        add(InWindowMenuEntry.Divider)
+                                        listOf("Default", "Wide Viewport", "Tall Inspector", "Animation Focus").forEach { preset ->
+                                            add(
+                                                InWindowMenuEntry.Action("${if (uiState.activeLayoutPreset == preset) "● " else "   "}Layout: $preset") {
+                                                    viewModel.setEditorLayoutPreset(preset)
+                                                }
+                                            )
+                                        }
+                                        add(InWindowMenuEntry.Divider)
+                                        add(InWindowMenuEntry.Action("Editor Preferences...") { viewModel.openDialog(EditorDialogType.EDITOR_PREFERENCES) })
+                                    },
+                                    minWidthDp = 195f,
+                                )
+                            }
+                            .testTag("viewport_more_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Outlined.MoreVert,
+                            "Viewport Layout & Options",
+                            tint = if (moreOpen) Color.White else TextSecondary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+
+                    // 4-pane / Maximize toggle [⊞]
+                    VpToolIcon(
+                        icon = Icons.Outlined.GridView,
+                        desc = "Maximize Viewport",
+                        active = uiState.isViewportMaximized,
+                        testTag = "viewport_maximize_button",
+                        onClick = { viewModel.toggleMaximizeViewport() },
+                    )
+                }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
@@ -354,8 +503,6 @@ fun ViewportHeaderBar(
 
 /**
  * Clean Unreal Engine 5 Viewport Overlay rendered ON top of the GLES surface.
- * No floating toolbar pills — only bottom-left Z/Y/X axis triad, optional minimal FPS readout,
- * and Play-Mode vehicle driving HUD when driving a vehicle.
  */
 @Composable
 fun ViewportOverlay(
@@ -364,7 +511,6 @@ fun ViewportOverlay(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
-        // Optional subtle UE5 FPS readout in top-left (only when toggled on via Show > Show FPS)
         if (uiState.showStatsOverlay) {
             val t = uiState.telemetry
             Text(
@@ -395,7 +541,6 @@ fun ViewportOverlay(
                 .size(46.dp),
         )
 
-        // Play-Mode Touch Driving HUD + Speedometer (shown ONLY when PIE is running and a vehicle exists)
         val hasActiveVehicle = uiState.isPlaying && (uiState.telemetry.vehicleCount > 0 || uiState.entities.any { it.vehicleEnabled })
         if (hasActiveVehicle) {
             var leftPressed by remember { mutableStateOf(false) }
@@ -529,30 +674,9 @@ private fun AxisTriadOverlay(modifier: Modifier = Modifier) {
             val len = size.minDimension * 0.48f
             val stroke = 1.6.dp.toPx()
 
-            // Z (Blue - Up)
-            drawLine(
-                color = AxisBlue,
-                start = origin,
-                end = Offset(origin.x, origin.y - len),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
-            // Y (Green - Right)
-            drawLine(
-                color = AxisGreen,
-                start = origin,
-                end = Offset(origin.x + len, origin.y),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
-            // X (Red - Diagonal down-left)
-            drawLine(
-                color = AxisRed,
-                start = origin,
-                end = Offset(origin.x - len * 0.42f, origin.y + len * 0.34f),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
+            drawLine(AxisBlue, origin, Offset(origin.x, origin.y - len), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(AxisGreen, origin, Offset(origin.x + len, origin.y), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(AxisRed, origin, Offset(origin.x - len * 0.42f, origin.y + len * 0.34f), strokeWidth = stroke, cap = StrokeCap.Round)
             drawCircle(color = Color.White.copy(alpha = 0.85f), radius = 1.6.dp.toPx(), center = origin)
         }
         Text("Z", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = AxisBlue, modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp))
@@ -569,21 +693,75 @@ private fun VpToolIcon(
     testTag: String,
     onClick: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val bgColor = when {
+        active -> Color(0xFF1A3A5C)
+        pressed -> Color(0xFF3A3A3A)
+        else -> Color.Transparent
+    }
+    val borderColor = when {
+        active -> UeActiveBlue
+        pressed -> Color(0xFF6A6A6A)
+        else -> Color.Transparent
+    }
+
     Box(
         modifier = Modifier
-            .size(26.dp, 23.dp)
+            .size(24.dp, 22.dp)
             .clip(RoundedCornerShape(3.dp))
-            .background(if (active) CyanPrimary else Color.Transparent)
-            .clickable(onClick = onClick)
+            .background(bgColor)
+            .then(
+                if (borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, RoundedCornerShape(3.dp))
+                else Modifier
+            )
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = desc,
-            tint = if (active) Color.White else TextSecondary,
+            tint = if (active) Color(0xFF61B2FF) else if (pressed) Color.White else Color(0xFFB8B8B8),
             modifier = Modifier.size(16.dp),
         )
+    }
+}
+
+@Composable
+private fun VpCustomToolBox(
+    active: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+    iconContent: @Composable (Color) -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val bgColor = when {
+        active -> Color(0xFF1A3A5C)
+        pressed -> Color(0xFF3A3A3A)
+        else -> Color.Transparent
+    }
+    val borderColor = when {
+        active -> UeActiveBlue
+        pressed -> Color(0xFF6A6A6A)
+        else -> Color.Transparent
+    }
+
+    Box(
+        modifier = Modifier
+            .size(24.dp, 22.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(bgColor)
+            .then(
+                if (borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, RoundedCornerShape(3.dp))
+                else Modifier
+            )
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) {
+        iconContent(if (active) Color(0xFF61B2FF) else if (pressed) Color.White else Color(0xFFB8B8B8))
     }
 }
 
@@ -593,38 +771,147 @@ private fun VpDropdownButton(
     icon: ImageVector,
     label: String,
     active: Boolean,
+    recessed: Boolean = false,
     testTag: String,
     itemsProvider: () -> List<InWindowMenuEntry>,
 ) {
     val menuController = LocalEditorMenuController.current
     val isOpen = menuController?.activeKey == menuKey
     var anchor by remember { mutableStateOf(Rect.Zero) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val bgColor = when {
+        isOpen -> Color(0xFF233B57)
+        active -> Color(0xFF18314B)
+        pressed -> Color(0xFF343434)
+        recessed -> Color(0xFF151515)
+        else -> Color.Transparent
+    }
+    val borderColor = when {
+        isOpen || active -> UeActiveBlue
+        pressed -> Color(0xFF606060)
+        recessed -> Color(0xFF2C2C2C)
+        else -> Color.Transparent
+    }
 
     Row(
         modifier = Modifier
-            .height(23.dp)
+            .height(22.dp)
             .clip(RoundedCornerShape(3.dp))
-            .background(
-                when {
-                    isOpen -> Color(0xFF333333)
-                    active -> CyanPrimary.copy(alpha = 0.3f)
-                    else -> Color.Transparent
-                }
+            .background(bgColor)
+            .then(
+                if (borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, RoundedCornerShape(3.dp))
+                else Modifier
             )
             .onGloballyPositioned { anchor = it.boundsInRoot() }
-            .clickable {
+            .clickable(interactionSource = interactionSource, indication = null) {
                 menuController?.open(menuKey, anchor, itemsProvider(), minWidthDp = 195f)
             }
-            .padding(horizontal = 5.dp)
+            .padding(horizontal = if (label.isEmpty()) 5.dp else 6.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Icon(icon, label.ifEmpty { menuKey }, tint = if (active) CyanBright else TextSecondary, modifier = Modifier.size(15.dp))
+        Icon(
+            icon,
+            label.ifEmpty { menuKey },
+            tint = when {
+                isOpen -> Color.White
+                active -> Color(0xFF52ACFF)
+                pressed -> Color.White
+                else -> Color(0xFFB8B8B8)
+            },
+            modifier = Modifier.size(13.dp),
+        )
         if (label.isNotEmpty()) {
-            Text(label, fontSize = 10.5.sp, color = if (active) TextPrimary else TextSecondary, maxLines = 1)
+            Text(
+                label,
+                fontSize = 10.5.sp,
+                fontWeight = if (active || isOpen) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (active || isOpen) Color.White else Color(0xFFE0E0E0),
+                maxLines = 1,
+            )
         }
-        Icon(Icons.Outlined.ArrowDropDown, null, tint = TextMuted, modifier = Modifier.size(13.dp))
+        Icon(
+            Icons.Outlined.KeyboardArrowDown,
+            null,
+            tint = if (active || isOpen) Color(0xFF9CD0FF) else Color(0xFF9E9E9E),
+            modifier = Modifier.size(12.dp),
+        )
+    }
+}
+
+@Composable
+private fun VpCustomDropdownButton(
+    menuKey: String,
+    label: String,
+    active: Boolean,
+    recessed: Boolean = false,
+    testTag: String,
+    leadingIcon: @Composable (Color) -> Unit,
+    itemsProvider: () -> List<InWindowMenuEntry>,
+) {
+    val menuController = LocalEditorMenuController.current
+    val isOpen = menuController?.activeKey == menuKey
+    var anchor by remember { mutableStateOf(Rect.Zero) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val bgColor = when {
+        isOpen -> Color(0xFF233B57)
+        active -> Color(0xFF18314B)
+        pressed -> Color(0xFF343434)
+        recessed -> Color(0xFF151515)
+        else -> Color.Transparent
+    }
+    val borderColor = when {
+        isOpen || active -> UeActiveBlue
+        pressed -> Color(0xFF606060)
+        recessed -> Color(0xFF2C2C2C)
+        else -> Color.Transparent
+    }
+    val iconTint = when {
+        isOpen -> Color.White
+        active -> Color(0xFF52ACFF)
+        pressed -> Color.White
+        else -> Color(0xFFB8B8B8)
+    }
+
+    Row(
+        modifier = Modifier
+            .height(22.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(bgColor)
+            .then(
+                if (borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, RoundedCornerShape(3.dp))
+                else Modifier
+            )
+            .onGloballyPositioned { anchor = it.boundsInRoot() }
+            .clickable(interactionSource = interactionSource, indication = null) {
+                menuController?.open(menuKey, anchor, itemsProvider(), minWidthDp = 195f)
+            }
+            .padding(horizontal = if (label.isEmpty()) 5.dp else 6.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        leadingIcon(iconTint)
+        if (label.isNotEmpty()) {
+            Text(
+                label,
+                fontSize = 10.5.sp,
+                fontWeight = if (active || isOpen) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (active || isOpen) Color.White else Color(0xFFE0E0E0),
+                maxLines = 1,
+            )
+        }
+        Icon(
+            Icons.Outlined.KeyboardArrowDown,
+            null,
+            tint = if (active || isOpen) Color(0xFF9CD0FF) else Color(0xFF9E9E9E),
+            modifier = Modifier.size(12.dp),
+        )
     }
 }
 
@@ -635,8 +922,150 @@ private fun VpDivider() {
             .padding(horizontal = 3.dp)
             .width(1.dp)
             .height(16.dp)
-            .background(Color(0xFF383838))
+            .background(Color(0xFF363636))
     )
+}
+
+// ==================== LITERAL UE5 VIEWPORT GLYPHS ====================
+
+@Composable
+private fun UePointerArrowIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.24f, h * 0.14f)
+            lineTo(w * 0.24f, h * 0.84f)
+            lineTo(w * 0.46f, h * 0.64f)
+            lineTo(w * 0.82f, h * 0.64f)
+            close()
+        }
+        drawPath(path, color = tint)
+    }
+}
+
+@Composable
+private fun UeRotateArcIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val pad = size.minDimension * 0.18f
+        drawArc(
+            color = tint,
+            startAngle = -55f,
+            sweepAngle = 285f,
+            useCenter = false,
+            topLeft = Offset(pad, pad),
+            size = Size(size.width - pad * 2f, size.height - pad * 2f),
+            style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round),
+        )
+        // Arrowhead at top-right of arc
+        val w = size.width
+        val h = size.height
+        val tip = Path().apply {
+            moveTo(w * 0.72f, h * 0.12f)
+            lineTo(w * 0.86f, h * 0.34f)
+            lineTo(w * 0.62f, h * 0.36f)
+            close()
+        }
+        drawPath(tip, color = tint)
+    }
+}
+
+@Composable
+private fun UeScaleBoxIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.16f, h * 0.16f),
+            size = Size(w * 0.68f, h * 0.68f),
+            cornerRadius = CornerRadius(1.5.dp.toPx()),
+            style = Stroke(width = 1.4.dp.toPx()),
+        )
+        drawRect(
+            color = tint,
+            topLeft = Offset(w * 0.22f, h * 0.50f),
+            size = Size(w * 0.28f, h * 0.28f),
+        )
+    }
+}
+
+@Composable
+private fun UeMagnetIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 2.0.dp.toPx()
+        // Inverted U-magnet tilted slightly like UE5 screenshot
+        drawArc(
+            color = tint,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.20f, h * 0.16f),
+            size = Size(w * 0.60f, h * 0.56f),
+            style = Stroke(width = stroke, cap = StrokeCap.Butt),
+        )
+        drawLine(tint, Offset(w * 0.20f, h * 0.44f), Offset(w * 0.20f, h * 0.80f), strokeWidth = stroke)
+        drawLine(tint, Offset(w * 0.80f, h * 0.44f), Offset(w * 0.80f, h * 0.80f), strokeWidth = stroke)
+    }
+}
+
+@Composable
+private fun UeSnapAngleHookIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        drawLine(tint, Offset(w * 0.18f, h * 0.78f), Offset(w * 0.78f, h * 0.18f), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.44f, h * 0.84f), Offset(w * 0.86f, h * 0.42f), strokeWidth = 1.3.dp.toPx(), cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun UeLitSphereIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val r = size.minDimension * 0.38f
+        drawCircle(color = tint.copy(alpha = 0.3f), radius = r, center = center)
+        drawArc(
+            color = tint,
+            startAngle = 90f,
+            sweepAngle = 180f,
+            useCenter = true,
+            topLeft = Offset(center.x - r, center.y - r),
+            size = Size(r * 2f, r * 2f),
+        )
+        drawCircle(color = tint, radius = r, center = center, style = Stroke(width = 1.1.dp.toPx()))
+    }
+}
+
+@Composable
+private fun UeGoldSparkleArrowIcon(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val dark = Color(0xFF1A1400)
+        // Curved refresh-style arrow on left/bottom
+        drawArc(
+            color = dark,
+            startAngle = 150f,
+            sweepAngle = 215f,
+            useCenter = false,
+            topLeft = Offset(w * 0.14f, h * 0.22f),
+            size = Size(w * 0.56f, h * 0.56f),
+            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
+        )
+        // Arrowhead
+        val arrow = Path().apply {
+            moveTo(w * 0.62f, h * 0.22f)
+            lineTo(w * 0.78f, h * 0.36f)
+            lineTo(w * 0.54f, h * 0.40f)
+            close()
+        }
+        drawPath(arrow, color = dark)
+        // Sparkle stars on top-right
+        drawCircle(dark, radius = 1.4.dp.toPx(), center = Offset(w * 0.78f, h * 0.22f))
+        drawCircle(dark, radius = 1.0.dp.toPx(), center = Offset(w * 0.84f, h * 0.52f))
+    }
 }
 
 @Composable
