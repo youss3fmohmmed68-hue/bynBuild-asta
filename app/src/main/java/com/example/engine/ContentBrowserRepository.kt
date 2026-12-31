@@ -897,9 +897,12 @@ object SceneSerializer {
         return runCatching {
             val root = JSONObject(rawJson)
             val version = root.optInt("version", 2)
-            val sceneName = root.optString("sceneName", "LoadedScene")
+            if (version < 1 || version > 7) return@runCatching null
+            if (root.has("entities") && root.optJSONArray("entities") == null) return@runCatching null
+            val entArrRequired = root.optJSONArray("entities") ?: JSONArray()
+            val sceneName = root.optString("sceneName", "LoadedScene").ifBlank { "LoadedScene" }
             val ambientColor = jsonToVec(root.optJSONArray("ambientColor"), Vec3Data(0.58f, 0.72f, 0.90f))
-            val ambientIntensity = root.optDouble("ambientIntensity", 0.62).toFloat()
+            val ambientIntensity = safeFloat(root.optDouble("ambientIntensity", 0.62), 0.62f).coerceIn(0f, 5f)
             val sqRes = root.optInt("shadowQuality", 1024)
             val shadowQuality = ShadowQuality.entries.firstOrNull { it.resolution == sqRes } ?: ShadowQuality.MEDIUM
             val skyObj = root.optJSONObject("skyAtmosphere")
@@ -990,105 +993,104 @@ object SceneSerializer {
 
             val entities = mutableListOf<SceneEntityUi>()
             val entityCustomClipNames = mutableMapOf<Int, String>()
-            val entArr = root.optJSONArray("entities")
-            if (entArr != null) {
-                for (i in 0 until entArr.length()) {
-                    val o = entArr.getJSONObject(i)
-                    val id = o.getInt("id")
-                    val type = EntityType.fromNative(o.optInt("type", 1))
-                    val customClipName = o.optString("animCustomClipName", "")
-                    if (customClipName.isNotBlank()) {
-                        entityCustomClipNames[id] = customClipName
-                    }
-                    val defaultLightKind = when (type) {
-                        EntityType.DIRECTIONAL_LIGHT -> LightKindUi.DIRECTIONAL
-                        EntityType.SPOT_LIGHT -> LightKindUi.SPOT
-                        else -> LightKindUi.POINT
-                    }
-                    entities.add(
-                        SceneEntityUi(
-                            id = id,
-                            parentId = o.optInt("parentId", 0),
-                            name = o.getString("name"),
-                            type = type,
-                            visible = o.optBoolean("visible", true),
-                            castShadows = o.optBoolean("castShadows", true),
-                            receiveShadows = o.optBoolean("receiveShadows", true),
-                            materialId = o.optInt("materialId", 1),
-                            autoRotate = o.optBoolean("autoRotate", false),
-                            position = jsonToVec(o.optJSONArray("position")),
-                            rotation = jsonToVec(o.optJSONArray("rotation")),
-                            scale = jsonToVec(o.optJSONArray("scale"), Vec3Data(1f, 1f, 1f)),
-                            lightColor = jsonToVec(o.optJSONArray("lightColor"), Vec3Data(1f, 0.96f, 0.9f)),
-                            lightIntensity = o.optDouble("lightIntensity", 2.4).toFloat(),
-                            lightRange = o.optDouble("lightRange", 10.0).toFloat(),
-                            lightInnerCone = o.optDouble("lightInnerCone", 18.0).toFloat(),
-                            lightOuterCone = o.optDouble("lightOuterCone", 32.0).toFloat(),
-                            lightCastShadows = o.optBoolean("lightCastShadows", true),
-                            physicsEnabled = o.optBoolean("physicsEnabled", false),
-                            mass = o.optDouble("mass", 1.0).toFloat(),
-                            density = o.optDouble("density", 1.0).toFloat(),
-                            gravityEnabled = o.optBoolean("gravityEnabled", true),
-                            isStatic = o.optBoolean("isStatic", false),
-                            isKinematic = o.optBoolean("isKinematic", false),
-                            collisionEnabled = o.optBoolean("collisionEnabled", true),
-                            collisionShape = CollisionShapeUi.fromNative(o.optInt("collisionShape", 0)),
-                            vehicleEnabled = o.optBoolean("vehicleEnabled", false),
-                            vehicleMass = o.optDouble("vehicleMass", 1250.0).toFloat(),
-                            engineForce = o.optDouble("engineForce", 5600.0).toFloat(),
-                            brakeForce = o.optDouble("brakeForce", 8500.0).toFloat(),
-                            maxSteerAngleDeg = o.optDouble("maxSteerAngleDeg", 32.0).toFloat(),
-                            maxSpeedKmh = o.optDouble("maxSpeedKmh", 120.0).toFloat(),
-                            gearCount = o.optInt("gearCount", 5),
-                            wheelRadius = o.optDouble("wheelRadius", 0.36).toFloat(),
-                            suspensionStrength = o.optDouble("suspensionStrength", 28000.0).toFloat(),
-                            suspensionDamping = o.optDouble("suspensionDamping", 4200.0).toFloat(),
-                            animEnabled = o.optBoolean("animEnabled", false),
-                            animSkeletonId = o.optInt("animSkeletonId", 0),
-                            animClipId = o.optInt("animClipId", 0),
-                            animSecondaryClipId = o.optInt("animSecondaryClipId", 0),
-                            animBlendWeight = o.optDouble("animBlendWeight", 0.0).toFloat(),
-                            animPlaybackSpeed = o.optDouble("animPlaybackSpeed", 1.0).toFloat(),
-                            animTimeSec = o.optDouble("animTimeSec", 0.0).toFloat(),
-                            animPlaying = o.optBoolean("animPlaying", false),
-                            animLoop = o.optBoolean("animLoop", true),
-                            animUseStateMachine = o.optBoolean("animUseStateMachine", false),
-                            animStateSpeedParam = o.optDouble("animStateSpeedParam", 0.0).toFloat(),
-                            animBindToVehicle = o.optBoolean("animBindToVehicle", false),
-                            hasStaticMeshComponent = o.optBoolean("hasStaticMeshComponent", type.isMesh),
-                            hasLightComponent = o.optBoolean("hasLightComponent", type.isLight),
-                            lightKind = LightKindUi.fromNative(o.optInt("lightKind", defaultLightKind.nativeValue)),
-                            cameraEnabled = o.optBoolean("cameraEnabled", false),
-                            cameraFovDeg = o.optDouble("cameraFovDeg", 60.0).toFloat(),
-                            cameraActivePreview = o.optBoolean("cameraActivePreview", false),
-                            audioEnabled = o.optBoolean("audioEnabled", false),
-                            audioClipPath = o.optString("audioClipPath", "Content/Audio/Ambient_Wind.wav"),
-                            audioVolume = o.optDouble("audioVolume", 1.0).toFloat(),
-                            audioLoop = o.optBoolean("audioLoop", true),
-                            audioSpatial3D = o.optBoolean("audioSpatial3D", true),
-                            audioMaxDistance = o.optDouble("audioMaxDistance", 18.0).toFloat(),
-                            audioPlaying = o.optBoolean("audioPlaying", false),
-                            characterEnabled = o.optBoolean("characterEnabled", false),
-                            characterMoveSpeed = o.optDouble("characterMoveSpeed", 4.4).toFloat(),
-                            characterRunMult = o.optDouble("characterRunMult", 1.65).toFloat(),
-                            characterJumpVel = o.optDouble("characterJumpVel", 5.8).toFloat(),
-                            characterFollowCam = o.optBoolean("characterFollowCam", true),
-                            movementEnabled = o.optBoolean("movementEnabled", false),
-                            movementLinearSpeed = o.optDouble("movementLinearSpeed", 2.0).toFloat(),
-                            movementRotateY = o.optDouble("movementRotateY", 25.0).toFloat(),
-                            locked = o.optBoolean("locked", false),
-                            mobility = ActorMobility.fromName(
-                                o.optString("mobility", "").ifBlank {
-                                    when {
-                                        o.optBoolean("isStatic", false) -> "STATIC"
-                                        o.optBoolean("isKinematic", false) -> "STATIONARY"
-                                        else -> "MOVABLE"
-                                    }
-                                }
-                            ),
-                        )
-                    )
+            for (i in 0 until entArrRequired.length()) {
+                val o = entArrRequired.getJSONObject(i)
+                val id = o.getInt("id")
+                if (id <= 0) return@runCatching null
+                val entName = o.getString("name").ifBlank { return@runCatching null }
+                val type = EntityType.fromNative(o.optInt("type", 1))
+                val customClipName = o.optString("animCustomClipName", "")
+                if (customClipName.isNotBlank()) {
+                    entityCustomClipNames[id] = customClipName
                 }
+                val defaultLightKind = when (type) {
+                    EntityType.DIRECTIONAL_LIGHT -> LightKindUi.DIRECTIONAL
+                    EntityType.SPOT_LIGHT -> LightKindUi.SPOT
+                    else -> LightKindUi.POINT
+                }
+                entities.add(
+                    SceneEntityUi(
+                        id = id,
+                        parentId = o.optInt("parentId", 0),
+                        name = entName,
+                        type = type,
+                        visible = o.optBoolean("visible", true),
+                        castShadows = o.optBoolean("castShadows", true),
+                        receiveShadows = o.optBoolean("receiveShadows", true),
+                        materialId = o.optInt("materialId", 1),
+                        autoRotate = o.optBoolean("autoRotate", false),
+                        position = jsonToVec(o.optJSONArray("position")),
+                        rotation = jsonToVec(o.optJSONArray("rotation")),
+                        scale = jsonToVec(o.optJSONArray("scale"), Vec3Data(1f, 1f, 1f)),
+                        lightColor = jsonToVec(o.optJSONArray("lightColor"), Vec3Data(1f, 0.96f, 0.9f)),
+                        lightIntensity = safeFloat(o.optDouble("lightIntensity", 2.4), 2.4f),
+                        lightRange = safeFloat(o.optDouble("lightRange", 10.0), 10f),
+                        lightInnerCone = safeFloat(o.optDouble("lightInnerCone", 18.0), 18f),
+                        lightOuterCone = safeFloat(o.optDouble("lightOuterCone", 32.0), 32f),
+                        lightCastShadows = o.optBoolean("lightCastShadows", true),
+                        physicsEnabled = o.optBoolean("physicsEnabled", false),
+                        mass = safeFloat(o.optDouble("mass", 1.0), 1f),
+                        density = safeFloat(o.optDouble("density", 1.0), 1f),
+                        gravityEnabled = o.optBoolean("gravityEnabled", true),
+                        isStatic = o.optBoolean("isStatic", false),
+                        isKinematic = o.optBoolean("isKinematic", false),
+                        collisionEnabled = o.optBoolean("collisionEnabled", true),
+                        collisionShape = CollisionShapeUi.fromNative(o.optInt("collisionShape", 0)),
+                        vehicleEnabled = o.optBoolean("vehicleEnabled", false),
+                        vehicleMass = safeFloat(o.optDouble("vehicleMass", 1250.0), 1250f),
+                        engineForce = safeFloat(o.optDouble("engineForce", 5600.0), 5600f),
+                        brakeForce = safeFloat(o.optDouble("brakeForce", 8500.0), 8500f),
+                        maxSteerAngleDeg = safeFloat(o.optDouble("maxSteerAngleDeg", 32.0), 32f),
+                        maxSpeedKmh = safeFloat(o.optDouble("maxSpeedKmh", 120.0), 120f),
+                        gearCount = o.optInt("gearCount", 5),
+                        wheelRadius = safeFloat(o.optDouble("wheelRadius", 0.36), 0.36f),
+                        suspensionStrength = safeFloat(o.optDouble("suspensionStrength", 28000.0), 28000f),
+                        suspensionDamping = safeFloat(o.optDouble("suspensionDamping", 4200.0), 4200f),
+                        animEnabled = o.optBoolean("animEnabled", false),
+                        animSkeletonId = o.optInt("animSkeletonId", 0),
+                        animClipId = o.optInt("animClipId", 0),
+                        animSecondaryClipId = o.optInt("animSecondaryClipId", 0),
+                        animBlendWeight = safeFloat(o.optDouble("animBlendWeight", 0.0), 0f),
+                        animPlaybackSpeed = safeFloat(o.optDouble("animPlaybackSpeed", 1.0), 1f),
+                        animTimeSec = safeFloat(o.optDouble("animTimeSec", 0.0), 0f),
+                        animPlaying = o.optBoolean("animPlaying", false),
+                        animLoop = o.optBoolean("animLoop", true),
+                        animUseStateMachine = o.optBoolean("animUseStateMachine", false),
+                        animStateSpeedParam = safeFloat(o.optDouble("animStateSpeedParam", 0.0), 0f),
+                        animBindToVehicle = o.optBoolean("animBindToVehicle", false),
+                        hasStaticMeshComponent = o.optBoolean("hasStaticMeshComponent", type.isMesh),
+                        hasLightComponent = o.optBoolean("hasLightComponent", type.isLight),
+                        lightKind = LightKindUi.fromNative(o.optInt("lightKind", defaultLightKind.nativeValue)),
+                        cameraEnabled = o.optBoolean("cameraEnabled", false),
+                        cameraFovDeg = safeFloat(o.optDouble("cameraFovDeg", 60.0), 60f),
+                        cameraActivePreview = o.optBoolean("cameraActivePreview", false),
+                        audioEnabled = o.optBoolean("audioEnabled", false),
+                        audioClipPath = o.optString("audioClipPath", "Content/Audio/Ambient_Wind.wav"),
+                        audioVolume = safeFloat(o.optDouble("audioVolume", 1.0), 1f),
+                        audioLoop = o.optBoolean("audioLoop", true),
+                        audioSpatial3D = o.optBoolean("audioSpatial3D", true),
+                        audioMaxDistance = safeFloat(o.optDouble("audioMaxDistance", 18.0), 18f),
+                        audioPlaying = o.optBoolean("audioPlaying", false),
+                        characterEnabled = o.optBoolean("characterEnabled", false),
+                        characterMoveSpeed = safeFloat(o.optDouble("characterMoveSpeed", 4.4), 4.4f),
+                        characterRunMult = safeFloat(o.optDouble("characterRunMult", 1.65), 1.65f),
+                        characterJumpVel = safeFloat(o.optDouble("characterJumpVel", 5.8), 5.8f),
+                        characterFollowCam = o.optBoolean("characterFollowCam", true),
+                        movementEnabled = o.optBoolean("movementEnabled", false),
+                        movementLinearSpeed = safeFloat(o.optDouble("movementLinearSpeed", 2.0), 2f),
+                        movementRotateY = safeFloat(o.optDouble("movementRotateY", 25.0), 25f),
+                        locked = o.optBoolean("locked", false),
+                        mobility = ActorMobility.fromName(
+                            o.optString("mobility", "").ifBlank {
+                                when {
+                                    o.optBoolean("isStatic", false) -> "STATIC"
+                                    o.optBoolean("isKinematic", false) -> "STATIONARY"
+                                    else -> "MOVABLE"
+                                }
+                            }
+                        ),
+                    )
+                )
             }
 
             LoadedScene(
@@ -1106,9 +1108,16 @@ object SceneSerializer {
         }.getOrNull()
     }
 
+    private fun safeFloat(value: Double, fallback: Float): Float {
+        return if (value.isNaN() || value.isInfinite()) fallback else value.toFloat()
+    }
     private fun vecToJson(v: Vec3Data): JSONArray = JSONArray().put(v.x.toDouble()).put(v.y.toDouble()).put(v.z.toDouble())
     private fun jsonToVec(arr: JSONArray?, fallback: Vec3Data = Vec3Data()): Vec3Data {
         if (arr == null || arr.length() < 3) return fallback
-        return Vec3Data(arr.optDouble(0).toFloat(), arr.optDouble(1).toFloat(), arr.optDouble(2).toFloat())
+        return Vec3Data(
+            safeFloat(arr.optDouble(0), fallback.x),
+            safeFloat(arr.optDouble(1), fallback.y),
+            safeFloat(arr.optDouble(2), fallback.z),
+        )
     }
 }

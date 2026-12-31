@@ -188,6 +188,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         heldDrivingKeys.clear()
         viewModel.setVehicleKeyboardInput(false, false, false, false, false)
+        viewModel.triggerAutoSaveIfDirty()
         glViewportView?.onPause()
     }
 

@@ -808,7 +808,7 @@ private fun UeAssetTile(
         } else {
             val (icon, tint) = when {
                 entry.extension in listOf("png", "jpg", "jpeg", "webp") -> Icons.Outlined.Image to TealSecondary
-                entry.extension in listOf("amesh", "obj", "fbx", "gltf", "glb") -> Icons.Outlined.ViewInAr to CyanBright
+                entry.extension in listOf("amesh", "obj", "gltf", "glb") -> Icons.Outlined.ViewInAr to CyanBright
                 entry.extension == "aanim" -> Icons.Outlined.Animation to Color(0xFF38BDF8)
                 entry.extension == "askel" -> Icons.Outlined.AccessibilityNew to UeFolderGold
                 entry.extension == "amat" -> Icons.Outlined.Palette to Color(0xFFC084FC)

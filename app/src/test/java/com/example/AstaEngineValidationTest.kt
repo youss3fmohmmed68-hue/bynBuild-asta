@@ -445,7 +445,7 @@ class AstaEngineValidationTest {
         assertTrue(state.frustumCullingEnabled)
         assertTrue(state.batchingEnabled)
         assertEquals(-1f, state.telemetry.gpuFrameTimeMs, 0.001f)
-        assertEquals("ASTA ENGINE 0.6 Ready", state.statusMessage)
+        assertEquals("ASTA ENGINE 0.7 Ready", state.statusMessage)
 
         val vm = EditorViewModel()
         vm.toggleFrustumCulling()

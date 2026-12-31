@@ -1106,6 +1106,14 @@ private fun ObjectDetailsAccordions(
                     viewModel.updateEntityLight(entity.copy(lightInnerCone = inner, lightOuterCone = it))
                 }
             }
+            if (entity.type == EntityType.DIRECTIONAL_LIGHT || entity.type == EntityType.SPOT_LIGHT) {
+                UeSliderRow("Dir Pitch", entity.rotation.x, -89f..89f, 0) {
+                    viewModel.updateEntityTransform(entity, entity.position, entity.rotation.copy(x = it), entity.scale)
+                }
+                UeSliderRow("Dir Yaw", entity.rotation.y, -180f..180f, 0) {
+                    viewModel.updateEntityTransform(entity, entity.position, entity.rotation.copy(y = it), entity.scale)
+                }
+            }
             if (entity.type == EntityType.DIRECTIONAL_LIGHT) {
                 UeBoolRow("Cast Shadows", entity.lightCastShadows) {
                     viewModel.updateEntityLight(entity.copy(lightCastShadows = it))

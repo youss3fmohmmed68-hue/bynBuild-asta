@@ -152,8 +152,10 @@ fun EditorDialogHost(
                 "• lighting on|off · axes on|off · lit · unlit · wireframe · step\n" +
                 "• save · saveall · backup · recover\n\n" +
                 "Asset Pipeline\n" +
-                "• Full import storage: .obj, .fbx, .gltf, .glb, .png, .jpg, .wav, .mp3, .asta, .abp\n" +
-                "• Note: Real-time 3D mesh rendering natively parses primitives, .obj, and .gltf/.glb meshes; binary .fbx assets are stored in Content Browser and should be converted to .glb or .obj for 3D rendering.",
+                "• Supported 3D mesh importers: .obj (including skeletal bw weights), .gltf, .glb\n" +
+                "• Supported textures: .png, .jpg, .jpeg, .webp\n" +
+                "• Project assets: .asta (scenes), .amat (materials), .abp (blueprints)\n" +
+                "• Storage only (no parser/playback engine yet): .fbx (convert to .glb or .obj for 3D rendering), .wav/.mp3/.ogg (audio playback pending)",
             onDismiss = { viewModel.closeDialog() },
         )
 

@@ -24,6 +24,7 @@ import com.example.engine.BlueprintNodeType
 import com.example.engine.BlueprintNodeUi
 import com.example.engine.BlueprintRuntime
 import com.example.engine.BoneUi
+import com.example.engine.CameraViewPreset
 import com.example.engine.ComponentTypeUi
 import com.example.engine.ContentBrowserRepository
 import com.example.engine.CustomAnimClipData
@@ -34,6 +35,7 @@ import com.example.engine.EditorWindowId
 import com.example.engine.EntityType
 import com.example.engine.EnvironmentStateUi
 import com.example.engine.ExponentialHeightFogUi
+import com.example.engine.GizmoAxisLock
 import com.example.engine.GpuStressTestSuite
 import com.example.engine.GltfImporter
 import com.example.engine.KeyframeUi
@@ -3562,6 +3564,12 @@ class EditorViewModel : ViewModel() {
                 isDirty = false,
             )
         }
+        glView?.runOnGlThread {
+            AstaNativeBridge.nativeSetShadowQuality(loaded.shadowQuality.resolution)
+            AstaNativeBridge.nativeSetAmbientLighting(
+                loaded.ambientColor.x, loaded.ambientColor.y, loaded.ambientColor.z, loaded.ambientIntensity
+            )
+        }
         applySnapshotToNative(
             SceneUndoSnapshot(
                 entities = loaded.entities,
@@ -3633,6 +3641,29 @@ class EditorViewModel : ViewModel() {
         repo?.saveRecentScenes(nextRecent)
         _uiState.update { it.copy(recentSceneFiles = nextRecent, isDirty = false) }
         setStatus("Opened scene: ${loaded.sceneName}")
+    }
+
+    fun reloadScene() {
+        val name = _uiState.value.currentSceneName.trim()
+        if (name.isEmpty()) {
+            setStatus("Reload failed: no active scene name")
+            return
+        }
+        val raw = repo?.loadSceneJson(name)
+        if (raw == null) {
+            val msg = "Cannot reload '$name.asta' — save the scene first"
+            appendLog("WARN", "Scene", msg)
+            setStatus(msg)
+            return
+        }
+        val loaded = SceneSerializer.fromJson(raw)
+        if (loaded == null || loaded.entities.isEmpty()) {
+            val msg = "Error: invalid or corrupt scene file '$name.asta' — current scene preserved"
+            appendLog("ERR", "Scene", msg)
+            setStatus(msg)
+            return
+        }
+        applyLoadedSceneJson(raw, "Reloaded scene")
     }
 
     // ======================== Content Browser, AssetDatabase & Drag-Drop ========================
@@ -4223,7 +4254,7 @@ class EditorViewModel : ViewModel() {
         val ext = displayName.substringAfterLast('.', "").lowercase()
         val destFolder = when (ext) {
             "png", "jpg", "jpeg", "webp" -> "Content/Textures"
-            "obj", "fbx", "gltf", "glb" -> "Content/Models"
+            "obj", "gltf", "glb" -> "Content/Models"
             "mp3", "wav", "ogg" -> "Content/Audio"
             "asta" -> "Content/Maps"
             "abp" -> "Content/Blueprints"
@@ -4383,6 +4414,12 @@ class EditorViewModel : ViewModel() {
                     withContext(Dispatchers.Main) {
                         setStatus("Import error: empty or unreadable OBJ '${file.name}'")
                     }
+                }
+            } else if (ext == "fbx") {
+                withContext(Dispatchers.Main) {
+                    val msg = "Saved '${file.name}' — FBX 3D parsing is not supported yet (use OBJ, glTF, or GLB)"
+                    appendLog("WARN", "Import", msg)
+                    setStatus(msg)
                 }
             } else {
                 withContext(Dispatchers.Main) {

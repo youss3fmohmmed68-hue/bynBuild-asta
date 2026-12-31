@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -487,6 +488,23 @@ private fun UeBottomStatusBar(
                     maxLines = 1,
                 )
             }
+
+            StatusDivider()
+
+            StatusBarButton(
+                icon = Icons.AutoMirrored.Outlined.ViewSidebar,
+                label = "Inspector",
+                active = uiState.showRightPanel && !uiState.isViewportMaximized,
+                testTag = "status_inspector_toggle",
+                onClick = {
+                    if (uiState.isViewportMaximized) {
+                        viewModel.toggleMaximizeViewport()
+                        if (!uiState.showRightPanel) viewModel.toggleRightPanel()
+                    } else {
+                        viewModel.toggleRightPanel()
+                    }
+                },
+            )
 
             StatusDivider()
 

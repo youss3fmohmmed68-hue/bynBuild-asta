@@ -133,6 +133,7 @@ fun TopToolbar(
                                 InWindowMenuEntry.Action("New Level") { viewModel.newEmptyScene() },
                                 InWindowMenuEntry.Action("Open Project (Launcher)...") { viewModel.returnToLauncher() },
                                 InWindowMenuEntry.Action("Open Level...") { viewModel.openDialog(EditorDialogType.OPEN_SCENE) },
+                                InWindowMenuEntry.Action("Reload Level (${uiState.currentSceneName})") { viewModel.reloadScene() },
                                 InWindowMenuEntry.Divider,
                                 InWindowMenuEntry.Action("Save (${uiState.currentSceneName})") { viewModel.saveScene(uiState.currentSceneName) },
                                 InWindowMenuEntry.Action("Save All") { viewModel.saveAllProjectAssets() },
@@ -277,9 +278,13 @@ fun TopToolbar(
                             listOf(
                                 InWindowMenuEntry.Action("Add Actor (Cube)") { viewModel.createEntity(EntityType.CUBE) },
                                 InWindowMenuEntry.Action("Add Sphere") { viewModel.createEntity(EntityType.SPHERE) },
+                                InWindowMenuEntry.Action("Add Cylinder") { viewModel.createEntity(EntityType.CYLINDER) },
+                                InWindowMenuEntry.Action("Add Plane") { viewModel.createEntity(EntityType.PLANE) },
+                                InWindowMenuEntry.Action("Add Cone") { viewModel.createEntity(EntityType.CONE) },
                                 InWindowMenuEntry.Action("Add Capsule") { viewModel.createEntity(EntityType.CAPSULE) },
                                 InWindowMenuEntry.Action("Add Camera") { viewModel.createCameraActor() },
                                 InWindowMenuEntry.Action("Add Light (Point Light)") { viewModel.createEntity(EntityType.POINT_LIGHT) },
+                                InWindowMenuEntry.Action("Add Spot Light") { viewModel.createEntity(EntityType.SPOT_LIGHT) },
                                 InWindowMenuEntry.Action("Add Directional Light") { viewModel.createEntity(EntityType.DIRECTIONAL_LIGHT) },
                                 InWindowMenuEntry.Action("Add Sky Light") { viewModel.createEntity(EntityType.SKY_LIGHT) },
                                 InWindowMenuEntry.Action("Add Sky Atmosphere") { viewModel.createEntity(EntityType.SKY_ATMOSPHERE) },
@@ -465,10 +470,10 @@ fun TopToolbar(
 
             UeToolbarDivider()
 
-            // 4. [3D Cube + Green Plus] ⌄ Add Actor
+            // 4. [3D Cube + Green Plus] Create ⌄
             UeCustomDropdownChip(
                 menuKey = "tb_add_actor",
-                label = "",
+                label = "Create",
                 leadingIcon = { UeCubeAddGreenIcon(modifier = Modifier.size(17.dp)) },
                 itemsProvider = {
                     buildList {
