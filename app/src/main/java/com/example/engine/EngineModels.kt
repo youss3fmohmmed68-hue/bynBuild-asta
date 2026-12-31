@@ -61,6 +61,27 @@ enum class VehicleCameraModeUi(val nativeValue: Int, val label: String) {
     }
 }
 
+enum class CharacterCameraModeUi(val nativeValue: Int, val label: String) {
+    THIRD_PERSON(0, "3rd Person"),
+    FIRST_PERSON(1, "1st Person"),
+    FREE(2, "Free");
+
+    companion object {
+        fun fromNative(value: Int): CharacterCameraModeUi =
+            entries.firstOrNull { it.nativeValue == value } ?: THIRD_PERSON
+    }
+}
+
+data class MobileControlsConfig(
+    val joystickOffsetX: Float = 0f,
+    val joystickOffsetY: Float = 0f,
+    val joystickScale: Float = 1.0f,
+    val actionsOffsetX: Float = 0f,
+    val actionsOffsetY: Float = 0f,
+    val actionsScale: Float = 1.0f,
+    val opacity: Float = 0.90f,
+)
+
 enum class AnimInterpModeUi(val nativeValue: Int, val label: String) {
     LINEAR(0, "Linear"),
     STEP(1, "Step"),
@@ -348,8 +369,25 @@ data class SceneEntityUi(
     val characterEnabled: Boolean = false,
     val characterMoveSpeed: Float = 4.4f,
     val characterRunMult: Float = 1.65f,
+    val characterCrouchSpeedMult: Float = 0.55f,
     val characterJumpVel: Float = 5.8f,
+    val characterCapsuleRadius: Float = 0.38f,
+    val characterCapsuleHeight: Float = 1.78f,
+    val characterCrouchHeight: Float = 1.05f,
+    val characterGravityScale: Float = 1.0f,
     val characterFollowCam: Boolean = true,
+    val characterCameraMode: CharacterCameraModeUi = CharacterCameraModeUi.THIRD_PERSON,
+    val characterCameraCollision: Boolean = true,
+    val characterFollowDistance: Float = 4.4f,
+    val characterFollowHeight: Float = 1.75f,
+    val characterCrouching: Boolean = false,
+    // ASTA 0.9 Character Creator & Customization Refs
+    val characterMeshRef: String = "",
+    val characterSkeletonRef: String = "Skel_Humanoid12",
+    val characterAnimBlueprintRef: String = "ABP_Humanoid_Default",
+    val characterHiddenParts: Set<String> = emptySet(),
+    val characterAvailableParts: List<String> = emptyList(),
+    val characterMaterialSlotRefs: Map<String, String> = emptyMap(),
     val movementEnabled: Boolean = false,
     val movementLinearSpeed: Float = 2.0f,
     val movementRotateY: Float = 25f,
@@ -455,6 +493,8 @@ data class EngineTelemetrySnapshot(
     val multiSelectCount: Int = 0,
     val activeCharSpeed: Float = 0f,
     val activeCharGrounded: Boolean = false,
+    val activeCharCrouching: Boolean = false,
+    val activeCharCameraMode: CharacterCameraModeUi = CharacterCameraModeUi.THIRD_PERSON,
     val cameraComponentCount: Int = 0,
     val audioComponentCount: Int = 0,
 )
@@ -679,6 +719,20 @@ data class EditorUiState(
     val activeLayoutPreset: String = "Default",
     val folderNavBackStack: List<String> = emptyList(),
     val folderNavForwardStack: List<String> = emptyList(),
+    val mobileControlsConfig: MobileControlsConfig = MobileControlsConfig(),
+    val editingMobileControls: Boolean = false,
+    // ASTA 0.9 Character Creator & Animation Studio
+    val characterStudioMode: CharacterStudioMode = CharacterStudioMode.NONE,
+    val characterAssets: List<CharacterAssetDef> = emptyList(),
+    val skeletonAssets: List<SkeletonAssetDef> = listOf(SkeletonAssetDef.defaultHumanoid12()),
+    val animBlueprints: List<AnimBlueprintDef> = listOf(AnimBlueprintDef.defaultHumanoid()),
+    val selectedAnimBlueprintId: String = "ABP_Humanoid_Default",
+    val selectedSkeletonAssetId: String = "Skel_Humanoid12",
+    val selectedBoneIndex: Int = -1,
+    val boneOverridesByEntity: Map<Int, Map<Int, BoneTransformOverrideUi>> = emptyMap(),
+    val retargetConfigs: List<RetargetConfigDef> = emptyList(),
+    val studioLoadingMessage: String = "",
+    val studioLastError: String = "",
 ) {
     val selectedEntity: SceneEntityUi?
         get() = entities.firstOrNull { it.id == selectedEntityId }

@@ -210,7 +210,12 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
                 if (keyCode == KeyEvent.KEYCODE_C) {
-                    viewModel.cycleVehicleCameraMode()
+                    val hasVehicle = state.entities.any { it.vehicleEnabled }
+                    if (hasVehicle) {
+                        viewModel.cycleVehicleCameraMode()
+                    } else {
+                        viewModel.cycleCharacterCameraMode()
+                    }
                     return true
                 }
             }
@@ -239,7 +244,8 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_C,
-            KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> true
+            KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
+            KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> true
             else -> false
         }
     }
@@ -251,8 +257,9 @@ class MainActivity : ComponentActivity() {
         val right = KeyEvent.KEYCODE_D in heldDrivingKeys || KeyEvent.KEYCODE_DPAD_RIGHT in heldDrivingKeys
         val space = KeyEvent.KEYCODE_SPACE in heldDrivingKeys
         val sprint = KeyEvent.KEYCODE_SHIFT_LEFT in heldDrivingKeys || KeyEvent.KEYCODE_SHIFT_RIGHT in heldDrivingKeys
+        val crouch = KeyEvent.KEYCODE_CTRL_LEFT in heldDrivingKeys || KeyEvent.KEYCODE_CTRL_RIGHT in heldDrivingKeys
         viewModel.setVehicleKeyboardInput(fwd, back, left, right, space)
-        viewModel.setCharacterKeyboardInput(fwd, back, left, right, sprint, space)
+        viewModel.setCharacterKeyboardInput(fwd, back, left, right, sprint, space, crouch)
     }
 
     override fun onDestroy() {

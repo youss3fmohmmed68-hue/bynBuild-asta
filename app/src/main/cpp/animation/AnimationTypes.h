@@ -23,7 +23,8 @@ enum class AnimStateId : i32 {
     Idle   = 0,
     Walk   = 1,
     Run    = 2,
-    Action = 3
+    Action = 3,
+    Crouch = 4
 };
 
 struct Quat {
@@ -243,6 +244,13 @@ struct AnimationClip {
     std::vector<AnimationEvent> events;
 };
 
+struct BonePoseOverride {
+    Vec3 posOffset{0.0f, 0.0f, 0.0f};
+    Vec3 rotOffsetDeg{0.0f, 0.0f, 0.0f};
+    Vec3 scaleMul{1.0f, 1.0f, 1.0f};
+    bool active = false;
+};
+
 struct AnimationComponent {
     bool enabled = false;
     u32 skeletonId = 0;
@@ -260,9 +268,21 @@ struct AnimationComponent {
     AnimStateId targetState = AnimStateId::Idle;
     f32 stateSpeedParam = 0.0f; // 0..10 m/s for Idle -> Walk -> Run blend space
     bool stateGroundedParam = true;
+    bool stateCrouchingParam = false;
     bool actionTrigger = false;
     f32 transitionProgress = 1.0f;
     f32 transitionDuration = 0.25f;
+
+    // Live State Machine Blueprint rules (driven by Animation Blueprint editor)
+    f32 smWalkThreshold = 0.45f;
+    f32 smRunThreshold = 4.2f;
+    bool smAllowJump = true;
+    bool smAllowCrouch = true;
+    AnimStateId smDefaultState = AnimStateId::Idle;
+
+    // Non-destructive Skeleton Editor state
+    i32 selectedBoneIndex = -1;
+    std::array<BonePoseOverride, kMaxSkinBones> boneOverrides{};
 
     // Phase D Vehicle-to-Animation link
     bool bindToVehicle = false;

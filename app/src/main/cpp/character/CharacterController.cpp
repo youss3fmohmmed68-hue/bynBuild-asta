@@ -20,16 +20,17 @@ inline Vec3 Lerp(const Vec3& a, const Vec3& b, f32 t) {
     };
 }
 
-void CharacterController::SetTouchInput(f32 moveX, f32 moveY, bool sprint, bool jump) {
+void CharacterController::SetTouchInput(f32 moveX, f32 moveY, bool sprint, bool jump, bool crouch) {
     m_touchInput.moveX = Clamp(moveX, -1.0f, 1.0f);
     m_touchInput.moveY = Clamp(moveY, -1.0f, 1.0f);
     m_touchInput.sprint = sprint;
+    m_touchInput.crouch = crouch;
     if (jump) {
         m_touchInput.jumpRequested = true;
     }
 }
 
-void CharacterController::SetKeyboardInput(bool forward, bool backward, bool left, bool right, bool sprint, bool jump) {
+void CharacterController::SetKeyboardInput(bool forward, bool backward, bool left, bool right, bool sprint, bool jump, bool crouch) {
     f32 x = 0.0f;
     f32 y = 0.0f;
     if (right) x += 1.0f;
@@ -39,6 +40,7 @@ void CharacterController::SetKeyboardInput(bool forward, bool backward, bool lef
     m_keyInput.moveX = x;
     m_keyInput.moveY = y;
     m_keyInput.sprint = sprint;
+    m_keyInput.crouch = crouch;
     if (jump) {
         m_keyInput.jumpRequested = true;
     }
@@ -47,6 +49,7 @@ void CharacterController::SetKeyboardInput(bool forward, bool backward, bool lef
 void CharacterController::ClearInput() {
     m_touchInput = {};
     m_keyInput = {};
+    m_accumulator = 0.0f;
     m_orbitYawOffsetDeg = 0.0f;
     m_orbitPitchOffsetDeg = 16.0f;
     m_followDistScale = 1.0f;
@@ -57,12 +60,12 @@ void CharacterController::AddCameraOrbitOffset(f32 deltaYawDeg, f32 deltaPitchDe
     m_orbitYawOffsetDeg += deltaYawDeg;
     while (m_orbitYawOffsetDeg > 180.0f) m_orbitYawOffsetDeg -= 360.0f;
     while (m_orbitYawOffsetDeg < -180.0f) m_orbitYawOffsetDeg += 360.0f;
-    m_orbitPitchOffsetDeg = Clamp(m_orbitPitchOffsetDeg + deltaPitchDeg, -18.0f, 65.0f);
+    m_orbitPitchOffsetDeg = Clamp(m_orbitPitchOffsetDeg + deltaPitchDeg, -25.0f, 70.0f);
 }
 
 void CharacterController::AdjustFollowDistance(f32 scaleFactor) {
     if (scaleFactor > 0.01f) {
-        m_followDistScale = Clamp(m_followDistScale / scaleFactor, 0.45f, 2.2f);
+        m_followDistScale = Clamp(m_followDistScale / scaleFactor, 0.4f, 2.4f);
     }
 }
 
@@ -92,13 +95,34 @@ void CharacterController::Step(
     f32 deltaTime,
     bool isPlaying
 ) {
-    const f32 dt = Clamp(deltaTime, 0.0f, 0.05f);
-    if (!isPlaying || dt <= 0.0f) {
+    if (!isPlaying) {
+        m_accumulator = 0.0f;
         RefreshStats(scene);
         return;
     }
 
-    // Step lightweight procedural MovementComponent on all enabled actors
+    const f32 clampedDt = Clamp(deltaTime, 0.0f, 0.1f);
+    m_accumulator += clampedDt;
+    i32 substeps = 0;
+    while (m_accumulator >= kFixedStep && substeps < kMaxSubsteps) {
+        StepFixedSubstep(scene, physicsWorld, terrain, kFixedStep);
+        m_accumulator -= kFixedStep;
+        ++substeps;
+    }
+    if (substeps == kMaxSubsteps && m_accumulator > kFixedStep) {
+        m_accumulator = 0.0f;
+    }
+
+    RefreshStats(scene);
+}
+
+void CharacterController::StepFixedSubstep(
+    Scene& scene,
+    PhysicsWorld& physicsWorld,
+    const TerrainSystem* terrain,
+    f32 dt
+) {
+    // Step lightweight procedural MovementComponent on all enabled non-character/non-vehicle actors
     for (Entity& e : scene.GetEntitiesMutable()) {
         if (!e.movement.enabled || e.character.enabled || e.vehicle.enabled) continue;
         e.movement.elapsedSec += dt;
@@ -131,89 +155,145 @@ void CharacterController::Step(
             }
         }
     }
+    if (!activeChar) return;
 
-    if (activeChar) {
-        CharacterComponent& ch = activeChar->character;
+    CharacterComponent& ch = activeChar->character;
 
-        f32 inX = m_touchInput.moveX + m_keyInput.moveX;
-        f32 inY = m_touchInput.moveY + m_keyInput.moveY;
-        const f32 magSq = inX * inX + inY * inY;
-        if (magSq > 1.0f) {
-            const f32 inv = 1.0f / std::sqrt(magSq);
-            inX *= inv;
-            inY *= inv;
+    // 1. Combine analog touch joystick & keyboard inputs
+    f32 inX = m_touchInput.moveX + m_keyInput.moveX;
+    f32 inY = m_touchInput.moveY + m_keyInput.moveY;
+    const f32 magSq = inX * inX + inY * inY;
+    if (magSq > 1.0f) {
+        const f32 inv = 1.0f / std::sqrt(magSq);
+        inX *= inv;
+        inY *= inv;
+    }
+
+    const bool wantCrouch = m_touchInput.crouch || m_keyInput.crouch;
+    bool canStand = true;
+    if (!wantCrouch && ch.isCrouching) {
+        // Check ceiling clearance before standing up from crouch
+        const Vec3 origin{
+            activeChar->transform.position.x,
+            activeChar->transform.position.y + ch.crouchHeight * 0.85f,
+            activeChar->transform.position.z
+        };
+        const f32 needed = std::max(0.1f, ch.capsuleHeight - ch.crouchHeight * 0.85f);
+        PhysicsRaycastHit ceilHit{};
+        if (physicsWorld.Raycast(scene, terrain, Ray{origin, {0.0f, 1.0f, 0.0f}}, needed, CollisionLayers::All, activeChar->id, ceilHit)) {
+            if (ceilHit.distance < needed) {
+                canStand = false;
+            }
         }
-        const bool sprint = m_touchInput.sprint || m_keyInput.sprint;
-        const bool jumpPressed = m_touchInput.jumpRequested || m_keyInput.jumpRequested;
-        m_touchInput.jumpRequested = false;
-        m_keyInput.jumpRequested = false;
+    }
+    ch.isCrouching = wantCrouch || (ch.isCrouching && !canStand);
 
-        const f32 yawRad = Radians(ch.cameraYawDeg + m_orbitYawOffsetDeg);
-        const Vec3 camFwd{std::sin(yawRad), 0.0f, std::cos(yawRad)};
-        const Vec3 camRight{camFwd.z, 0.0f, -camFwd.x};
-        const Vec3 wishDir = camFwd * inY - camRight * inX;
-        const f32 wishMag = std::min(1.0f, wishDir.Length());
+    const f32 targetCapH = ch.isCrouching
+        ? Clamp(ch.crouchHeight, 0.65f, ch.capsuleHeight)
+        : Clamp(ch.capsuleHeight, 0.9f, 3.0f);
+    if (ch.currentCapsuleHeight < 0.4f) ch.currentCapsuleHeight = targetCapH;
+    ch.currentCapsuleHeight = Lerp(ch.currentCapsuleHeight, targetCapH, Clamp(dt * 12.0f, 0.0f, 1.0f));
 
-        const f32 targetSpeed = (wishMag > 0.04f)
-            ? wishMag * ch.moveSpeed * (sprint ? ch.runMultiplier : 1.0f)
-            : 0.0f;
-        const f32 accelAlpha = Clamp(dt * 12.0f, 0.0f, 1.0f);
-        ch.currentSpeed = Lerp(ch.currentSpeed, targetSpeed, accelAlpha);
+    // Sprint is disabled while crouching
+    const bool sprint = (m_touchInput.sprint || m_keyInput.sprint) && !ch.isCrouching;
+    const bool jumpPressed = m_touchInput.jumpRequested || m_keyInput.jumpRequested;
+    m_touchInput.jumpRequested = false;
+    m_keyInput.jumpRequested = false;
 
-        if (wishMag > 0.04f) {
-            const Vec3 moveDir = wishDir.Normalized();
-            activeChar->transform.position.x += moveDir.x * ch.currentSpeed * dt;
-            activeChar->transform.position.z += moveDir.z * ch.currentSpeed * dt;
+    const f32 yawRad = Radians(ch.cameraYawDeg + m_orbitYawOffsetDeg);
+    const Vec3 camFwd{std::sin(yawRad), 0.0f, std::cos(yawRad)};
+    const Vec3 camRight{camFwd.z, 0.0f, -camFwd.x};
+    const Vec3 wishDir = camFwd * inY - camRight * inX;
+    const f32 wishMag = std::min(1.0f, wishDir.Length());
 
-            const f32 desiredYawDeg = std::atan2(moveDir.x, moveDir.z) * (180.0f / 3.14159265359f);
+    const f32 speedMult = ch.isCrouching
+        ? Clamp(ch.crouchSpeedMultiplier, 0.2f, 0.95f)
+        : (sprint ? Clamp(ch.runMultiplier, 1.0f, 3.5f) : 1.0f);
+    const f32 targetSpeed = (wishMag > 0.04f) ? wishMag * ch.moveSpeed * speedMult : 0.0f;
+    const f32 accelAlpha = Clamp(dt * (ch.isGrounded ? 12.0f : 5.0f), 0.0f, 1.0f);
+    ch.currentSpeed = Lerp(ch.currentSpeed, targetSpeed, accelAlpha);
+
+    // 2. Horizontal movement + facing rotation
+    if (wishMag > 0.04f) {
+        const Vec3 moveDir = wishDir.Normalized();
+        activeChar->transform.position.x += moveDir.x * ch.currentSpeed * dt;
+        activeChar->transform.position.z += moveDir.z * ch.currentSpeed * dt;
+
+        // In First-Person mode keep facing aligned with camera; in Third-Person align toward movement direction
+        if (ch.cameraMode == CharacterCameraMode::FirstPerson) {
+            activeChar->transform.rotationDeg.y = ch.cameraYawDeg + m_orbitYawOffsetDeg;
+        } else {
+            const f32 desiredYawDeg = std::atan2(moveDir.x, moveDir.z) * kRadToDeg;
             f32 diff = desiredYawDeg - activeChar->transform.rotationDeg.y;
             while (diff > 180.0f) diff -= 360.0f;
             while (diff < -180.0f) diff += 360.0f;
             activeChar->transform.rotationDeg.y += diff * Clamp(dt * 11.0f, 0.0f, 1.0f);
         }
-
-        const f32 groundY = SampleGroundHeight(scene, physicsWorld, terrain, *activeChar);
-        if (jumpPressed && ch.isGrounded) {
-            ch.verticalVelocity = ch.jumpVelocity;
-            ch.isGrounded = false;
-            if (activeChar->anim.enabled) {
-                activeChar->anim.actionTrigger = true;
-            }
-        }
-
-        ch.verticalVelocity -= 9.81f * std::max(0.2f, ch.gravityScale) * dt;
-        activeChar->transform.position.y += ch.verticalVelocity * dt;
-        if (activeChar->transform.position.y <= groundY) {
-            activeChar->transform.position.y = groundY;
-            ch.verticalVelocity = 0.0f;
-            ch.isGrounded = true;
-        } else if (activeChar->transform.position.y - groundY > 0.06f) {
-            ch.isGrounded = false;
-        }
-
-        // Sync skeletal animation state machine parameters directly from locomotion speed
-        if (activeChar->anim.enabled) {
-            activeChar->anim.useStateMachine = true;
-            activeChar->anim.playing = true;
-            activeChar->anim.stateSpeedParam = Clamp(ch.currentSpeed, 0.0f, 10.0f);
-        }
-
-        scene.MarkTransformDirty(activeChar->id);
+    } else if (ch.cameraMode == CharacterCameraMode::FirstPerson) {
+        activeChar->transform.rotationDeg.y = ch.cameraYawDeg + m_orbitYawOffsetDeg;
     }
 
-    RefreshStats(scene);
+    // 3. Horizontal capsule-vs-world collision resolution against solid Sphere/AABB/OBB obstacles
+    if (activeChar->physics.collisionEnabled) {
+        physicsWorld.ResolveCapsuleHorizontalCollision(
+            scene,
+            activeChar->id,
+            activeChar->transform.position,
+            ch.capsuleRadius,
+            ch.currentCapsuleHeight
+        );
+    }
+
+    // 4. Gravity, jump, and vertical ground detection
+    const f32 groundY = SampleGroundHeight(scene, physicsWorld, terrain, *activeChar);
+    if (jumpPressed && ch.isGrounded && !ch.isCrouching) {
+        ch.verticalVelocity = ch.jumpVelocity;
+        ch.isGrounded = false;
+        if (activeChar->anim.enabled) {
+            activeChar->anim.actionTrigger = true;
+        }
+    }
+
+    ch.verticalVelocity -= 9.81f * std::max(0.2f, ch.gravityScale) * dt;
+    activeChar->transform.position.y += ch.verticalVelocity * dt;
+    if (activeChar->transform.position.y <= groundY) {
+        activeChar->transform.position.y = groundY;
+        ch.verticalVelocity = 0.0f;
+        ch.isGrounded = true;
+    } else if (activeChar->transform.position.y - groundY > 0.06f) {
+        ch.isGrounded = false;
+    }
+
+    // 5. Sync skeletal animation state machine parameters (Idle/Walk/Run/Jump grounded awareness)
+    if (activeChar->anim.enabled) {
+        activeChar->anim.useStateMachine = true;
+        activeChar->anim.playing = true;
+        activeChar->anim.stateSpeedParam = Clamp(ch.currentSpeed, 0.0f, 12.0f);
+        activeChar->anim.stateGroundedParam = ch.isGrounded;
+        activeChar->anim.stateCrouchingParam = ch.isCrouching;
+    }
+
+    scene.MarkTransformDirty(activeChar->id);
 }
 
-bool CharacterController::UpdateFollowCamera(const Scene& scene, Camera& camera, f32 deltaTime) {
+bool CharacterController::UpdateFollowCamera(
+    const Scene& scene,
+    PhysicsWorld& physicsWorld,
+    const TerrainSystem* terrain,
+    Camera& camera,
+    f32 deltaTime
+) {
     const Entity* activeChar = nullptr;
     if (const Entity* sel = scene.GetSelectedEntity()) {
-        if (sel->character.enabled && sel->character.followCameraEnabled) {
+        if (sel->character.enabled && sel->character.followCameraEnabled &&
+            sel->character.cameraMode != CharacterCameraMode::Free) {
             activeChar = sel;
         }
     }
     if (!activeChar) {
         for (const Entity& e : scene.GetEntities()) {
-            if (e.character.enabled && e.character.followCameraEnabled) {
+            if (e.character.enabled && e.character.followCameraEnabled &&
+                e.character.cameraMode != CharacterCameraMode::Free) {
                 activeChar = &e;
                 break;
             }
@@ -221,27 +301,69 @@ bool CharacterController::UpdateFollowCamera(const Scene& scene, Camera& camera,
     }
     if (!activeChar) return false;
 
+    const CharacterComponent& ch = activeChar->character;
     const Vec3 charPos = scene.GetWorldMatrix(activeChar->id).GetTranslation();
-    const f32 yawRad = Radians(activeChar->character.cameraYawDeg + m_orbitYawOffsetDeg);
-    const f32 pitchRad = Radians(Clamp(m_orbitPitchOffsetDeg, -18.0f, 65.0f));
-    const f32 dist = Clamp(activeChar->character.followDistance * m_followDistScale, 2.0f, 12.0f);
+    const f32 yawRad = Radians(ch.cameraYawDeg + m_orbitYawOffsetDeg);
+    const f32 pitchRad = Radians(Clamp(m_orbitPitchOffsetDeg, -25.0f, 70.0f));
+    const f32 activeH = ch.currentCapsuleHeight > 0.4f ? ch.currentCapsuleHeight : ch.capsuleHeight;
+
+    if (ch.cameraMode == CharacterCameraMode::FirstPerson) {
+        // First-Person Eye Camera anchored inside head height
+        const Vec3 eye{charPos.x, charPos.y + activeH * 0.88f, charPos.z};
+        const f32 cosP = std::cos(pitchRad);
+        const Vec3 fwd{
+            std::sin(yawRad) * cosP,
+            -std::sin(pitchRad),
+            std::cos(yawRad) * cosP
+        };
+        const Vec3 target = eye + fwd * 6.0f;
+        m_smoothedCamEye = eye;
+        m_smoothedCamTarget = target;
+        m_cameraInitialized = true;
+        camera.SetDirectLookAt(eye, target);
+        return true;
+    }
+
+    // Third-Person Follow Camera with optional collision pullback
+    const f32 dist = Clamp(ch.followDistance * m_followDistScale, 1.5f, 14.0f);
     const f32 horiz = std::cos(pitchRad) * dist;
     const f32 vert = std::sin(pitchRad) * dist;
+    const f32 crouchRatio = ch.isCrouching ? 0.68f : 1.0f;
 
-    const Vec3 target{charPos.x, charPos.y + activeChar->character.followHeight * 0.72f, charPos.z};
-    const Vec3 eye{
+    const Vec3 target{charPos.x, charPos.y + ch.followHeight * 0.72f * crouchRatio, charPos.z};
+    Vec3 desiredEye{
         target.x - std::sin(yawRad) * horiz,
         target.y + vert,
         target.z - std::cos(yawRad) * horiz
     };
 
+    if (ch.cameraCollisionEnabled) {
+        Vec3 rayVec = desiredEye - target;
+        const f32 rayLen = rayVec.Length();
+        if (rayLen > 0.25f) {
+            const Vec3 rayDir = rayVec * (1.0f / rayLen);
+            PhysicsRaycastHit camHit{};
+            if (physicsWorld.Raycast(scene, terrain, Ray{target, rayDir}, rayLen, CollisionLayers::All, activeChar->id, camHit)) {
+                const f32 safeDist = std::max(0.7f, camHit.distance - 0.28f);
+                desiredEye = target + rayDir * safeDist;
+            }
+        }
+        // Prevent camera clipping below terrain surface
+        const f32 minGroundY = (terrain != nullptr && terrain->IsEnabled())
+            ? terrain->SampleHeight(desiredEye.x, desiredEye.z) + 0.35f
+            : 0.35f;
+        if (desiredEye.y < minGroundY) {
+            desiredEye.y = minGroundY;
+        }
+    }
+
     if (!m_cameraInitialized) {
-        m_smoothedCamEye = eye;
+        m_smoothedCamEye = desiredEye;
         m_smoothedCamTarget = target;
         m_cameraInitialized = true;
     } else {
-        const f32 alpha = Clamp(deltaTime * 10.0f, 0.0f, 1.0f);
-        m_smoothedCamEye = Lerp(m_smoothedCamEye, eye, alpha);
+        const f32 alpha = Clamp(deltaTime * 11.0f, 0.0f, 1.0f);
+        m_smoothedCamEye = Lerp(m_smoothedCamEye, desiredEye, alpha);
         m_smoothedCamTarget = Lerp(m_smoothedCamTarget, target, alpha);
     }
 
@@ -284,6 +406,8 @@ void CharacterController::RefreshStats(const Scene& scene) {
         m_stats.activeCharacterId = activeChar->id;
         m_stats.speed = activeChar->character.currentSpeed;
         m_stats.grounded = activeChar->character.isGrounded;
+        m_stats.crouching = activeChar->character.isCrouching;
+        m_stats.cameraMode = static_cast<i32>(activeChar->character.cameraMode);
     } else {
         m_stats.activeCharacterId = firstCharId;
     }
@@ -391,9 +515,17 @@ void CharacterController::BuildComponentDebugLines(
 
         if (e.character.enabled && scene.IsSelected(e.id)) {
             const f32 r = Clamp(e.character.capsuleRadius, 0.2f, 1.2f);
-            const f32 h = Clamp(e.character.capsuleHeight, 0.8f, 3.0f);
+            const f32 h = Clamp(
+                e.character.currentCapsuleHeight > 0.4f ? e.character.currentCapsuleHeight : e.character.capsuleHeight,
+                0.65f, 3.0f
+            );
             appendRing({pos.x, pos.y + r, pos.z}, r, charColor, 14);
             appendRing({pos.x, pos.y + h - r, pos.z}, r, charColor, 14);
+            // Vertical capsule struts
+            outLines.push_back({{pos.x + r, pos.y + r, pos.z}, {pos.x + r, pos.y + h - r, pos.z}, charColor});
+            outLines.push_back({{pos.x - r, pos.y + r, pos.z}, {pos.x - r, pos.y + h - r, pos.z}, charColor});
+            outLines.push_back({{pos.x, pos.y + r, pos.z + r}, {pos.x, pos.y + h - r, pos.z + r}, charColor});
+            outLines.push_back({{pos.x, pos.y + r, pos.z - r}, {pos.x, pos.y + h - r, pos.z - r}, charColor});
         }
     }
 }
@@ -406,6 +538,14 @@ bool CharacterController::RunCharacterSelfTests(std::string& outReport) {
         fl->transform.position = {0.0f, 0.0f, 0.0f};
         fl->physics.enabled = true;
         fl->physics.isStatic = true;
+    }
+
+    const u32 wallId = testScene.CreateEntity("TestWall", EntityType::Cube, 0);
+    if (Entity* wall = testScene.FindEntity(wallId)) {
+        wall->transform.position = {0.0f, 1.0f, 3.0f};
+        wall->transform.scale = {4.0f, 2.0f, 0.6f};
+        wall->physics.collisionEnabled = true;
+        wall->physics.isStatic = true;
     }
 
     const u32 charId = testScene.CreateSkinnedCharacterActor("TestHero", 0);
@@ -427,23 +567,45 @@ bool CharacterController::RunCharacterSelfTests(std::string& outReport) {
     terrain.SetEnabled(false);
 
     CharacterController ctrl;
-    ctrl.SetTouchInput(0.0f, 1.0f, true, true);
-    for (int i = 0; i < 30; ++i) {
+    // Test 1: Walk forward + sprint + jump + grounded animation sync
+    ctrl.SetTouchInput(0.0f, 1.0f, true, true, false);
+    for (int i = 0; i < 6; ++i) {
         testScene.UpdateWorldTransforms();
         ctrl.Step(testScene, phys, &terrain, 1.0f / 60.0f, true);
     }
+    const bool jumpAirborneSynced = !hero->character.isGrounded && !hero->anim.stateGroundedParam;
+
+    // Test 2: Run forward into wall to verify horizontal collision stop
+    ctrl.SetTouchInput(0.0f, 1.0f, true, false, false);
+    for (int i = 0; i < 90; ++i) {
+        testScene.UpdateWorldTransforms();
+        ctrl.Step(testScene, phys, &terrain, 1.0f / 60.0f, true);
+    }
+    const bool wallBlocked = hero->transform.position.z < 2.75f;
+
+    // Test 3: Crouch reduces capsule height and disables sprint
+    ctrl.SetTouchInput(0.0f, 1.0f, true, false, true);
+    for (int i = 0; i < 20; ++i) {
+        testScene.UpdateWorldTransforms();
+        ctrl.Step(testScene, phys, &terrain, 1.0f / 60.0f, true);
+    }
+    const bool crouchOk = hero->character.isCrouching && hero->character.currentCapsuleHeight < 1.3f;
 
     Camera cam;
-    const bool camUpdated = ctrl.UpdateFollowCamera(testScene, cam, 1.0f / 60.0f);
+    const bool thirdPersonOk = ctrl.UpdateFollowCamera(testScene, phys, &terrain, cam, 1.0f / 60.0f);
+    hero->character.cameraMode = CharacterCameraMode::FirstPerson;
+    const bool firstPersonOk = ctrl.UpdateFollowCamera(testScene, phys, &terrain, cam, 1.0f / 60.0f);
     const f32 movedDist = std::hypot(hero->transform.position.x, hero->transform.position.z);
-    const bool ok = movedDist > 0.25f && hero->character.currentSpeed > 1.0f && camUpdated && cam.HasDirectLookAt();
+    const bool ok = movedDist > 0.25f && jumpAirborneSynced && wallBlocked && crouchOk && thirdPersonOk && firstPersonOk && cam.HasDirectLookAt();
 
     std::ostringstream ss;
-    ss << "CharacterController Self-Test: " << (ok ? "PASS" : "FAIL")
-       << " | MovedDist=" << movedDist
-       << "m | Speed=" << hero->character.currentSpeed
-       << " m/s | Grounded=" << (hero->character.isGrounded ? 1 : 0)
-       << " | FollowCam=" << (camUpdated ? "YES" : "NO");
+    ss << "CharacterController 0.8 Self-Test: " << (ok ? "PASS" : "FAIL")
+       << " | Moved=" << movedDist << "m"
+       << " | JumpAnimSync=" << (jumpAirborneSynced ? "YES" : "NO")
+       << " | WallCol=" << (wallBlocked ? "PASS" : "FAIL")
+       << " | Crouch=" << (crouchOk ? "PASS" : "FAIL")
+       << " | 3P=" << (thirdPersonOk ? "YES" : "NO")
+       << " | 1P=" << (firstPersonOk ? "YES" : "NO");
     outReport = ss.str();
     return ok;
 }

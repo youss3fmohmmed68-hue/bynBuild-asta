@@ -48,6 +48,26 @@ public:
     bool RemoveObjectKeyframe(Scene& scene, u32 entityId, f32 timeSec);
     bool CreateCustomClipFromPayload(const std::string& pipeSerializedClip, u32& outClipId);
 
+    // ASTA 0.9 Skeleton Editor, State Machine Blueprint & Retargeting
+    void SetEntitySelectedBone(Scene& scene, u32 entityId, i32 boneIndex);
+    bool SetEntityBoneOverride(
+        Scene& scene, u32 entityId, i32 boneIndex,
+        const Vec3& posOffset, const Vec3& rotOffsetDeg, const Vec3& scaleMul
+    );
+    void ResetEntityBoneOverrides(Scene& scene, u32 entityId);
+    void SetEntityStateMachineConfig(
+        Scene& scene, u32 entityId,
+        f32 walkThresh, f32 runThresh, f32 transitionDur,
+        bool allowJump, bool allowCrouch, i32 defaultState
+    );
+    u32 RegisterSkeletonFromPayload(const std::string& name, const std::string& pipePayload, AssetManager* assetManager = nullptr);
+    std::string RetargetAnimationClip(
+        u32 srcSkeletonId, u32 dstSkeletonId, u32 srcClipId,
+        const std::string& newClipName, const std::string& boneMapPayload,
+        u32& outClipId
+    );
+    std::string GetSkeletonsListString() const;
+
     // Viewport Debug Visualization (Skeleton Hierarchy + Joint Crosses + Keyframe Motion Paths)
     void BuildDebugLines(const Scene& scene, std::vector<PhysicsDebugLine>& outLines) const;
 

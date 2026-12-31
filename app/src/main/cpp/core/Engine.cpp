@@ -124,7 +124,7 @@ void Engine::OnDrawFrame() {
             : 0u;
         if (camVehId != 0) {
             m_vehicleCamera.Update(dt, m_scene, camVehId, m_camera);
-        } else if (!m_characterController.UpdateFollowCamera(m_scene, m_camera, dt)) {
+        } else if (!m_characterController.UpdateFollowCamera(m_scene, m_physicsWorld, &m_terrain, m_camera, dt)) {
             if (!m_characterController.UpdatePreviewCamera(m_scene, m_camera)) {
                 m_camera.ClearDirectLookAt();
             }
@@ -192,6 +192,8 @@ void Engine::OnDrawFrame() {
     stats.activeCharGrounded = cStats.grounded;
     stats.cameraComponentCount = cStats.cameraComponentCount;
     stats.audioComponentCount = cStats.audioComponentCount;
+    stats.activeCharCrouching = cStats.crouching;
+    stats.activeCharCameraMode = cStats.cameraMode;
 
     const EngineState currentState = m_state.load(std::memory_order_acquire);
     const Entity* selected = m_scene.GetSelectedEntity();
@@ -708,6 +710,50 @@ void Engine::SetEntityCharacterComponent(u32 id, bool enabled, f32 moveSpeed, f3
     }
 }
 
+void Engine::SetEntityCharacterSettings(
+    u32 id,
+    bool enabled,
+    f32 moveSpeed,
+    f32 runMult,
+    f32 crouchSpeedMult,
+    f32 jumpVel,
+    f32 capsuleRadius,
+    f32 capsuleHeight,
+    f32 crouchHeight,
+    f32 gravityScale,
+    i32 cameraMode,
+    bool cameraCollision,
+    f32 followDistance,
+    f32 followHeight
+) {
+    if (Entity* e = m_scene.FindEntity(id)) {
+        e->character.enabled = enabled;
+        e->character.moveSpeed = Clamp(moveSpeed, 0.5f, 16.0f);
+        e->character.runMultiplier = Clamp(runMult, 1.0f, 3.5f);
+        e->character.crouchSpeedMultiplier = Clamp(crouchSpeedMult, 0.2f, 0.95f);
+        e->character.jumpVelocity = Clamp(jumpVel, 1.0f, 18.0f);
+        e->character.capsuleRadius = Clamp(capsuleRadius, 0.15f, 1.2f);
+        e->character.capsuleHeight = Clamp(capsuleHeight, 0.9f, 3.0f);
+        e->character.crouchHeight = Clamp(crouchHeight, 0.65f, e->character.capsuleHeight);
+        if (!e->character.isCrouching) {
+            e->character.currentCapsuleHeight = e->character.capsuleHeight;
+        }
+        e->character.gravityScale = Clamp(gravityScale, 0.2f, 3.5f);
+        const i32 clampedMode = std::clamp(cameraMode, 0, 2);
+        e->character.cameraMode = static_cast<CharacterCameraMode>(clampedMode);
+        e->character.followCameraEnabled = (e->character.cameraMode != CharacterCameraMode::Free);
+        e->character.cameraCollisionEnabled = cameraCollision;
+        e->character.followDistance = Clamp(followDistance, 1.8f, 12.0f);
+        e->character.followHeight = Clamp(followHeight, 0.8f, 3.2f);
+        if (enabled) {
+            e->anim.enabled = true;
+            if (e->anim.skeletonId == 0) e->anim.skeletonId = 1;
+            e->anim.useStateMachine = true;
+            e->anim.playing = true;
+        }
+    }
+}
+
 void Engine::SetEntityMovementComponent(u32 id, bool enabled, f32 linearSpeed, const Vec3& axis, f32 patrolAmp, const Vec3& rotDegPerSec) {
     if (Entity* e = m_scene.FindEntity(id)) {
         e->movement.enabled = enabled;
@@ -725,12 +771,12 @@ u32 Engine::CreatePlayableCharacter(const std::string& name, u32 parentId) {
     return id;
 }
 
-void Engine::SetCharacterTouchInput(f32 moveX, f32 moveY, bool sprint, bool jump) {
-    m_characterController.SetTouchInput(moveX, moveY, sprint, jump);
+void Engine::SetCharacterTouchInput(f32 moveX, f32 moveY, bool sprint, bool jump, bool crouch) {
+    m_characterController.SetTouchInput(moveX, moveY, sprint, jump, crouch);
 }
 
-void Engine::SetCharacterKeyboardInput(bool forward, bool backward, bool left, bool right, bool sprint, bool jump) {
-    m_characterController.SetKeyboardInput(forward, backward, left, right, sprint, jump);
+void Engine::SetCharacterKeyboardInput(bool forward, bool backward, bool left, bool right, bool sprint, bool jump, bool crouch) {
+    m_characterController.SetKeyboardInput(forward, backward, left, right, sprint, jump, crouch);
 }
 
 std::string Engine::RunCharacterSelfTests() {
@@ -1065,6 +1111,48 @@ std::string Engine::GetAnimEventsString() const {
     return m_animationSystem.GetRecentEventsString();
 }
 
+void Engine::SetEntitySelectedBone(u32 id, i32 boneIndex) {
+    m_animationSystem.SetEntitySelectedBone(m_scene, id, boneIndex);
+}
+
+bool Engine::SetEntityBoneOverride(
+    u32 id, i32 boneIndex,
+    const Vec3& posOffset, const Vec3& rotOffsetDeg, const Vec3& scaleMul
+) {
+    return m_animationSystem.SetEntityBoneOverride(m_scene, id, boneIndex, posOffset, rotOffsetDeg, scaleMul);
+}
+
+void Engine::ResetEntityBoneOverrides(u32 id) {
+    m_animationSystem.ResetEntityBoneOverrides(m_scene, id);
+}
+
+void Engine::SetEntityAnimStateMachineConfig(
+    u32 id, f32 walkThresh, f32 runThresh, f32 transitionDur,
+    bool allowJump, bool allowCrouch, i32 defaultState
+) {
+    m_animationSystem.SetEntityStateMachineConfig(
+        m_scene, id, walkThresh, runThresh, transitionDur, allowJump, allowCrouch, defaultState
+    );
+}
+
+u32 Engine::RegisterSkeletonFromPayload(const std::string& name, const std::string& pipePayload) {
+    return m_animationSystem.RegisterSkeletonFromPayload(name, pipePayload, &m_renderer.GetAssetManagerMutable());
+}
+
+std::string Engine::RetargetAnimationClip(
+    u32 srcSkeletonId, u32 dstSkeletonId, u32 srcClipId,
+    const std::string& newClipName, const std::string& boneMapPayload
+) {
+    u32 outClipId = 0;
+    return m_animationSystem.RetargetAnimationClip(
+        srcSkeletonId, dstSkeletonId, srcClipId, newClipName, boneMapPayload, outClipId
+    );
+}
+
+std::string Engine::GetSkeletonsListString() const {
+    return m_animationSystem.GetSkeletonsListString();
+}
+
 u32 Engine::CreateMaterial(const std::string& name, const Vec3& baseColor, f32 metallic, f32 roughness) {
     return m_materials.CreateMaterial(name, baseColor, metallic, roughness);
 }
@@ -1262,7 +1350,17 @@ std::string Engine::GetSceneStateString() const {
            << (e.movement.enabled ? 1 : 0) << '|'
            << e.movement.linearSpeed << '|'
            << e.movement.rotateSpeedDegPerSec.y << '|'
-           << (e.locked ? 1 : 0) << '\n';
+           << (e.locked ? 1 : 0) << '|'
+           << e.character.crouchSpeedMultiplier << '|'
+           << e.character.crouchHeight << '|'
+           << static_cast<i32>(e.character.cameraMode) << '|'
+           << (e.character.cameraCollisionEnabled ? 1 : 0) << '|'
+           << e.character.capsuleRadius << '|'
+           << e.character.capsuleHeight << '|'
+           << e.character.gravityScale << '|'
+           << e.character.followDistance << '|'
+           << e.character.followHeight << '|'
+           << (e.character.isCrouching ? 1 : 0) << '\n';
     }
     return ss.str();
 }

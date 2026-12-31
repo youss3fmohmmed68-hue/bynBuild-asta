@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.engine.AstaGLTextureView
+import com.example.engine.CharacterStudioMode
 import com.example.engine.EditorDialogType
 import com.example.engine.EditorUiState
 import com.example.ui.EditorViewModel
@@ -134,13 +135,16 @@ fun AstaEditorScreen(
                     .fillMaxSize()
                     .background(ObsidianBg)
             ) {
+                val inStudio = uiState.characterStudioMode != CharacterStudioMode.NONE
                 Column(modifier = Modifier.fillMaxSize()) {
                 // ==================== TOP 3-TIER UE5 CHROME ====================
-                TopToolbar(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    onImportFile = onImportFile,
-                )
+                if (!inStudio) {
+                    TopToolbar(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        onImportFile = onImportFile,
+                    )
+                }
 
                 // ==================== MAIN DOCKED DESKTOP WORKSPACE ====================
                 Row(
@@ -149,7 +153,7 @@ fun AstaEditorScreen(
                         .weight(1f)
                 ) {
                     // Optional Left Place Actors Panel
-                    if (uiState.showPlaceActorsPanel && !uiState.isViewportMaximized) {
+                    if (!inStudio && uiState.showPlaceActorsPanel && !uiState.isViewportMaximized) {
                         PlaceActorsPanel(
                             uiState = uiState,
                             viewModel = viewModel,
@@ -161,21 +165,23 @@ fun AstaEditorScreen(
                     // Center Column: ViewportHeaderBar + GL Surface + Bottom Dock
                     Column(
                         modifier = Modifier
-                            .weight(centerWeight)
+                            .weight(if (inStudio) 1f else centerWeight)
                             .fillMaxHeight()
                     ) {
                         // Top Viewport area
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(viewportWeight)
+                                .weight(if (inStudio) 1f else viewportWeight)
                                 .background(ObsidianBg)
                         ) {
                             // Exact UE5 Viewport Toolbar docked ABOVE the GL surface
-                            ViewportHeaderBar(
-                                uiState = uiState,
-                                viewModel = viewModel,
-                            )
+                            if (!inStudio) {
+                                ViewportHeaderBar(
+                                    uiState = uiState,
+                                    viewModel = viewModel,
+                                )
+                            }
 
                             // GLES 3.0 3D Scene Surface
                             Box(
@@ -206,14 +212,16 @@ fun AstaEditorScreen(
                                         }
 
                                         // Minimal clean UE5 Z/Y/X corner triad + optional FPS + play driving HUD
-                                        ViewportOverlay(
-                                            uiState = uiState,
-                                            viewModel = viewModel,
-                                        )
+                                        if (!inStudio) {
+                                            ViewportOverlay(
+                                                uiState = uiState,
+                                                viewModel = viewModel,
+                                            )
+                                        }
                                     }
                                 }
 
-                                if (uiState.isGamePreviewMode) {
+                                if (uiState.isGamePreviewMode && !inStudio) {
                                     val prof = uiState.gameResolution
                                     val targetAspect = prof.width.toFloat() / prof.height.toFloat()
                                     Column(
@@ -254,7 +262,7 @@ fun AstaEditorScreen(
                         }
 
                         // Draggable Bottom Dock (Content Browser / Sequencer / Skeleton / Materials / Blueprints / Output Log / Console)
-                        if (uiState.showBottomPanel && !uiState.isViewportMaximized) {
+                        if (!inStudio && uiState.showBottomPanel && !uiState.isViewportMaximized) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -280,7 +288,7 @@ fun AstaEditorScreen(
                     }
 
                     // Right Column: Outliner + Details / World Settings / Material
-                    if (uiState.showRightPanel && !uiState.isViewportMaximized) {
+                    if (!inStudio && uiState.showRightPanel && !uiState.isViewportMaximized) {
                         Box(
                             modifier = Modifier
                                 .width(3.dp)
@@ -304,10 +312,21 @@ fun AstaEditorScreen(
                 }
 
                 // ==================== EXACT UE5 BOTTOM STATUS BAR ====================
-                UeBottomStatusBar(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                )
+                if (!inStudio) {
+                    UeBottomStatusBar(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                    )
+                }
+                }
+
+                if (inStudio) {
+                    CharacterStudioOverlay(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        onImportFile = onImportFile,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
 
                 EditorMenuOverlay(controller = menuController)

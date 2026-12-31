@@ -275,6 +275,20 @@ void AnimationSystem::EvaluateEntity(
             }
 
             if (!m_poseBlended.empty()) {
+                // Non-destructive Skeleton Editor bone pose overrides
+                const size_t overrideCount = std::min(m_poseBlended.size(), entity.anim.boneOverrides.size());
+                for (size_t bi = 0; bi < overrideCount; ++bi) {
+                    const BonePoseOverride& ov = entity.anim.boneOverrides[bi];
+                    if (!ov.active) continue;
+                    m_poseBlended[bi].position = m_poseBlended[bi].position + ov.posOffset;
+                    const Quat qOff = Quat::FromEulerDeg(ov.rotOffsetDeg);
+                    m_poseBlended[bi].rotation = (m_poseBlended[bi].rotation * qOff).Normalized();
+                    m_poseBlended[bi].scale = {
+                        Clamp(m_poseBlended[bi].scale.x * ov.scaleMul.x, 0.05f, 10.0f),
+                        Clamp(m_poseBlended[bi].scale.y * ov.scaleMul.y, 0.05f, 10.0f),
+                        Clamp(m_poseBlended[bi].scale.z * ov.scaleMul.z, 0.05f, 10.0f)
+                    };
+                }
                 AnimationCore::ComputeSkinMatrices(
                     *skel,
                     m_poseBlended,
@@ -613,17 +627,21 @@ void AnimationSystem::BuildDebugLines(const Scene& scene, std::vector<PhysicsDeb
                     const Mat4 boneWorld = entityWorld * e.anim.globalBoneMatrices[i];
                     const Vec3 pos = boneWorld.GetTranslation();
 
-                    // Joint cross marker
-                    const f32 r = 0.045f;
-                    outLines.push_back({{pos.x - r, pos.y, pos.z}, {pos.x + r, pos.y, pos.z}, jointColor});
-                    outLines.push_back({{pos.x, pos.y - r, pos.z}, {pos.x, pos.y + r, pos.z}, jointColor});
-                    outLines.push_back({{pos.x, pos.y, pos.z - r}, {pos.x, pos.y, pos.z + r}, jointColor});
+                    const bool isSelected = (static_cast<i32>(i) == e.anim.selectedBoneIndex);
+                    const Vec4 jc = isSelected ? Vec4{1.0f, 0.25f, 0.20f, 1.0f} : jointColor;
+                    const Vec4 bc = isSelected ? Vec4{1.0f, 0.85f, 0.15f, 1.0f} : boneColor;
+
+                    // Joint cross marker (enlarged when selected in Skeleton Editor)
+                    const f32 r = isSelected ? 0.095f : 0.045f;
+                    outLines.push_back({{pos.x - r, pos.y, pos.z}, {pos.x + r, pos.y, pos.z}, jc});
+                    outLines.push_back({{pos.x, pos.y - r, pos.z}, {pos.x, pos.y + r, pos.z}, jc});
+                    outLines.push_back({{pos.x, pos.y, pos.z - r}, {pos.x, pos.y, pos.z + r}, jc});
 
                     const i32 p = skel->bones[i].parentIndex;
                     if (p >= 0 && static_cast<size_t>(p) < n) {
                         const Mat4 parentWorld = entityWorld * e.anim.globalBoneMatrices[static_cast<size_t>(p)];
                         const Vec3 parentPos = parentWorld.GetTranslation();
-                        outLines.push_back({parentPos, pos, boneColor});
+                        outLines.push_back({parentPos, pos, bc});
                     }
                 }
             }
@@ -815,6 +833,179 @@ bool AnimationSystem::RunAnimationSelfTests(std::string& outReport) {
     ss << "Summary: " << (allPassed ? "ALL 7 ANIMATION TESTS PASSED" : "SOME TESTS FAILED") << "\n";
     outReport = ss.str();
     return allPassed;
+}
+
+void AnimationSystem::SetEntitySelectedBone(Scene& scene, u32 entityId, i32 boneIndex) {
+    Entity* e = scene.FindEntity(entityId);
+    if (!e) return;
+    if (boneIndex < -1 || boneIndex >= static_cast<i32>(kMaxSkinBones)) return;
+    e->anim.selectedBoneIndex = boneIndex;
+}
+
+bool AnimationSystem::SetEntityBoneOverride(
+    Scene& scene, u32 entityId, i32 boneIndex,
+    const Vec3& posOffset, const Vec3& rotOffsetDeg, const Vec3& scaleMul
+) {
+    Entity* e = scene.FindEntity(entityId);
+    if (!e || boneIndex < 0 || boneIndex >= static_cast<i32>(kMaxSkinBones)) return false;
+    BonePoseOverride& ov = e->anim.boneOverrides[static_cast<size_t>(boneIndex)];
+    ov.posOffset = posOffset;
+    ov.rotOffsetDeg = rotOffsetDeg;
+    ov.scaleMul = {
+        Clamp(scaleMul.x, 0.05f, 10.0f),
+        Clamp(scaleMul.y, 0.05f, 10.0f),
+        Clamp(scaleMul.z, 0.05f, 10.0f)
+    };
+    ov.active = (std::fabs(posOffset.x) > 1e-4f || std::fabs(posOffset.y) > 1e-4f || std::fabs(posOffset.z) > 1e-4f ||
+                 std::fabs(rotOffsetDeg.x) > 1e-3f || std::fabs(rotOffsetDeg.y) > 1e-3f || std::fabs(rotOffsetDeg.z) > 1e-3f ||
+                 std::fabs(ov.scaleMul.x - 1.0f) > 1e-3f || std::fabs(ov.scaleMul.y - 1.0f) > 1e-3f || std::fabs(ov.scaleMul.z - 1.0f) > 1e-3f);
+    e->anim.selectedBoneIndex = boneIndex;
+    return true;
+}
+
+void AnimationSystem::ResetEntityBoneOverrides(Scene& scene, u32 entityId) {
+    Entity* e = scene.FindEntity(entityId);
+    if (!e) return;
+    for (BonePoseOverride& ov : e->anim.boneOverrides) {
+        ov = BonePoseOverride{};
+    }
+}
+
+void AnimationSystem::SetEntityStateMachineConfig(
+    Scene& scene, u32 entityId,
+    f32 walkThresh, f32 runThresh, f32 transitionDur,
+    bool allowJump, bool allowCrouch, i32 defaultState
+) {
+    Entity* e = scene.FindEntity(entityId);
+    if (!e) return;
+    e->anim.smWalkThreshold = Clamp(walkThresh, 0.1f, 8.0f);
+    e->anim.smRunThreshold = Clamp(std::max(runThresh, e->anim.smWalkThreshold + 0.5f), 0.8f, 15.0f);
+    e->anim.transitionDuration = Clamp(transitionDur, 0.05f, 2.0f);
+    e->anim.smAllowJump = allowJump;
+    e->anim.smAllowCrouch = allowCrouch;
+    switch (defaultState) {
+        case 1: e->anim.smDefaultState = AnimStateId::Walk; break;
+        case 2: e->anim.smDefaultState = AnimStateId::Run; break;
+        case 3: e->anim.smDefaultState = AnimStateId::Action; break;
+        case 4: e->anim.smDefaultState = AnimStateId::Crouch; break;
+        default: e->anim.smDefaultState = AnimStateId::Idle; break;
+    }
+}
+
+u32 AnimationSystem::RegisterSkeletonFromPayload(const std::string& name, const std::string& pipePayload, AssetManager* assetManager) {
+    // Format per line/semicolon: boneName,parentIdx,px,py,pz,rx,ry,rz,sx,sy,sz
+    Skeleton skel;
+    skel.name = name.empty() ? "Imported_Skeleton" : SanitizeAnimPipe(name);
+
+    std::stringstream ss(pipePayload);
+    std::string tok;
+    while (std::getline(ss, tok, ';')) {
+        if (tok.empty()) continue;
+        std::vector<std::string> fields;
+        std::stringstream fs(tok);
+        std::string f;
+        while (std::getline(fs, f, ',')) {
+            fields.push_back(f);
+        }
+        if (fields.size() >= 11 && skel.bones.size() < kMaxSkinBones) {
+            Bone b;
+            b.name = fields[0].empty() ? ("Bone_" + std::to_string(skel.bones.size())) : fields[0];
+            b.parentIndex = std::atoi(fields[1].c_str());
+            if (b.parentIndex >= static_cast<i32>(skel.bones.size())) b.parentIndex = -1;
+            b.bindPosition = {
+                std::strtof(fields[2].c_str(), nullptr),
+                std::strtof(fields[3].c_str(), nullptr),
+                std::strtof(fields[4].c_str(), nullptr)
+            };
+            b.bindRotationDeg = {
+                std::strtof(fields[5].c_str(), nullptr),
+                std::strtof(fields[6].c_str(), nullptr),
+                std::strtof(fields[7].c_str(), nullptr)
+            };
+            b.bindScale = {
+                std::max(0.01f, std::strtof(fields[8].c_str(), nullptr)),
+                std::max(0.01f, std::strtof(fields[9].c_str(), nullptr)),
+                std::max(0.01f, std::strtof(fields[10].c_str(), nullptr))
+            };
+            skel.bones.push_back(std::move(b));
+        }
+    }
+    if (skel.bones.empty()) return 0;
+    return RegisterSkeleton(std::move(skel), assetManager);
+}
+
+std::string AnimationSystem::RetargetAnimationClip(
+    u32 srcSkeletonId, u32 dstSkeletonId, u32 srcClipId,
+    const std::string& newClipName, const std::string& boneMapPayload,
+    u32& outClipId
+) {
+    outClipId = 0;
+    const Skeleton* srcSkel = FindSkeleton(srcSkeletonId);
+    const Skeleton* dstSkel = FindSkeleton(dstSkeletonId);
+    const AnimationClip* srcClip = FindClip(srcClipId);
+    if (!srcSkel || !dstSkel || !srcClip) {
+        return "ERROR: Missing source skeleton, target skeleton, or clip.";
+    }
+    if (srcClip->boneChannels.empty()) {
+        return "ERROR: Selected clip has no skeletal bone channels to retarget.";
+    }
+
+    // Parse explicit mapping "srcBone=dstBone;..."
+    std::unordered_map<std::string, std::string> mapLookup;
+    std::stringstream ms(boneMapPayload);
+    std::string pairTok;
+    while (std::getline(ms, pairTok, ';')) {
+        const size_t eq = pairTok.find('=');
+        if (eq != std::string::npos && eq > 0 && eq + 1 < pairTok.size()) {
+            mapLookup[pairTok.substr(0, eq)] = pairTok.substr(eq + 1);
+        }
+    }
+
+    AnimationClip dstClip;
+    dstClip.name = newClipName.empty() ? (srcClip->name + "_Retargeted") : SanitizeAnimPipe(newClipName);
+    dstClip.durationSec = srcClip->durationSec;
+    dstClip.loop = srcClip->loop;
+    dstClip.isObjectClip = false;
+    dstClip.events = srcClip->events;
+
+    u32 mappedCount = 0;
+    u32 missingCount = 0;
+    for (const BoneChannel& ch : srcClip->boneChannels) {
+        std::string targetName = ch.boneName;
+        auto it = mapLookup.find(ch.boneName);
+        if (it != mapLookup.end()) {
+            targetName = it->second;
+        }
+        const i32 dstIdx = dstSkel->FindBone(targetName);
+        if (dstIdx >= 0) {
+            BoneChannel mappedCh = ch;
+            mappedCh.boneName = targetName;
+            mappedCh.boneIndexHint = dstIdx;
+            dstClip.boneChannels.push_back(std::move(mappedCh));
+            ++mappedCount;
+        } else {
+            ++missingCount;
+        }
+    }
+    if (mappedCount == 0) {
+        return "ERROR: Zero compatible bones found between '" + srcSkel->name + "' and '" + dstSkel->name + "'.";
+    }
+    outClipId = RegisterClip(std::move(dstClip), nullptr);
+    std::ostringstream ss;
+    ss << "OK: Retargeted clip id=" << outClipId
+       << " mapped=" << mappedCount
+       << " missing=" << missingCount;
+    return ss.str();
+}
+
+std::string AnimationSystem::GetSkeletonsListString() const {
+    std::ostringstream ss;
+    for (size_t i = 0; i < m_skeletons.size(); ++i) {
+        if (i > 0) ss << ';';
+        const Skeleton& s = m_skeletons[i];
+        ss << s.id << '|' << SanitizeAnimPipe(s.name) << '|' << s.bones.size();
+    }
+    return ss.str();
 }
 
 } // namespace asta

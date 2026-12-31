@@ -83,6 +83,15 @@ public:
         PhysicsRaycastHit& outHit
     );
 
+    // Pushes a vertical character capsule horizontally out of solid Sphere/AABB/OBB colliders.
+    bool ResolveCapsuleHorizontalCollision(
+        const Scene& scene,
+        u32 ignoreEntityId,
+        Vec3& ioFootPosition,
+        f32 radius,
+        f32 height
+    ) const;
+
     // Debug wireframe lines for colliders, contact points/normals, and last raycast hit.
     void BuildDebugLines(
         const Scene& scene,

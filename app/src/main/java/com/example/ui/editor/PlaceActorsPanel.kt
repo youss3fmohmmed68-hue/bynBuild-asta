@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.CharacterStudioMode
 import com.example.engine.EditorUiState
 import com.example.engine.EntityType
 import com.example.ui.EditorViewModel
@@ -66,7 +67,7 @@ fun PlaceActorsPanel(
     modifier: Modifier = Modifier,
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    val categories = listOf("Basic", "Lights", "Shapes", "Visual")
+    val categories = listOf("Basic", "Lights", "Shapes", "Visual", "Character")
 
     val allItems = listOf(
         PlaceItemDef("Empty Actor", EntityType.GROUP, "Basic"),
@@ -85,7 +86,10 @@ fun PlaceActorsPanel(
         PlaceItemDef("Sky Atmosphere", EntityType.SKY_ATMOSPHERE, "Visual"),
         PlaceItemDef("Volumetric Cloud", EntityType.VOLUMETRIC_CLOUD, "Visual"),
         PlaceItemDef("Height Fog", EntityType.EXPONENTIAL_HEIGHT_FOG, "Visual"),
-        PlaceItemDef("Character", EntityType.SKINNED_MESH, "Visual"),
+        PlaceItemDef("Character", EntityType.SKINNED_MESH, "Character"),
+        PlaceItemDef("Skeletal Mesh", EntityType.SKINNED_MESH, "Character"),
+        PlaceItemDef("Skeleton", EntityType.GROUP, "Character"),
+        PlaceItemDef("Anim Blueprint", EntityType.GROUP, "Character"),
     )
 
     val filtered = allItems.filter {
@@ -192,8 +196,19 @@ fun PlaceActorsPanel(
                         .background(SurfaceChip)
                         .border(1.dp, BorderSubtle, RoundedCornerShape(2.dp))
                         .clickable {
-                            if (item.type == EntityType.SKINNED_MESH) viewModel.createSkinnedCharacter()
-                            else viewModel.createEntity(item.type)
+                            when (item.name) {
+                                "Character" -> viewModel.createPlayableCharacter()
+                                "Skeletal Mesh" -> viewModel.createSkinnedCharacter()
+                                "Skeleton" -> {
+                                    viewModel.createNewSkeletonAsset("Skel_Custom_${uiState.skeletonAssets.size + 1}")
+                                    viewModel.openCharacterStudio(CharacterStudioMode.SKELETON_EDITOR)
+                                }
+                                "Anim Blueprint" -> {
+                                    viewModel.createAnimBlueprint("ABP_Custom_${uiState.animBlueprints.size + 1}")
+                                    viewModel.openCharacterStudio(CharacterStudioMode.ANIMATION_BLUEPRINT)
+                                }
+                                else -> viewModel.createEntity(item.type)
+                            }
                         }
                         .padding(horizontal = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,

@@ -52,6 +52,7 @@ class GltfImporter(private val repository: ContentBrowserRepository) {
         val position: Vec3Data,
         val rotationDeg: Vec3Data,
         val scale: Vec3Data,
+        val hasInverseBindMatrix: Boolean = false,
     )
 
     data class DecodedAnimation(
@@ -69,6 +70,9 @@ class GltfImporter(private val repository: ContentBrowserRepository) {
         val isCharacter: Boolean,
         val totalVertices: Int,
         val totalTriangles: Int,
+        val hasInverseBindMatrices: Boolean = false,
+        val meshParts: List<String> = emptyList(),
+        val warnings: List<String> = emptyList(),
     )
 
     data class ImportResult(
@@ -86,6 +90,10 @@ class GltfImporter(private val repository: ContentBrowserRepository) {
         val textureFile: File? = null,
         val savedFiles: List<String> = emptyList(),
         val errorMessage: String? = null,
+        val skeletonAsset: SkeletonAssetDef? = null,
+        val meshParts: List<String> = emptyList(),
+        val hasInverseBindMatrices: Boolean = false,
+        val warnings: List<String> = emptyList(),
     )
 
     /**
@@ -326,15 +334,37 @@ class GltfImporter(private val repository: ContentBrowserRepository) {
             )
         }
 
-        // ==================== 2. Skeleton Hierarchy ====================
+        // ==================== 2. Skeleton Hierarchy & Inverse Bind Matrices ====================
         val nodesArr = root.optJSONArray("nodes") ?: JSONArray()
         val skinsArr = root.optJSONArray("skins") ?: JSONArray()
         val decodedBones = mutableListOf<DecodedBone>()
         val jointNodeIndices = mutableSetOf<Int>()
+        val warnings = mutableListOf<String>()
+        var hasInverseBindMatrices = false
+
+        fun quatToEulerDeg(qx: Float, qy: Float, qz: Float, qw: Float): Vec3Data {
+            val sinr = 2f * (qw * qx + qy * qz)
+            val cosr = 1f - 2f * (qx * qx + qy * qy)
+            val roll = kotlin.math.atan2(sinr, cosr)
+            val sinp = (2f * (qw * qy - qz * qx)).coerceIn(-1f, 1f)
+            val pitch = kotlin.math.asin(sinp)
+            val siny = 2f * (qw * qz + qx * qy)
+            val cosy = 1f - 2f * (qy * qy + qz * qz)
+            val yaw = kotlin.math.atan2(siny, cosy)
+            val radToDeg = 57.29578f
+            return Vec3Data(roll * radToDeg, pitch * radToDeg, yaw * radToDeg)
+        }
 
         if (skinsArr.length() > 0) {
             val skin = skinsArr.getJSONObject(0)
             val jointsArr = skin.optJSONArray("joints") ?: JSONArray()
+            val ibmAccIdx = skin.optInt("inverseBindMatrices", -1)
+            val ibmFloats = if (ibmAccIdx >= 0) readAccessorFloats(ibmAccIdx) else FloatArray(0)
+            val ibmCount = ibmFloats.size / 16
+            hasInverseBindMatrices = ibmCount >= jointsArr.length() && jointsArr.length() > 0
+            if (ibmAccIdx >= 0 && !hasInverseBindMatrices) {
+                warnings.add("Skin inverseBindMatrices accessor count ($ibmCount) does not match joint count (${jointsArr.length()}).")
+            }
             for (j in 0 until jointsArr.length()) {
                 jointNodeIndices.add(jointsArr.getInt(j))
             }
@@ -350,6 +380,15 @@ class GltfImporter(private val repository: ContentBrowserRepository) {
 
                     val pos = if (tArr != null && tArr.length() >= 3) {
                         Vec3Data(tArr.optDouble(0).toFloat(), tArr.optDouble(1).toFloat(), tArr.optDouble(2).toFloat())
+                    } else Vec3Data()
+
+                    val rotDeg = if (rArr != null && rArr.length() >= 4) {
+                        quatToEulerDeg(
+                            rArr.optDouble(0, 0.0).toFloat(),
+                            rArr.optDouble(1, 0.0).toFloat(),
+                            rArr.optDouble(2, 0.0).toFloat(),
+                            rArr.optDouble(3, 1.0).toFloat(),
+                        )
                     } else Vec3Data()
 
                     val scale = if (sArr != null && sArr.length() >= 3) {
@@ -375,17 +414,22 @@ class GltfImporter(private val repository: ContentBrowserRepository) {
                         if (pIndex >= 0) break
                     }
 
+                    val boneHasIbm = hasInverseBindMatrices && ((j * 16 + 15) < ibmFloats.size)
                     decodedBones.add(
                         DecodedBone(
                             name = bName,
                             nodeIndex = nIdx,
                             parentIndex = pIndex,
                             position = pos,
-                            rotationDeg = Vec3Data(),
+                            rotationDeg = rotDeg,
                             scale = scale,
+                            hasInverseBindMatrix = boneHasIbm,
                         )
                     )
                 }
+            }
+            if (decodedBones.size > 32) {
+                warnings.add("Model contains ${decodedBones.size} bones; GPU skinning supports up to 32 active bones per mesh.")
             }
         }
 
@@ -532,9 +576,15 @@ class GltfImporter(private val repository: ContentBrowserRepository) {
             )
         }
 
-        val isCharacter = modelHasSkins || modelName.contains("char", ignoreCase = true) ||
-            modelName.contains("man", ignoreCase = true) || modelName.contains("hero", ignoreCase = true) ||
-            modelName.contains("player", ignoreCase = true)
+        val meshParts = decodedPrimitives.map { it.name }.distinct()
+        val hasRealSkin = decodedBones.isNotEmpty() || decodedPrimitives.any { it.isSkinned }
+        val isCharacter = hasRealSkin
+        if (!hasRealSkin && (modelName.contains("char", ignoreCase = true) || modelName.contains("hero", ignoreCase = true) || modelName.contains("player", ignoreCase = true))) {
+            warnings.add("Model contains no glTF skin/joints; imported as static mesh without fabricating bones.")
+        }
+        if (decodedAnimations.isEmpty() && hasRealSkin) {
+            warnings.add("Model contains no animation clips; assign an animation asset in Character Editor.")
+        }
 
         return ParsedGltfModel(
             name = modelName,
@@ -545,6 +595,9 @@ class GltfImporter(private val repository: ContentBrowserRepository) {
             isCharacter = isCharacter,
             totalVertices = totalVerts,
             totalTriangles = totalTris,
+            hasInverseBindMatrices = hasInverseBindMatrices,
+            meshParts = meshParts,
+            warnings = warnings,
         )
     }
 
@@ -661,6 +714,35 @@ class GltfImporter(private val repository: ContentBrowserRepository) {
             }
         }
 
+        // Save real Skeleton asset (.askel) if present (never invent fake bones)
+        var skeletonAsset: SkeletonAssetDef? = null
+        if (model.bones.isNotEmpty()) {
+            val skelDef = SkeletonAssetDef(
+                id = "Skel_${model.name}",
+                name = "Skel_${model.name}",
+                sourceFormat = "GLTF/GLB",
+                hasInverseBindMatrices = model.hasInverseBindMatrices,
+                bones = model.bones.mapIndexed { idx, b ->
+                    SkeletonBoneDef(
+                        index = idx,
+                        name = b.name,
+                        parentIndex = b.parentIndex,
+                        position = b.position,
+                        rotationDeg = b.rotationDeg,
+                        scale = b.scale,
+                        hasInverseBindMatrix = b.hasInverseBindMatrix,
+                    )
+                },
+            )
+            skeletonAsset = skelDef
+            val skelDir = File(repository.resolveFile("Content/Skeletons"), "").apply { mkdirs() }
+            val skelFile = File(skelDir, "${skelDef.name}.askel")
+            runCatching {
+                skelFile.writeText(CharacterStudioSerializers.skeletonToJson(skelDef))
+                savedFiles.add("Content/Skeletons/${skelFile.name}")
+            }
+        }
+
         // Save animations if present
         model.animations.forEach { anim ->
             val animDir = File(repository.resolveFile("Content/Animations"), "").apply { mkdirs() }
@@ -687,6 +769,10 @@ class GltfImporter(private val repository: ContentBrowserRepository) {
             importedMaterials = matList,
             textureFile = textureFile,
             savedFiles = savedFiles,
+            skeletonAsset = skeletonAsset,
+            meshParts = model.meshParts,
+            hasInverseBindMatrices = model.hasInverseBindMatrices,
+            warnings = model.warnings,
         )
     }
 }

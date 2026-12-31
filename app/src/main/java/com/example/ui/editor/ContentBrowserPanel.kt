@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.AssetEntry
+import com.example.engine.CharacterStudioMode
 import com.example.engine.EditorDialogType
 import com.example.engine.EditorUiState
 import com.example.ui.EditorViewModel
@@ -301,7 +302,16 @@ fun ContentBrowserPanel(
                                 anchor = addAnchor,
                                 items = listOf(
                                     InWindowMenuEntry.Action("New Folder...") { viewModel.openDialog(EditorDialogType.CREATE_FOLDER) },
+                                    InWindowMenuEntry.Action("Create Character...") { viewModel.openCharacterStudio(CharacterStudioMode.CREATE_CHARACTER) },
                                     InWindowMenuEntry.Action("New Third Person Character") { viewModel.createPlayableCharacter() },
+                                    InWindowMenuEntry.Action("New Skeleton (.askel)") {
+                                        viewModel.createNewSkeletonAsset("Skel_Custom_${uiState.skeletonAssets.size + 1}")
+                                        viewModel.openCharacterStudio(CharacterStudioMode.SKELETON_EDITOR)
+                                    },
+                                    InWindowMenuEntry.Action("New Animation Blueprint (.aabp)") {
+                                        viewModel.createAnimBlueprint("ABP_Custom_${uiState.animBlueprints.size + 1}")
+                                        viewModel.openCharacterStudio(CharacterStudioMode.ANIMATION_BLUEPRINT)
+                                    },
                                     InWindowMenuEntry.Action("New PBR Material...") { viewModel.openDialog(EditorDialogType.CREATE_MATERIAL) },
                                     InWindowMenuEntry.Action("New Blueprint (.abp)") {
                                         viewModel.createNewBlueprint("BP_Asset_${uiState.blueprintAssets.size + 1}")
@@ -527,12 +537,25 @@ fun ContentBrowserPanel(
                             menuController?.open(
                                 key = "cb_filter",
                                 anchor = filterAnchor,
-                                items = listOf("All", "Mesh", "Texture", "Material", "Blueprint", "Audio", "Scene").map { f ->
+                                items = listOf(
+                                    "All",
+                                    "Characters",
+                                    "Skeletal Meshes",
+                                    "Skeletons",
+                                    "Animations",
+                                    "Animation Blueprints",
+                                    "Materials",
+                                    "Mesh",
+                                    "Texture",
+                                    "Blueprint",
+                                    "Audio",
+                                    "Scene",
+                                ).map { f ->
                                     InWindowMenuEntry.Action("${if (uiState.assetTypeFilter == f) "● " else "   "}$f") {
                                         viewModel.setAssetTypeFilter(f)
                                     }
                                 },
-                                minWidthDp = 120f,
+                                minWidthDp = 165f,
                             )
                         }
                         .padding(horizontal = 4.dp),
@@ -809,8 +832,10 @@ private fun UeAssetTile(
             val (icon, tint) = when {
                 entry.extension in listOf("png", "jpg", "jpeg", "webp") -> Icons.Outlined.Image to TealSecondary
                 entry.extension in listOf("amesh", "obj", "gltf", "glb") -> Icons.Outlined.ViewInAr to CyanBright
-                entry.extension == "aanim" -> Icons.Outlined.Animation to Color(0xFF38BDF8)
+                entry.extension in listOf("aanim", "aretarget") -> Icons.Outlined.Animation to Color(0xFF38BDF8)
                 entry.extension == "askel" -> Icons.Outlined.AccessibilityNew to UeFolderGold
+                entry.extension == "achar" || entry.name.endsWith(".achar.json", ignoreCase = true) -> Icons.Outlined.AccessibilityNew to CyanBright
+                entry.extension == "aabp" -> Icons.Outlined.Schema to Color(0xFF38BDF8)
                 entry.extension == "amat" -> Icons.Outlined.Palette to Color(0xFFC084FC)
                 entry.extension == "asta" -> Icons.Outlined.Schema to Color(0xFF4ADE80)
                 entry.extension == "abp" -> Icons.Outlined.Schema to CyanPrimary

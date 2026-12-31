@@ -37,9 +37,13 @@ class ContentBrowserRepository(private val context: Context) {
         "Materials",
         "Textures",
         "Meshes",
+        "SkeletalMeshes",
+        "Skeletons",
         "Models",
         "Characters",
         "Animations",
+        "AnimationBlueprints",
+        "RetargetConfigs",
         "Audio",
         "Vehicles",
         "UI",
@@ -129,6 +133,17 @@ class ContentBrowserRepository(private val context: Context) {
             if (!target.exists()) {
                 runCatching { target.writeText(BlueprintSerializer.toJson(bp)) }
             }
+        }
+        // Seed starter ASTA 0.9 Skeleton & Animation Blueprint JSON descriptors
+        val skelDir = File(contentRoot, "Skeletons").apply { mkdirs() }
+        val defaultSkelFile = File(skelDir, "Skel_Humanoid12.askel")
+        if (!defaultSkelFile.exists()) {
+            runCatching { defaultSkelFile.writeText(CharacterStudioSerializers.skeletonToJson(SkeletonAssetDef.defaultHumanoid12())) }
+        }
+        val abpDir = File(contentRoot, "AnimationBlueprints").apply { mkdirs() }
+        val defaultAbpFile = File(abpDir, "ABP_Humanoid_Default.aabp")
+        if (!defaultAbpFile.exists()) {
+            runCatching { defaultAbpFile.writeText(CharacterStudioSerializers.animBlueprintToJson(AnimBlueprintDef.defaultHumanoid())) }
         }
 
         // Index everything in Saved/AssetRegistry.json
@@ -613,6 +628,105 @@ class ContentBrowserRepository(private val context: Context) {
         }.getOrNull()
     }
 
+    fun saveMobileControlsConfig(config: MobileControlsConfig): Boolean {
+        val cfgFile = File(configRoot.apply { mkdirs() }, "MobileControls.json")
+        return runCatching {
+            val root = JSONObject()
+                .put("version", 1)
+                .put("joystickOffsetX", config.joystickOffsetX.toDouble())
+                .put("joystickOffsetY", config.joystickOffsetY.toDouble())
+                .put("joystickScale", config.joystickScale.toDouble())
+                .put("actionsOffsetX", config.actionsOffsetX.toDouble())
+                .put("actionsOffsetY", config.actionsOffsetY.toDouble())
+                .put("actionsScale", config.actionsScale.toDouble())
+                .put("opacity", config.opacity.toDouble())
+            cfgFile.writeText(root.toString(2))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun loadMobileControlsConfig(): MobileControlsConfig {
+        val cfgFile = File(configRoot, "MobileControls.json")
+        if (!cfgFile.exists()) return MobileControlsConfig()
+        return runCatching {
+            val root = JSONObject(cfgFile.readText())
+            fun safe(key: String, def: Double): Float {
+                val d = root.optDouble(key, def)
+                return if (d.isNaN() || d.isInfinite()) def.toFloat() else d.toFloat()
+            }
+            MobileControlsConfig(
+                joystickOffsetX = safe("joystickOffsetX", 0.0).coerceIn(-120f, 180f),
+                joystickOffsetY = safe("joystickOffsetY", 0.0).coerceIn(-180f, 60f),
+                joystickScale = safe("joystickScale", 1.0).coerceIn(0.7f, 1.5f),
+                actionsOffsetX = safe("actionsOffsetX", 0.0).coerceIn(-180f, 120f),
+                actionsOffsetY = safe("actionsOffsetY", 0.0).coerceIn(-180f, 60f),
+                actionsScale = safe("actionsScale", 1.0).coerceIn(0.7f, 1.5f),
+                opacity = safe("opacity", 0.90).coerceIn(0.35f, 1.0f),
+            )
+        }.getOrDefault(MobileControlsConfig())
+    }
+
+    // ==================== ASTA 0.9 Character Studio Asset Persistence ====================
+    fun saveCharacterAsset(def: CharacterAssetDef): Boolean = runCatching {
+        val dir = File(contentRoot, "Characters").apply { mkdirs() }
+        File(dir, "${sanitizeName(def.id)}.achar.json").writeText(CharacterStudioSerializers.characterAssetToJson(def))
+        true
+    }.getOrDefault(false)
+
+    fun loadCharacterAssets(): List<CharacterAssetDef> {
+        val dir = File(contentRoot, "Characters")
+        if (!dir.exists()) return emptyList()
+        return dir.listFiles { f -> f.isFile && f.name.endsWith(".achar.json") }
+            ?.mapNotNull { runCatching { CharacterStudioSerializers.characterAssetFromJson(it.readText()) }.getOrNull() }
+            .orEmpty()
+    }
+
+    fun saveSkeletonAsset(skel: SkeletonAssetDef): Boolean = runCatching {
+        val dir = File(contentRoot, "Skeletons").apply { mkdirs() }
+        File(dir, "${sanitizeName(skel.id)}.askel").writeText(CharacterStudioSerializers.skeletonToJson(skel))
+        true
+    }.getOrDefault(false)
+
+    fun loadSkeletonAssets(): List<SkeletonAssetDef> {
+        val dir = File(contentRoot, "Skeletons")
+        if (!dir.exists()) return listOf(SkeletonAssetDef.defaultHumanoid12())
+        val loaded = dir.listFiles { f -> f.isFile && f.extension.equals("askel", true) }
+            ?.mapNotNull { runCatching { CharacterStudioSerializers.skeletonFromJson(it.readText()) }.getOrNull() }
+            .orEmpty()
+        return if (loaded.any { it.id == "Skel_Humanoid12" }) loaded
+        else listOf(SkeletonAssetDef.defaultHumanoid12()) + loaded
+    }
+
+    fun saveAnimBlueprint(bp: AnimBlueprintDef): Boolean = runCatching {
+        val dir = File(contentRoot, "AnimationBlueprints").apply { mkdirs() }
+        File(dir, "${sanitizeName(bp.id)}.aabp").writeText(CharacterStudioSerializers.animBlueprintToJson(bp))
+        true
+    }.getOrDefault(false)
+
+    fun loadAnimBlueprints(): List<AnimBlueprintDef> {
+        val dir = File(contentRoot, "AnimationBlueprints")
+        if (!dir.exists()) return listOf(AnimBlueprintDef.defaultHumanoid())
+        val loaded = dir.listFiles { f -> f.isFile && f.extension.equals("aabp", true) }
+            ?.mapNotNull { runCatching { CharacterStudioSerializers.animBlueprintFromJson(it.readText()) }.getOrNull() }
+            .orEmpty()
+        return if (loaded.any { it.id == "ABP_Humanoid_Default" }) loaded
+        else listOf(AnimBlueprintDef.defaultHumanoid()) + loaded
+    }
+
+    fun saveRetargetConfig(cfg: RetargetConfigDef): Boolean = runCatching {
+        val dir = File(contentRoot, "RetargetConfigs").apply { mkdirs() }
+        File(dir, "${sanitizeName(cfg.id)}.aretarget").writeText(CharacterStudioSerializers.retargetConfigToJson(cfg))
+        true
+    }.getOrDefault(false)
+
+    fun loadRetargetConfigs(): List<RetargetConfigDef> {
+        val dir = File(contentRoot, "RetargetConfigs")
+        if (!dir.exists()) return emptyList()
+        return dir.listFiles { f -> f.isFile && f.extension.equals("aretarget", true) }
+            ?.mapNotNull { runCatching { CharacterStudioSerializers.retargetConfigFromJson(it.readText()) }.getOrNull() }
+            .orEmpty()
+    }
+
     fun appendSavedLogLine(line: String) {
         runCatching {
             val logsDir = File(savedRoot, "Logs").apply { mkdirs() }
@@ -723,7 +837,7 @@ object SceneSerializer {
     ): String {
         val root = JSONObject()
         root.put("sceneName", sceneName)
-        root.put("version", 7)
+        root.put("version", 9)
         root.put("ambientColor", vecToJson(ambientColor))
         root.put("ambientIntensity", ambientIntensity.toDouble())
         root.put("shadowQuality", shadowQuality.resolution)
@@ -864,8 +978,24 @@ object SceneSerializer {
                 .put("characterEnabled", e.characterEnabled)
                 .put("characterMoveSpeed", e.characterMoveSpeed.toDouble())
                 .put("characterRunMult", e.characterRunMult.toDouble())
+                .put("characterCrouchSpeedMult", e.characterCrouchSpeedMult.toDouble())
                 .put("characterJumpVel", e.characterJumpVel.toDouble())
+                .put("characterCapsuleRadius", e.characterCapsuleRadius.toDouble())
+                .put("characterCapsuleHeight", e.characterCapsuleHeight.toDouble())
+                .put("characterCrouchHeight", e.characterCrouchHeight.toDouble())
+                .put("characterGravityScale", e.characterGravityScale.toDouble())
                 .put("characterFollowCam", e.characterFollowCam)
+                .put("characterCameraMode", e.characterCameraMode.nativeValue)
+                .put("characterCameraCollision", e.characterCameraCollision)
+                .put("characterFollowDistance", e.characterFollowDistance.toDouble())
+                .put("characterFollowHeight", e.characterFollowHeight.toDouble())
+                // v9 Character Creator & Customization Refs
+                .put("characterMeshRef", e.characterMeshRef)
+                .put("characterSkeletonRef", e.characterSkeletonRef)
+                .put("characterAnimBlueprintRef", e.characterAnimBlueprintRef)
+                .put("characterHiddenParts", JSONArray(e.characterHiddenParts.toList()))
+                .put("characterAvailableParts", JSONArray(e.characterAvailableParts))
+                .put("characterMaterialSlotRefs", JSONObject(e.characterMaterialSlotRefs))
                 .put("movementEnabled", e.movementEnabled)
                 .put("movementLinearSpeed", e.movementLinearSpeed.toDouble())
                 .put("movementRotateY", e.movementRotateY.toDouble())
@@ -897,7 +1027,7 @@ object SceneSerializer {
         return runCatching {
             val root = JSONObject(rawJson)
             val version = root.optInt("version", 2)
-            if (version < 1 || version > 7) return@runCatching null
+            if (version < 1 || version > 9) return@runCatching null
             if (root.has("entities") && root.optJSONArray("entities") == null) return@runCatching null
             val entArrRequired = root.optJSONArray("entities") ?: JSONArray()
             val sceneName = root.optString("sceneName", "LoadedScene").ifBlank { "LoadedScene" }
@@ -1074,8 +1204,41 @@ object SceneSerializer {
                         characterEnabled = o.optBoolean("characterEnabled", false),
                         characterMoveSpeed = safeFloat(o.optDouble("characterMoveSpeed", 4.4), 4.4f),
                         characterRunMult = safeFloat(o.optDouble("characterRunMult", 1.65), 1.65f),
+                        characterCrouchSpeedMult = safeFloat(o.optDouble("characterCrouchSpeedMult", 0.55), 0.55f).coerceIn(0.2f, 0.95f),
                         characterJumpVel = safeFloat(o.optDouble("characterJumpVel", 5.8), 5.8f),
+                        characterCapsuleRadius = safeFloat(o.optDouble("characterCapsuleRadius", 0.38), 0.38f).coerceIn(0.15f, 1.2f),
+                        characterCapsuleHeight = safeFloat(o.optDouble("characterCapsuleHeight", 1.78), 1.78f).coerceIn(0.9f, 3.0f),
+                        characterCrouchHeight = safeFloat(o.optDouble("characterCrouchHeight", 1.05), 1.05f).coerceIn(0.65f, 2.5f),
+                        characterGravityScale = safeFloat(o.optDouble("characterGravityScale", 1.0), 1.0f).coerceIn(0.2f, 3.5f),
                         characterFollowCam = o.optBoolean("characterFollowCam", true),
+                        characterCameraMode = CharacterCameraModeUi.fromNative(o.optInt("characterCameraMode", CharacterCameraModeUi.THIRD_PERSON.nativeValue)),
+                        characterCameraCollision = o.optBoolean("characterCameraCollision", true),
+                        characterFollowDistance = safeFloat(o.optDouble("characterFollowDistance", 4.4), 4.4f).coerceIn(1.8f, 12.0f),
+                        characterFollowHeight = safeFloat(o.optDouble("characterFollowHeight", 1.75), 1.75f).coerceIn(0.8f, 3.2f),
+                        characterMeshRef = o.optString("characterMeshRef", ""),
+                        characterSkeletonRef = o.optString("characterSkeletonRef", "Skel_Humanoid12").ifBlank { "Skel_Humanoid12" },
+                        characterAnimBlueprintRef = o.optString("characterAnimBlueprintRef", "ABP_Humanoid_Default").ifBlank { "ABP_Humanoid_Default" },
+                        characterHiddenParts = buildSet {
+                            o.optJSONArray("characterHiddenParts")?.let { arr ->
+                                for (idx in 0 until arr.length()) {
+                                    val s = arr.optString(idx, "")
+                                    if (s.isNotBlank()) add(s)
+                                }
+                            }
+                        },
+                        characterAvailableParts = buildList {
+                            o.optJSONArray("characterAvailableParts")?.let { arr ->
+                                for (idx in 0 until arr.length()) {
+                                    val s = arr.optString(idx, "")
+                                    if (s.isNotBlank()) add(s)
+                                }
+                            }
+                        },
+                        characterMaterialSlotRefs = buildMap {
+                            o.optJSONObject("characterMaterialSlotRefs")?.let { mo ->
+                                mo.keys().forEach { k -> put(k, mo.optString(k, "")) }
+                            }
+                        },
                         movementEnabled = o.optBoolean("movementEnabled", false),
                         movementLinearSpeed = safeFloat(o.optDouble("movementLinearSpeed", 2.0), 2f),
                         movementRotateY = safeFloat(o.optDouble("movementRotateY", 25.0), 25f),

@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,11 +21,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Grid4x4
@@ -39,18 +42,24 @@ import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -64,18 +73,24 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.CameraViewPreset
+import com.example.engine.CharacterCameraModeUi
 import com.example.engine.EditorDialogType
 import com.example.engine.EditorUiState
 import com.example.engine.GizmoAxisLock
+import com.example.engine.MobileControlsConfig
 import com.example.engine.ProjectionMode
 import com.example.engine.RenderMode
 import com.example.engine.TransformTool
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import com.example.ui.EditorViewModel
 import com.example.ui.theme.AmberTertiary
 import com.example.ui.theme.AxisBlue
@@ -745,71 +760,115 @@ fun ViewportOverlay(
         val activeChar = uiState.entities.firstOrNull { it.characterEnabled }
         val hasActiveCharacter = uiState.isPlaying && !hasActiveVehicle && activeChar != null
         if (hasActiveCharacter) {
-            var fwdPressed by remember { mutableStateOf(false) }
-            var backPressed by remember { mutableStateOf(false) }
-            var leftPressed by remember { mutableStateOf(false) }
-            var rightPressed by remember { mutableStateOf(false) }
-            var sprintPressed by remember { mutableStateOf(false) }
+            val hudCfg = uiState.mobileControlsConfig
+            val editingHud = uiState.editingMobileControls
+            val density = LocalDensity.current
+
+            var joyX by remember { mutableFloatStateOf(0f) }
+            var joyY by remember { mutableFloatStateOf(0f) }
+            var runToggled by remember { mutableStateOf(false) }
+            var crouchToggled by remember { mutableStateOf(false) }
             var jumpPressed by remember { mutableStateOf(false) }
 
-            LaunchedEffect(fwdPressed, backPressed, leftPressed, rightPressed, sprintPressed, jumpPressed) {
-                val moveX = (if (rightPressed) 1f else 0f) - (if (leftPressed) 1f else 0f)
-                val moveY = (if (fwdPressed) 1f else 0f) - (if (backPressed) 1f else 0f)
-                viewModel.setCharacterTouchInput(moveX, moveY, sprintPressed, jumpPressed)
-                if (jumpPressed) {
-                    kotlinx.coroutines.delay(120L)
-                    jumpPressed = false
+            DisposableEffect(Unit) {
+                onDispose {
+                    viewModel.setCharacterTouchInput(0f, 0f, false, false, false)
                 }
             }
 
-            // Left D-Pad Locomotion Cluster
-            Column(
+            LaunchedEffect(joyX, joyY, runToggled, crouchToggled, jumpPressed, editingHud) {
+                if (editingHud) {
+                    viewModel.setCharacterTouchInput(0f, 0f, false, false, false)
+                } else {
+                    viewModel.setCharacterTouchInput(
+                        moveX = joyX,
+                        moveY = joyY,
+                        sprint = runToggled && !crouchToggled,
+                        jump = jumpPressed,
+                        crouch = crouchToggled,
+                    )
+                    if (jumpPressed) {
+                        kotlinx.coroutines.delay(140L)
+                        jumpPressed = false
+                    }
+                }
+            }
+
+            val liveSpeed = uiState.telemetry.activeCharSpeed
+            val liveGrounded = uiState.telemetry.activeCharGrounded
+            val liveCrouching = uiState.telemetry.activeCharCrouching || crouchToggled
+            val moving = hypot(joyX, joyY) > 0.1f || liveSpeed > 0.15f
+            val liveStateLabel = when {
+                !liveGrounded && uiState.telemetry.activeCharSpeed > 0.05f -> "JUMP"
+                !liveGrounded -> "AIR"
+                liveCrouching -> "CROUCH"
+                (runToggled && moving) || liveSpeed > (activeChar.characterMoveSpeed * 1.15f) -> "RUN"
+                moving -> "WALK"
+                else -> "IDLE"
+            }
+            val liveStateColor = when (liveStateLabel) {
+                "JUMP", "AIR" -> CyanBright
+                "CROUCH" -> AmberTertiary
+                "RUN" -> AmberTertiary
+                "WALK" -> StatusLive
+                else -> TextSecondary
+            }
+
+            // Left Analog Virtual Joystick (Draggable in HUD Edit Mode)
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 14.dp, bottom = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                    .padding(start = 18.dp, bottom = 14.dp)
+                    .offset {
+                        IntOffset(
+                            (hudCfg.joystickOffsetX * density.density).roundToInt(),
+                            (hudCfg.joystickOffsetY * density.density).roundToInt(),
+                        )
+                    }
+                    .scale(hudCfg.joystickScale)
+                    .alpha(if (editingHud) 1f else hudCfg.opacity)
+                    .then(
+                        if (editingHud) {
+                            Modifier
+                                .border(1.5.dp, AmberTertiary, CircleShape)
+                                .pointerInput(hudCfg) {
+                                    detectDragGestures { change, drag ->
+                                        change.consume()
+                                        val dxDp = drag.x / density.density
+                                        val dyDp = drag.y / density.density
+                                        viewModel.updateMobileControlsConfig(
+                                            hudCfg.copy(
+                                                joystickOffsetX = hudCfg.joystickOffsetX + dxDp,
+                                                joystickOffsetY = hudCfg.joystickOffsetY + dyDp,
+                                            ),
+                                            persist = true,
+                                        )
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .testTag("char_virtual_joystick"),
             ) {
-                HoldDrivingButton(
-                    label = "▲ W",
-                    active = fwdPressed,
-                    accent = CyanPrimary,
-                    testTag = "char_move_fwd",
-                    onHoldChange = { fwdPressed = it },
+                VirtualJoystickPad(
+                    enabled = !editingHud,
+                    accent = if (crouchToggled) AmberTertiary else if (runToggled) AmberTertiary else CyanPrimary,
+                    onStickChange = { x, y ->
+                        joyX = x
+                        joyY = y
+                    },
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    HoldDrivingButton(
-                        label = "◀ A",
-                        active = leftPressed,
-                        accent = CyanPrimary,
-                        testTag = "char_move_left",
-                        onHoldChange = { leftPressed = it },
-                    )
-                    HoldDrivingButton(
-                        label = "▼ S",
-                        active = backPressed,
-                        accent = CyanPrimary,
-                        testTag = "char_move_back",
-                        onHoldChange = { backPressed = it },
-                    )
-                    HoldDrivingButton(
-                        label = "D ▶",
-                        active = rightPressed,
-                        accent = CyanPrimary,
-                        testTag = "char_move_right",
-                        onHoldChange = { rightPressed = it },
-                    )
-                }
             }
 
-            // Center Character Locomotion Telemetry Badge
+            // Center Character Telemetry + Camera Switch + HUD Layout Edit Toggle
             Surface(
                 color = SurfacePanel.copy(alpha = 0.90f),
-                shape = RoundedCornerShape(4.dp),
-                border = BorderStroke(1.dp, BorderSubtle),
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(1.dp, if (editingHud) AmberTertiary else BorderSubtle),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 8.dp)
+                    .padding(bottom = 10.dp)
                     .testTag("char_locomotion_hud"),
             ) {
                 Row(
@@ -819,49 +878,241 @@ fun ViewportOverlay(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = String.format(Locale.US, "%.1f", activeChar?.characterMoveSpeed ?: 4.4f),
+                            text = String.format(Locale.US, "%.1f", liveSpeed),
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = CyanBright,
                         )
                         Text("m/s", fontSize = 8.sp, color = TextSecondary)
                     }
                     VpDivider()
-                    Text(
-                        text = if (sprintPressed) "RUN" else if (fwdPressed || backPressed || leftPressed || rightPressed) "WALK" else "IDLE",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (sprintPressed) AmberTertiary else if (fwdPressed || backPressed || leftPressed || rightPressed) StatusLive else TextSecondary,
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = liveStateLabel,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = liveStateColor,
+                        )
+                        Text(
+                            text = if (liveGrounded) "GROUND" else "AIR",
+                            fontSize = 7.5.sp,
+                            color = if (liveGrounded) StatusLive else CyanBright,
+                        )
+                    }
                     VpDivider()
-                    Text(
-                        text = "3rd Person Cam · Drag to Orbit",
-                        fontSize = 8.5.sp,
-                        color = TextMuted,
-                    )
+                    Surface(
+                        color = SurfaceChip,
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(1.dp, CyanPrimary.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { viewModel.cycleCharacterCameraMode() }
+                            .testTag("char_hud_camera_cycle"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Videocam,
+                                contentDescription = "Switch Character Camera Mode",
+                                tint = CyanBright,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = activeChar.characterCameraMode.label,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CyanBright,
+                            )
+                        }
+                    }
+                    Surface(
+                        color = if (editingHud) AmberTertiary.copy(alpha = 0.25f) else SurfaceChip,
+                        shape = RoundedCornerShape(4.dp),
+                        border = BorderStroke(1.dp, if (editingHud) AmberTertiary else BorderSubtle),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { viewModel.setEditingMobileControls(!editingHud) }
+                            .testTag("char_hud_layout_toggle"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.OpenWith,
+                                contentDescription = "Customize Mobile Controls Layout",
+                                tint = if (editingHud) AmberTertiary else TextPrimary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = if (editingHud) "DONE" else "HUD",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (editingHud) AmberTertiary else TextPrimary,
+                            )
+                        }
+                    }
                 }
             }
 
-            // Right Action Controls: SPRINT and JUMP
-            Row(
+            // Right Action Cluster: RUN (toggle), CROUCH (toggle), JUMP (press)
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 10.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.Bottom,
+                    .padding(end = 16.dp, bottom = 14.dp)
+                    .offset {
+                        IntOffset(
+                            (hudCfg.actionsOffsetX * density.density).roundToInt(),
+                            (hudCfg.actionsOffsetY * density.density).roundToInt(),
+                        )
+                    }
+                    .scale(hudCfg.actionsScale)
+                    .alpha(if (editingHud) 1f else hudCfg.opacity)
+                    .then(
+                        if (editingHud) {
+                            Modifier
+                                .border(1.5.dp, AmberTertiary, RoundedCornerShape(8.dp))
+                                .padding(4.dp)
+                                .pointerInput(hudCfg) {
+                                    detectDragGestures { change, drag ->
+                                        change.consume()
+                                        val dxDp = drag.x / density.density
+                                        val dyDp = drag.y / density.density
+                                        viewModel.updateMobileControlsConfig(
+                                            hudCfg.copy(
+                                                actionsOffsetX = hudCfg.actionsOffsetX + dxDp,
+                                                actionsOffsetY = hudCfg.actionsOffsetY + dyDp,
+                                            ),
+                                            persist = true,
+                                        )
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .testTag("char_action_cluster"),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                HoldDrivingButton(
-                    label = "SPRINT",
-                    active = sprintPressed,
-                    accent = AmberTertiary,
-                    testTag = "char_sprint_button",
-                    onHoldChange = { sprintPressed = it },
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ToggleActionButton(
+                        label = if (crouchToggled) "CROUCH ●" else "CROUCH",
+                        active = crouchToggled,
+                        accent = AmberTertiary,
+                        enabled = !editingHud,
+                        testTag = "char_crouch_button",
+                        onToggle = {
+                            crouchToggled = !crouchToggled
+                            if (crouchToggled) runToggled = false
+                        },
+                    )
+                    ToggleActionButton(
+                        label = if (runToggled) "RUN ●" else "RUN",
+                        active = runToggled,
+                        accent = StatusLive,
+                        enabled = !editingHud,
+                        testTag = "char_sprint_button",
+                        onToggle = {
+                            runToggled = !runToggled
+                            if (runToggled) crouchToggled = false
+                        },
+                    )
+                }
                 HoldDrivingButton(
                     label = "JUMP ⇧",
                     active = jumpPressed,
                     accent = CyanPrimary,
                     testTag = "char_jump_button",
-                    onHoldChange = { jumpPressed = it },
+                    onHoldChange = { pressed ->
+                        if (!editingHud) {
+                            jumpPressed = pressed
+                            if (pressed) crouchToggled = false
+                        }
+                    },
                 )
+            }
+
+            // HUD Customization Panel (shown only when editingHud is active in Play Mode)
+            if (editingHud) {
+                Surface(
+                    color = SurfacePanel.copy(alpha = 0.94f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, AmberTertiary),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 48.dp)
+                        .widthIn(min = 250.dp, max = 330.dp)
+                        .testTag("char_hud_customize_panel"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "HUD Layout Editor · Drag Joystick or Buttons",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AmberTertiary,
+                        )
+                        HudScaleSliderRow(
+                            label = "Joystick Size",
+                            value = hudCfg.joystickScale,
+                            range = 0.7f..1.5f,
+                            testTag = "hud_joystick_scale_slider",
+                            onChange = { viewModel.updateMobileControlsConfig(hudCfg.copy(joystickScale = it), persist = true) },
+                        )
+                        HudScaleSliderRow(
+                            label = "Buttons Size",
+                            value = hudCfg.actionsScale,
+                            range = 0.7f..1.5f,
+                            testTag = "hud_actions_scale_slider",
+                            onChange = { viewModel.updateMobileControlsConfig(hudCfg.copy(actionsScale = it), persist = true) },
+                        )
+                        HudScaleSliderRow(
+                            label = "HUD Opacity",
+                            value = hudCfg.opacity,
+                            range = 0.35f..1.0f,
+                            testTag = "hud_opacity_slider",
+                            onChange = { viewModel.updateMobileControlsConfig(hudCfg.copy(opacity = it), persist = true) },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                color = SurfaceChip,
+                                shape = RoundedCornerShape(4.dp),
+                                border = BorderStroke(1.dp, BorderSubtle),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { viewModel.resetMobileControlsConfig() }
+                                    .testTag("hud_reset_defaults_button"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                    Text("Reset", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                }
+                            }
+                            Surface(
+                                color = AmberTertiary.copy(alpha = 0.25f),
+                                shape = RoundedCornerShape(4.dp),
+                                border = BorderStroke(1.dp, AmberTertiary),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { viewModel.setEditingMobileControls(false) }
+                                    .testTag("hud_done_button"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                    Text("Done", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = AmberTertiary)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1270,6 +1521,151 @@ private fun UeGoldSparkleArrowIcon(modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun VirtualJoystickPad(
+    enabled: Boolean,
+    accent: Color,
+    onStickChange: (Float, Float) -> Unit,
+) {
+    var thumbOffset by remember { mutableStateOf(Offset.Zero) }
+    val padSize = 112.dp
+    val maxRadiusDp = 38.dp
+    val density = LocalDensity.current
+    val maxRadiusPx = with(density) { maxRadiusDp.toPx() }
+    val deadzone = 0.08f
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(padSize)
+            .clip(CircleShape)
+            .background(SurfacePanel.copy(alpha = 0.62f))
+            .border(1.5.dp, accent.copy(alpha = 0.65f), CircleShape)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectDragGestures(
+                    onDragStart = { startPos ->
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val delta = startPos - center
+                        val dist = hypot(delta.x, delta.y)
+                        val clamped = if (dist > maxRadiusPx) delta * (maxRadiusPx / dist) else delta
+                        thumbOffset = clamped
+                        val nx = (clamped.x / maxRadiusPx).coerceIn(-1f, 1f)
+                        val ny = (-clamped.y / maxRadiusPx).coerceIn(-1f, 1f)
+                        val mag = hypot(nx, ny)
+                        if (mag < deadzone) onStickChange(0f, 0f) else onStickChange(nx, ny)
+                    },
+                    onDragEnd = {
+                        thumbOffset = Offset.Zero
+                        onStickChange(0f, 0f)
+                    },
+                    onDragCancel = {
+                        thumbOffset = Offset.Zero
+                        onStickChange(0f, 0f)
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        val raw = thumbOffset + dragAmount
+                        val dist = hypot(raw.x, raw.y)
+                        val clamped = if (dist > maxRadiusPx) raw * (maxRadiusPx / dist) else raw
+                        thumbOffset = clamped
+                        val nx = (clamped.x / maxRadiusPx).coerceIn(-1f, 1f)
+                        val ny = (-clamped.y / maxRadiusPx).coerceIn(-1f, 1f)
+                        val mag = hypot(nx, ny)
+                        if (mag < deadzone) onStickChange(0f, 0f) else onStickChange(nx, ny)
+                    },
+                )
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val c = Offset(size.width / 2f, size.height / 2f)
+            drawCircle(
+                color = BorderSubtle.copy(alpha = 0.5f),
+                radius = size.minDimension * 0.34f,
+                center = c,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+            // Subtle directional ticks
+            drawLine(TextMuted.copy(alpha = 0.45f), Offset(c.x, 8.dp.toPx()), Offset(c.x, 14.dp.toPx()), 1.5.dp.toPx())
+            drawLine(TextMuted.copy(alpha = 0.45f), Offset(c.x, size.height - 14.dp.toPx()), Offset(c.x, size.height - 8.dp.toPx()), 1.5.dp.toPx())
+            drawLine(TextMuted.copy(alpha = 0.45f), Offset(8.dp.toPx(), c.y), Offset(14.dp.toPx(), c.y), 1.5.dp.toPx())
+            drawLine(TextMuted.copy(alpha = 0.45f), Offset(size.width - 14.dp.toPx(), c.y), Offset(size.width - 8.dp.toPx(), c.y), 1.5.dp.toPx())
+        }
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(thumbOffset.x.roundToInt(), thumbOffset.y.roundToInt()) }
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.42f))
+                .border(2.dp, accent, CircleShape),
+        )
+    }
+}
+
+@Composable
+private fun ToggleActionButton(
+    label: String,
+    active: Boolean,
+    accent: Color,
+    enabled: Boolean,
+    testTag: String,
+    onToggle: () -> Unit,
+) {
+    Surface(
+        color = if (active) accent.copy(alpha = 0.36f) else SurfacePanel.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, if (active) accent else BorderSubtle),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .widthIn(min = 66.dp)
+            .height(48.dp)
+            .clickable(enabled = enabled) { onToggle() }
+            .testTag(testTag),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 10.dp),
+        ) {
+            Text(
+                text = label,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (active) TextPrimary else accent,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HudScaleSliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    testTag: String,
+    onChange: (Float) -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(label, fontSize = 9.sp, color = TextSecondary, modifier = Modifier.width(74.dp))
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(thumbColor = AmberTertiary, activeTrackColor = AmberTertiary),
+            modifier = Modifier.weight(1f).height(28.dp).testTag(testTag),
+        )
+        Text(
+            text = String.format(Locale.US, "%.2f", value),
+            fontSize = 8.5.sp,
+            color = TextPrimary,
+            modifier = Modifier.width(30.dp),
+        )
+    }
+}
+
+@Composable
 private fun HoldDrivingButton(
     label: String,
     active: Boolean,
@@ -1282,8 +1678,9 @@ private fun HoldDrivingButton(
         shape = RoundedCornerShape(4.dp),
         border = BorderStroke(1.dp, if (active) accent else BorderSubtle),
         modifier = Modifier
-            .widthIn(min = 48.dp)
-            .height(42.dp)
+            .minimumInteractiveComponentSize()
+            .widthIn(min = 56.dp)
+            .height(48.dp)
             .pointerInput(testTag) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -1299,7 +1696,7 @@ private fun HoldDrivingButton(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp),
         ) {
             Text(
                 text = label,

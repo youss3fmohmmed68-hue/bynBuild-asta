@@ -80,6 +80,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.ActorMobility
+import com.example.engine.CharacterCameraModeUi
+import com.example.engine.CharacterStudioMode
 import com.example.engine.CollisionShapeUi
 import com.example.engine.ComponentTypeUi
 import com.example.engine.EditorDialogType
@@ -935,23 +937,109 @@ private fun ObjectDetailsAccordions(
         }
     }
 
-    if ((entity.characterEnabled || entity.type == EntityType.SKINNED_MESH) && match("character locomotion movement")) {
+    if ((entity.characterEnabled || entity.type == EntityType.SKINNED_MESH) && match("character locomotion movement camera capsule crouch")) {
         UeAccordion("Character Component", initiallyExpanded = true) {
             UeBoolRow("Enable Character", entity.characterEnabled, "char_enable_switch") {
                 viewModel.updateCharacterComponent(entity.copy(characterEnabled = it))
             }
             if (entity.characterEnabled) {
+                // Camera Mode Selector
+                Text(
+                    text = "Camera Mode",
+                    fontSize = 8.5.sp,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    CharacterCameraModeUi.entries.forEach { mode ->
+                        val selected = entity.characterCameraMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(22.dp)
+                                .background(
+                                    if (selected) CyanPrimary.copy(alpha = 0.25f) else SurfaceChip,
+                                    RoundedCornerShape(3.dp),
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) CyanPrimary else BorderSubtle,
+                                    RoundedCornerShape(3.dp),
+                                )
+                                .clickable { viewModel.setCharacterCameraMode(entity.id, mode) }
+                                .testTag("char_cam_mode_${mode.name.lowercase()}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = mode.label,
+                                fontSize = 8.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) CyanBright else TextSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                UeBoolRow("Camera Collision", entity.characterCameraCollision, "char_cam_collision_switch") {
+                    viewModel.updateCharacterComponent(entity.copy(characterCameraCollision = it))
+                }
+                if (entity.characterCameraMode == CharacterCameraModeUi.THIRD_PERSON) {
+                    UeSliderRow("Follow Distance", entity.characterFollowDistance, 1.8f..12.0f, 1) {
+                        viewModel.updateCharacterComponent(entity.copy(characterFollowDistance = it), recordUndo = false)
+                    }
+                }
+                UeSliderRow("Camera Height", entity.characterFollowHeight, 0.8f..3.2f, 2) {
+                    viewModel.updateCharacterComponent(entity.copy(characterFollowHeight = it), recordUndo = false)
+                }
                 UeSliderRow("Move Speed", entity.characterMoveSpeed, 1f..15f, 1) {
                     viewModel.updateCharacterComponent(entity.copy(characterMoveSpeed = it), recordUndo = false)
                 }
                 UeSliderRow("Run Multiplier", entity.characterRunMult, 1f..3f, 2) {
                     viewModel.updateCharacterComponent(entity.copy(characterRunMult = it), recordUndo = false)
                 }
+                UeSliderRow("Crouch Speed Mult", entity.characterCrouchSpeedMult, 0.2f..0.95f, 2) {
+                    viewModel.updateCharacterComponent(entity.copy(characterCrouchSpeedMult = it), recordUndo = false)
+                }
                 UeSliderRow("Jump Velocity", entity.characterJumpVel, 2f..14f, 1) {
                     viewModel.updateCharacterComponent(entity.copy(characterJumpVel = it), recordUndo = false)
                 }
-                UeBoolRow("Follow Camera", entity.characterFollowCam, "char_follow_cam_switch") {
-                    viewModel.updateCharacterComponent(entity.copy(characterFollowCam = it))
+                UeSliderRow("Gravity Scale", entity.characterGravityScale, 0.2f..3.5f, 2) {
+                    viewModel.updateCharacterComponent(entity.copy(characterGravityScale = it), recordUndo = false)
+                }
+                UeSliderRow("Capsule Radius", entity.characterCapsuleRadius, 0.15f..1.2f, 2) {
+                    viewModel.updateCharacterComponent(entity.copy(characterCapsuleRadius = it), recordUndo = false)
+                }
+                UeSliderRow("Capsule Height", entity.characterCapsuleHeight, 0.9f..3.0f, 2) {
+                    viewModel.updateCharacterComponent(entity.copy(characterCapsuleHeight = it), recordUndo = false)
+                }
+                UeSliderRow("Crouch Height", entity.characterCrouchHeight, 0.65f..2.2f, 2) {
+                    viewModel.updateCharacterComponent(entity.copy(characterCrouchHeight = it), recordUndo = false)
+                }
+                // Honest Animation Status note
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                        .background(SurfaceChip.copy(alpha = 0.65f), RoundedCornerShape(3.dp))
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag("char_anim_honesty_note"),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Anim Clips: Idle / Walk / Run / Jump (12-bone GPU)",
+                        fontSize = 7.5.sp,
+                        color = StatusLive,
+                    )
+                    Text(
+                        text = "Crouch: Physical capsule height only (no skeletal clip yet)",
+                        fontSize = 7.5.sp,
+                        color = AmberTertiary,
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
@@ -960,7 +1048,7 @@ private fun ObjectDetailsAccordions(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(18.dp)
+                            .height(22.dp)
                             .background(SurfaceChip, RoundedCornerShape(2.dp))
                             .clickable { viewModel.triggerAnimationAction(entity.id) }
                             .testTag("char_action_jump_button"),
@@ -971,7 +1059,7 @@ private fun ObjectDetailsAccordions(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(18.dp)
+                            .height(22.dp)
                             .background(SurfaceChip, RoundedCornerShape(2.dp))
                             .clickable { viewModel.toggleSkeletonDebug() }
                             .testTag("char_toggle_skel_debug"),
@@ -984,7 +1072,11 @@ private fun ObjectDetailsAccordions(
         }
     }
 
-    if ((entity.type == EntityType.SKINNED_MESH || entity.animSkeletonId > 0) && match("skeletal mesh skeleton bones")) {
+    if ((entity.type == EntityType.SKINNED_MESH || entity.animSkeletonId > 0 || entity.characterEnabled) && match("skeletal mesh skeleton bones parts blueprint")) {
+        val assignedSkel = uiState.skeletonAssets.firstOrNull { it.id == entity.characterSkeletonRef }
+            ?: uiState.skeletonAssets.firstOrNull()
+        val assignedBp = uiState.animBlueprints.firstOrNull { it.id == entity.characterAnimBlueprintRef }
+        val boneCount = assignedSkel?.bones?.size ?: 0
         UeAccordion("Skeletal Mesh", initiallyExpanded = true) {
             Row(
                 modifier = Modifier
@@ -994,8 +1086,43 @@ private fun ObjectDetailsAccordions(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                Text("Mesh Ref", fontSize = 8.5.sp, color = TextSecondary)
+                Text(entity.characterMeshRef.ifBlank { "Procedural Humanoid" }, fontSize = 8.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(20.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Text("Skeleton Rig", fontSize = 8.5.sp, color = TextSecondary)
-                Text("12-Bone Humanoid", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = CyanBright)
+                Text(
+                    "${assignedSkel?.name ?: "None"} ($boneCount bones)",
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (boneCount > 0) CyanBright else AmberTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(20.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Anim Blueprint", fontSize = 8.5.sp, color = TextSecondary)
+                Text(
+                    assignedBp?.name ?: "Default State Machine",
+                    fontSize = 8.sp,
+                    color = CyanBright,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Row(
                 modifier = Modifier
@@ -1006,33 +1133,54 @@ private fun ObjectDetailsAccordions(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text("GPU Skinning", fontSize = 8.5.sp, color = TextSecondary)
-                Text("GLES 3.0 Active", fontSize = 8.5.sp, color = StatusLive)
+                Text(if (boneCount > 0) "GLES 3.0 Active" else "No Skin Data", fontSize = 8.sp, color = if (boneCount > 0) StatusLive else AmberTertiary)
+            }
+            if (entity.characterAvailableParts.isNotEmpty()) {
+                Text("Mesh Parts", fontSize = 8.sp, color = TextSecondary, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                entity.characterAvailableParts.forEach { part ->
+                    val isVisible = part !in entity.characterHiddenParts
+                    UeBoolRow(part, isVisible, "details_part_${part.lowercase()}") {
+                        viewModel.toggleCharacterMeshPart(entity.id, part)
+                    }
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(18.dp)
-                        .background(SurfaceChip, RoundedCornerShape(2.dp))
-                        .clickable { viewModel.setBottomDockTab(2) }
-                        .testTag("open_skeleton_tab"),
+                        .height(20.dp)
+                        .background(Color(0xFF173046), RoundedCornerShape(2.dp))
+                        .border(1.dp, CyanPrimary, RoundedCornerShape(2.dp))
+                        .clickable { viewModel.openCharacterStudio(CharacterStudioMode.CHARACTER_EDITOR) }
+                        .testTag("open_character_editor_btn"),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("Bone Hierarchy", fontSize = 8.sp, color = CyanBright)
+                    Text("Char Editor", fontSize = 7.5.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(18.dp)
+                        .height(20.dp)
                         .background(SurfaceChip, RoundedCornerShape(2.dp))
-                        .clickable { viewModel.setBottomDockTab(1) }
-                        .testTag("open_sequencer_tab"),
+                        .clickable { viewModel.openCharacterStudio(CharacterStudioMode.SKELETON_EDITOR) }
+                        .testTag("open_skeleton_tab"),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("Anim Curves", fontSize = 8.sp, color = AmberTertiary)
+                    Text("Skeleton", fontSize = 7.5.sp, color = CyanBright)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(20.dp)
+                        .background(SurfaceChip, RoundedCornerShape(2.dp))
+                        .clickable { viewModel.openCharacterStudio(CharacterStudioMode.ANIMATION_BLUEPRINT) }
+                        .testTag("open_anim_bp_btn"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Anim BP", fontSize = 7.5.sp, color = AmberTertiary)
                 }
             }
         }
@@ -1061,11 +1209,38 @@ private fun ObjectDetailsAccordions(
     }
 
     if (entity.type.isMesh && match("animation skeleton")) {
+        val currentClipLabel = uiState.animClips.firstOrNull { it.id == entity.animClipId }?.name
+            ?: when (entity.animClipId) {
+                1 -> "Idle"
+                2 -> "Walk"
+                3 -> "Run"
+                4 -> "Jump"
+                else -> "None"
+            }
         UeAccordion("Animation", initiallyExpanded = entity.animEnabled) {
             UeBoolRow("Enable Animation", entity.animEnabled, "anim_enable_switch") {
                 viewModel.updateEntityAnimation(entity.copy(animEnabled = it, animClipId = if (entity.animClipId > 0) entity.animClipId else 1))
             }
             if (entity.animEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(18.dp).padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Active Clip", fontSize = 8.sp, color = TextSecondary)
+                    Text(currentClipLabel, fontSize = 8.sp, color = CyanBright, fontWeight = FontWeight.SemiBold)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(18.dp).padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Playback", fontSize = 8.sp, color = TextSecondary)
+                    Text(if (entity.animPlaying) "Playing" else "Paused", fontSize = 8.sp, color = if (entity.animPlaying) StatusLive else AmberTertiary)
+                }
+                UeBoolRow("Looping", entity.animLoop, "anim_loop_switch") {
+                    viewModel.updateEntityAnimation(entity.copy(animLoop = it))
+                }
                 UeBoolRow("State Machine", entity.animUseStateMachine, "anim_sm_switch") {
                     viewModel.updateEntityAnimation(entity.copy(animUseStateMachine = it, animPlaying = if (it) true else entity.animPlaying))
                 }
@@ -1076,11 +1251,15 @@ private fun ObjectDetailsAccordions(
                     Box(
                         Modifier.weight(1f).height(18.dp).background(SurfaceChip, RoundedCornerShape(2.dp)).clickable { viewModel.setBottomDockTab(1) },
                         contentAlignment = Alignment.Center,
-                    ) { Text("Sequencer", fontSize = 8.sp, color = CyanBright) }
+                    ) { Text("Sequencer", fontSize = 7.5.sp, color = CyanBright) }
                     Box(
-                        Modifier.weight(1f).height(18.dp).background(SurfaceChip, RoundedCornerShape(2.dp)).clickable { viewModel.setBottomDockTab(2) },
+                        Modifier.weight(1f).height(18.dp).background(SurfaceChip, RoundedCornerShape(2.dp)).clickable { viewModel.openCharacterStudio(CharacterStudioMode.SKELETON_EDITOR) },
                         contentAlignment = Alignment.Center,
-                    ) { Text("Skeleton", fontSize = 8.sp, color = AmberTertiary) }
+                    ) { Text("Skeleton", fontSize = 7.5.sp, color = AmberTertiary) }
+                    Box(
+                        Modifier.weight(1f).height(18.dp).background(SurfaceChip, RoundedCornerShape(2.dp)).clickable { viewModel.openCharacterStudio(CharacterStudioMode.RETARGET_ANIMATION) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Retarget", fontSize = 7.5.sp, color = TextPrimary) }
                 }
             }
         }

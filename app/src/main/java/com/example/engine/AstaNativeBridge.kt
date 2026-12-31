@@ -112,6 +112,22 @@ object AstaNativeBridge {
     external fun nativeSetEntityCharacterComponent(
         id: Int, enabled: Boolean, moveSpeed: Float, runMult: Float, jumpVel: Float, followCam: Boolean,
     )
+    external fun nativeSetEntityCharacterSettings(
+        id: Int,
+        enabled: Boolean,
+        moveSpeed: Float,
+        runMult: Float,
+        crouchSpeedMult: Float,
+        jumpVel: Float,
+        capsuleRadius: Float,
+        capsuleHeight: Float,
+        crouchHeight: Float,
+        gravityScale: Float,
+        cameraMode: Int,
+        cameraCollision: Boolean,
+        followDistance: Float,
+        followHeight: Float,
+    )
     external fun nativeSetEntityMovementComponent(
         id: Int, enabled: Boolean, linearSpeed: Float,
         ax: Float, ay: Float, az: Float, patrolAmp: Float,
@@ -119,8 +135,12 @@ object AstaNativeBridge {
     )
     external fun nativeCreatePlayableCharacter(name: String, parentId: Int): Int
     external fun nativeSetCharacterTouchInput(moveX: Float, moveY: Float, sprint: Boolean, jump: Boolean)
+    external fun nativeSetCharacterTouchInputV2(moveX: Float, moveY: Float, sprint: Boolean, jump: Boolean, crouch: Boolean)
     external fun nativeSetCharacterKeyboardInput(
         forward: Boolean, backward: Boolean, left: Boolean, right: Boolean, sprint: Boolean, jump: Boolean,
+    )
+    external fun nativeSetCharacterKeyboardInputV2(
+        forward: Boolean, backward: Boolean, left: Boolean, right: Boolean, sprint: Boolean, jump: Boolean, crouch: Boolean,
     )
     external fun nativeRunCharacterSelfTests(): String
 
@@ -196,6 +216,27 @@ object AstaNativeBridge {
     external fun nativeGetSkeletonState(skeletonId: Int): String
     external fun nativeGetEntityKeyframes(entityId: Int): String
     external fun nativeGetAnimEvents(): String
+
+    // ASTA 0.9 Skeleton Editor, State Machine Config, Skeleton Import & Retargeting
+    external fun nativeSetEntitySelectedBone(entityId: Int, boneIndex: Int)
+    external fun nativeSetEntityBoneOverride(
+        entityId: Int, boneIndex: Int,
+        px: Float, py: Float, pz: Float,
+        rx: Float, ry: Float, rz: Float,
+        sx: Float, sy: Float, sz: Float,
+    ): Boolean
+    external fun nativeResetEntityBoneOverrides(entityId: Int)
+    external fun nativeSetEntityAnimStateMachineConfig(
+        entityId: Int,
+        walkThresh: Float, runThresh: Float, transitionDur: Float,
+        allowJump: Boolean, allowCrouch: Boolean, defaultState: Int,
+    )
+    external fun nativeRegisterSkeletonFromPayload(name: String, payload: String): Int
+    external fun nativeRetargetAnimationClip(
+        srcSkelId: Int, dstSkelId: Int, srcClipId: Int,
+        newClipName: String, boneMapPayload: String,
+    ): String
+    external fun nativeGetSkeletonsList(): String
 
     external fun nativeCreateMaterial(name: String, r: Float, g: Float, b: Float, metallic: Float, roughness: Float): Int
     external fun nativeUpdateMaterial(
@@ -292,6 +333,8 @@ object AstaNativeBridge {
             multiSelectCount = if (raw.size >= 68) raw[63].toInt() else 0,
             activeCharSpeed = if (raw.size >= 68) raw[64] else 0f,
             activeCharGrounded = if (raw.size >= 68) raw[65] > 0.5f else false,
+            activeCharCrouching = if (raw.size >= 70) raw[68] > 0.5f else false,
+            activeCharCameraMode = if (raw.size >= 70) CharacterCameraModeUi.fromNative(raw[69].toInt()) else CharacterCameraModeUi.THIRD_PERSON,
             cameraComponentCount = if (raw.size >= 68) raw[66].toInt() else 0,
             audioComponentCount = if (raw.size >= 68) raw[67].toInt() else 0,
         )
@@ -378,8 +421,18 @@ object AstaNativeBridge {
                     characterEnabled = if (hasComponents) p[70] == "1" else false,
                     characterMoveSpeed = if (hasComponents) p[71].toFloat() else 4.4f,
                     characterRunMult = if (hasComponents) p[72].toFloat() else 1.65f,
+                    characterCrouchSpeedMult = if (p.size >= 89) p[79].toFloat() else 0.55f,
                     characterJumpVel = if (hasComponents) p[73].toFloat() else 5.8f,
+                    characterCapsuleRadius = if (p.size >= 89) p[83].toFloat() else 0.38f,
+                    characterCapsuleHeight = if (p.size >= 89) p[84].toFloat() else 1.78f,
+                    characterCrouchHeight = if (p.size >= 89) p[80].toFloat() else 1.05f,
+                    characterGravityScale = if (p.size >= 89) p[85].toFloat() else 1.0f,
                     characterFollowCam = if (hasComponents) p[74] == "1" else true,
+                    characterCameraMode = if (p.size >= 89) CharacterCameraModeUi.fromNative(p[81].toInt()) else CharacterCameraModeUi.THIRD_PERSON,
+                    characterCameraCollision = if (p.size >= 89) p[82] == "1" else true,
+                    characterFollowDistance = if (p.size >= 89) p[86].toFloat() else 4.4f,
+                    characterFollowHeight = if (p.size >= 89) p[87].toFloat() else 1.75f,
+                    characterCrouching = if (p.size >= 89) p[88] == "1" else false,
                     movementEnabled = if (hasComponents) p[75] == "1" else false,
                     movementLinearSpeed = if (hasComponents) p[76].toFloat() else 2f,
                     movementRotateY = if (hasComponents) p[77].toFloat() else 25f,

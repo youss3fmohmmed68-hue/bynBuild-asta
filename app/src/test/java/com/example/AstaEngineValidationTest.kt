@@ -826,7 +826,7 @@ class AstaEngineValidationTest {
             ambientIntensity = 0.28f,
             shadowQuality = ShadowQuality.HIGH,
         )
-        assertTrue(json.contains("\"version\": 7"))
+        assertTrue(json.contains("\"version\": 9"))
         assertTrue(repo.saveSceneJson("VehicleTrackSave", json))
 
         val loaded = SceneSerializer.fromJson(repo.loadSceneJson("VehicleTrackSave")!!)!!
@@ -1074,7 +1074,7 @@ class AstaEngineValidationTest {
             customClips = customClips,
             entityCustomClipNames = entityCustomClipMap,
         )
-        assertTrue(json.contains("\"version\": 7"))
+        assertTrue(json.contains("\"version\": 9"))
         assertTrue(repo.saveSceneJson("AnimShowcaseV6", json))
 
         val loaded = SceneSerializer.fromJson(repo.loadSceneJson("AnimShowcaseV6")!!)!!

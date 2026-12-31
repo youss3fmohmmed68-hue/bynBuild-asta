@@ -10,7 +10,8 @@ const char* AnimationController::StateName(AnimStateId state) {
         case AnimStateId::Idle:   return "Idle";
         case AnimStateId::Walk:   return "Walk";
         case AnimStateId::Run:    return "Run";
-        case AnimStateId::Action: return "Action";
+        case AnimStateId::Action: return "Jump";
+        case AnimStateId::Crouch: return "Crouch";
     }
     return "Idle";
 }
@@ -76,13 +77,17 @@ void AnimationController::EvaluateStateMachine(
     std::vector<PoseTransform>& outLocalPose,
     std::vector<AnimationEvent>& outEvents
 ) {
-    // 1. Resolve target state from parameters
-    AnimStateId desired = comp.currentState;
-    if (!comp.stateGroundedParam || comp.actionTrigger) {
+    // 1. Resolve target state from live Animation Blueprint parameters
+    const f32 walkThresh = std::max(0.1f, comp.smWalkThreshold);
+    const f32 runThresh = std::max(walkThresh + 0.5f, comp.smRunThreshold);
+    AnimStateId desired = comp.smDefaultState;
+    if (comp.smAllowJump && (!comp.stateGroundedParam || comp.actionTrigger)) {
         desired = AnimStateId::Action;
-    } else if (comp.stateSpeedParam >= 4.2f) {
+    } else if (comp.smAllowCrouch && comp.stateCrouchingParam && comp.stateGroundedParam) {
+        desired = AnimStateId::Crouch;
+    } else if (comp.stateSpeedParam >= runThresh) {
         desired = AnimStateId::Run;
-    } else if (comp.stateSpeedParam >= 0.45f) {
+    } else if (comp.stateSpeedParam >= walkThresh) {
         desired = AnimStateId::Walk;
     } else {
         desired = AnimStateId::Idle;
@@ -110,13 +115,15 @@ void AnimationController::EvaluateStateMachine(
     }
 
     // 3. Resolve primary active clip & advance playback timeline
-
     const AnimationClip* activeClip = nullptr;
     if (comp.targetState == AnimStateId::Action && clipAction) {
         activeClip = clipAction;
-    } else if (comp.stateSpeedParam >= 4.2f && clipRun) {
+    } else if (comp.targetState == AnimStateId::Crouch) {
+        // Honest behavior: no fabricated skeletal crouch clip; blend Idle/Walk based on speed
+        activeClip = (comp.stateSpeedParam >= walkThresh && clipWalk) ? clipWalk : clipIdle;
+    } else if (comp.stateSpeedParam >= runThresh && clipRun) {
         activeClip = clipRun;
-    } else if (comp.stateSpeedParam >= 0.45f && clipWalk) {
+    } else if (comp.stateSpeedParam >= walkThresh && clipWalk) {
         activeClip = clipWalk;
     } else {
         activeClip = clipIdle;

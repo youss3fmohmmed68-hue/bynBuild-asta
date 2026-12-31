@@ -58,6 +58,22 @@ import com.example.engine.StressStageResult
 import com.example.engine.StressStageSpec
 import com.example.engine.TransformTool
 import com.example.engine.Vec3Data
+import com.example.engine.AnimBlueprintDef
+import com.example.engine.AnimCondOp
+import com.example.engine.AnimCondParam
+import com.example.engine.AnimStateNodeDef
+import com.example.engine.AnimTransitionDef
+import com.example.engine.BoneTransformOverrideUi
+import com.example.engine.CharacterAssetDef
+import com.example.engine.CharacterCameraModeUi
+import com.example.engine.CharacterStudioMode
+import com.example.engine.MobileControlsConfig
+import com.example.engine.RetargetBoneMapping
+import com.example.engine.RetargetConfigDef
+import com.example.engine.RetargetValidationReport
+import com.example.engine.SkeletonAssetDef
+import com.example.engine.SkeletonBoneDef
+import com.example.engine.SkeletonRetargetValidator
 import com.example.engine.VehicleCameraModeUi
 import com.example.engine.VolumetricCloudUi
 import com.example.engine.WindowConfigUi
@@ -1074,6 +1090,11 @@ class EditorViewModel : ViewModel() {
             val entries = filterEntries(repository, _uiState.value.currentFolder, _uiState.value.assetSearchQuery, _uiState.value.assetTypeFilter)
             val blueprints = repository.loadBlueprints()
             val loadedLayout = repository.loadEditorLayout()
+            val mobileControls = repository.loadMobileControlsConfig()
+            val charAssets = repository.loadCharacterAssets()
+            val skelAssets = repository.loadSkeletonAssets()
+            val animBps = repository.loadAnimBlueprints()
+            val rtConfigs = repository.loadRetargetConfigs()
             val records = repository.assetDatabase.getAll()
             val recent = repository.loadRecentScenes()
             val backups = repository.listBackups()
@@ -1086,6 +1107,13 @@ class EditorViewModel : ViewModel() {
                     selectedBlueprintId = st.selectedBlueprintId.ifBlank { blueprints.firstOrNull()?.id.orEmpty() },
                     windowConfigs = loadedLayout?.first ?: st.windowConfigs,
                     floatingWindowId = loadedLayout?.second ?: st.floatingWindowId,
+                    mobileControlsConfig = mobileControls,
+                    characterAssets = charAssets,
+                    skeletonAssets = skelAssets,
+                    animBlueprints = animBps,
+                    selectedAnimBlueprintId = st.selectedAnimBlueprintId.ifBlank { animBps.firstOrNull()?.id.orEmpty() },
+                    selectedSkeletonAssetId = st.selectedSkeletonAssetId.ifBlank { skelAssets.firstOrNull()?.id.orEmpty() },
+                    retargetConfigs = rtConfigs,
                     recentSceneFiles = recent,
                     projectBackups = backups,
                 )
@@ -1447,8 +1475,12 @@ class EditorViewModel : ViewModel() {
                     )
                 }
                 if (e.characterEnabled) {
-                    AstaNativeBridge.nativeSetEntityCharacterComponent(
-                        newId, true, e.characterMoveSpeed, e.characterRunMult, e.characterJumpVel, e.characterFollowCam
+                    AstaNativeBridge.nativeSetEntityCharacterSettings(
+                        newId, true, e.characterMoveSpeed, e.characterRunMult, e.characterCrouchSpeedMult,
+                        e.characterJumpVel, e.characterCapsuleRadius, e.characterCapsuleHeight,
+                        e.characterCrouchHeight, e.characterGravityScale,
+                        e.characterCameraMode.nativeValue, e.characterCameraCollision,
+                        e.characterFollowDistance, e.characterFollowHeight,
                     )
                 }
                 if (e.movementEnabled) {
@@ -2046,7 +2078,7 @@ class EditorViewModel : ViewModel() {
     fun togglePlayStop() {
         val next = !_uiState.value.isPlaying
         val camMode = _uiState.value.vehicleCameraMode
-        _uiState.update { it.copy(isPlaying = next, simPaused = false) }
+        _uiState.update { it.copy(isPlaying = next, simPaused = false, editingMobileControls = false) }
         glView?.runOnGlThread(syncAfter = true) {
             AstaNativeBridge.nativeSetSimPaused(false)
             if (next) {
@@ -2054,8 +2086,8 @@ class EditorViewModel : ViewModel() {
             } else {
                 AstaNativeBridge.nativeSetVehicleTouchInput(0f, 0f, 0f, false)
                 AstaNativeBridge.nativeSetVehicleKeyboardInput(false, false, false, false, false)
-                AstaNativeBridge.nativeSetCharacterTouchInput(0f, 0f, false, false)
-                AstaNativeBridge.nativeSetCharacterKeyboardInput(false, false, false, false, false, false)
+                AstaNativeBridge.nativeSetCharacterTouchInputV2(0f, 0f, false, false, false)
+                AstaNativeBridge.nativeSetCharacterKeyboardInputV2(false, false, false, false, false, false, false)
             }
             AstaNativeBridge.nativeSetPlaying(next)
         }
@@ -3095,16 +3127,84 @@ class EditorViewModel : ViewModel() {
     }
 
     fun updateCharacterComponent(entity: SceneEntityUi, recordUndo: Boolean = true) {
+        val synced = entity.copy(
+            characterFollowCam = entity.characterCameraMode != CharacterCameraModeUi.FREE,
+            characterCrouchHeight = entity.characterCrouchHeight.coerceIn(0.65f, (entity.characterCapsuleHeight - 0.15f).coerceAtLeast(0.7f)),
+        )
         if (recordUndo) pushUndoSnapshot()
         _uiState.update { st ->
-            st.copy(entities = st.entities.map { if (it.id == entity.id) entity else it })
+            st.copy(entities = st.entities.map { if (it.id == synced.id) synced else it })
         }
         glView?.runOnGlThread(syncAfter = recordUndo) {
-            AstaNativeBridge.nativeSetEntityCharacterComponent(
-                entity.id, entity.characterEnabled, entity.characterMoveSpeed,
-                entity.characterRunMult, entity.characterJumpVel, entity.characterFollowCam,
+            AstaNativeBridge.nativeSetEntityCharacterSettings(
+                synced.id,
+                synced.characterEnabled,
+                synced.characterMoveSpeed,
+                synced.characterRunMult,
+                synced.characterCrouchSpeedMult,
+                synced.characterJumpVel,
+                synced.characterCapsuleRadius,
+                synced.characterCapsuleHeight,
+                synced.characterCrouchHeight,
+                synced.characterGravityScale,
+                synced.characterCameraMode.nativeValue,
+                synced.characterCameraCollision,
+                synced.characterFollowDistance,
+                synced.characterFollowHeight,
             )
         }
+    }
+
+    fun setCharacterCameraMode(entityId: Int, mode: CharacterCameraModeUi) {
+        val target = _uiState.value.entities.firstOrNull { it.id == entityId } ?: return
+        val updated = target.copy(
+            characterCameraMode = mode,
+            characterFollowCam = mode != CharacterCameraModeUi.FREE,
+        )
+        updateCharacterComponent(updated, recordUndo = false)
+        setStatus("Character Camera: ${mode.label}")
+    }
+
+    fun cycleCharacterCameraMode() {
+        val active = _uiState.value.entities.firstOrNull { it.characterEnabled } ?: return
+        val next = when (active.characterCameraMode) {
+            CharacterCameraModeUi.THIRD_PERSON -> CharacterCameraModeUi.FIRST_PERSON
+            CharacterCameraModeUi.FIRST_PERSON -> CharacterCameraModeUi.FREE
+            CharacterCameraModeUi.FREE -> CharacterCameraModeUi.THIRD_PERSON
+        }
+        setCharacterCameraMode(active.id, next)
+    }
+
+    fun updateMobileControlsConfig(config: MobileControlsConfig, persist: Boolean = true) {
+        val clamped = config.copy(
+            joystickOffsetX = config.joystickOffsetX.coerceIn(-120f, 180f),
+            joystickOffsetY = config.joystickOffsetY.coerceIn(-180f, 60f),
+            joystickScale = config.joystickScale.coerceIn(0.7f, 1.5f),
+            actionsOffsetX = config.actionsOffsetX.coerceIn(-180f, 120f),
+            actionsOffsetY = config.actionsOffsetY.coerceIn(-180f, 60f),
+            actionsScale = config.actionsScale.coerceIn(0.7f, 1.5f),
+            opacity = config.opacity.coerceIn(0.35f, 1.0f),
+        )
+        _uiState.update { it.copy(mobileControlsConfig = clamped) }
+        if (persist) {
+            val r = repo
+            if (r != null) {
+                viewModelScope.launch(Dispatchers.IO) { r.saveMobileControlsConfig(clamped) }
+            }
+        }
+    }
+
+    fun setEditingMobileControls(editing: Boolean) {
+        val allowed = editing && _uiState.value.isPlaying
+        _uiState.update { it.copy(editingMobileControls = allowed) }
+        if (allowed) {
+            setStatus("HUD Edit Mode: Drag controls to reposition · Adjust scale & opacity")
+        }
+    }
+
+    fun resetMobileControlsConfig() {
+        updateMobileControlsConfig(MobileControlsConfig(), persist = true)
+        setStatus("Mobile controls reset to defaults")
     }
 
     fun updateMovementComponent(entity: SceneEntityUi, recordUndo: Boolean = true) {
@@ -3152,19 +3252,19 @@ class EditorViewModel : ViewModel() {
         setStatus("Created Playable Character $name (Press Play & move via HUD or WASD)")
     }
 
-    fun setCharacterTouchInput(moveX: Float, moveY: Float, sprint: Boolean, jump: Boolean) {
+    fun setCharacterTouchInput(moveX: Float, moveY: Float, sprint: Boolean, jump: Boolean, crouch: Boolean = false) {
         if (!AstaNativeBridge.isLoaded()) return
         glView?.runOnGlThread {
-            AstaNativeBridge.nativeSetCharacterTouchInput(moveX, moveY, sprint, jump)
+            AstaNativeBridge.nativeSetCharacterTouchInputV2(moveX, moveY, sprint, jump, crouch)
         }
     }
 
     fun setCharacterKeyboardInput(
-        forward: Boolean, backward: Boolean, left: Boolean, right: Boolean, sprint: Boolean, jump: Boolean,
+        forward: Boolean, backward: Boolean, left: Boolean, right: Boolean, sprint: Boolean, jump: Boolean, crouch: Boolean = false,
     ) {
         if (!AstaNativeBridge.isLoaded()) return
         glView?.runOnGlThread {
-            AstaNativeBridge.nativeSetCharacterKeyboardInput(forward, backward, left, right, sprint, jump)
+            AstaNativeBridge.nativeSetCharacterKeyboardInputV2(forward, backward, left, right, sprint, jump, crouch)
         }
     }
 
@@ -4344,13 +4444,38 @@ class EditorViewModel : ViewModel() {
                                         )
                                     }
 
+                                    var registeredSkel = importResult.skeletonAsset
+                                    if (registeredSkel != null && registeredSkel.bones.isNotEmpty()) {
+                                        val nativeSkelId = AstaNativeBridge.nativeRegisterSkeletonFromPayload(
+                                            registeredSkel.name, registeredSkel.toNativePayload()
+                                        )
+                                        if (nativeSkelId > 0) {
+                                            registeredSkel = registeredSkel.copy(nativeId = nativeSkelId)
+                                        }
+                                    }
+
                                     if (assignedTexId > 0 && importResult.importedMaterials.isNotEmpty()) {
                                         val matId = importResult.importedMaterials.first().id
                                         AstaNativeBridge.nativeAssignMaterialTexture(matId, assignedTexId, false)
                                     }
 
                                     _uiState.update { st ->
+                                        val updatedSkels = if (registeredSkel != null) {
+                                            st.skeletonAssets.filterNot { it.id == registeredSkel.id } + registeredSkel
+                                        } else st.skeletonAssets
+                                        val updatedEntities = if (entityId > 0) {
+                                            st.entities.map { ent ->
+                                                if (ent.id == entityId) ent.copy(
+                                                    characterAvailableParts = importResult.meshParts,
+                                                    characterSkeletonRef = registeredSkel?.id ?: ent.characterSkeletonRef,
+                                                    characterMeshRef = "Content/Characters/${importResult.modelName}.achar",
+                                                ) else ent
+                                            }
+                                        } else st.entities
                                         st.copy(
+                                            skeletonAssets = updatedSkels,
+                                            entities = updatedEntities,
+                                            studioLastError = importResult.warnings.joinToString(" · "),
                                             statusMessage = if (entityId > 0) {
                                                 if (importResult.isCharacter) {
                                                     "Imported 3D Character: ${file.name} (#$entityId, ${importResult.boneCount} bones, ${importResult.vertexCount} verts)"
@@ -5027,6 +5152,491 @@ class EditorViewModel : ViewModel() {
                 }
             }
         }
+    }
+
+    // ==================== ASTA ENGINE 0.9 Character Creator & Animation Studio ====================
+
+    fun openCharacterStudio(mode: CharacterStudioMode) {
+        _uiState.update {
+            it.copy(
+                characterStudioMode = mode,
+                studioLastError = "",
+                skeletonDebugVisible = if (mode == CharacterStudioMode.SKELETON_EDITOR) true else it.skeletonDebugVisible,
+            )
+        }
+        if (mode == CharacterStudioMode.SKELETON_EDITOR) {
+            glView?.runOnGlThread { AstaNativeBridge.nativeSetSkeletonDebugVisible(true) }
+        }
+        // Ensure a character is selected if entering editor/skeleton/blueprint mode
+        if (mode != CharacterStudioMode.NONE && mode != CharacterStudioMode.CREATE_CHARACTER) {
+            val active = _uiState.value.selectedEntity
+            if (active == null || (!active.characterEnabled && active.type != EntityType.SKINNED_MESH)) {
+                val firstChar = _uiState.value.entities.firstOrNull { it.characterEnabled || it.type == EntityType.SKINNED_MESH }
+                if (firstChar != null) selectEntity(firstChar.id)
+            }
+        }
+    }
+
+    fun closeCharacterStudio() {
+        _uiState.update { it.copy(characterStudioMode = CharacterStudioMode.NONE, studioLastError = "") }
+    }
+
+    fun createCharacterFromCreator(
+        name: String,
+        scale: Vec3Data,
+        location: Vec3Data,
+        rotationDeg: Vec3Data,
+        skeletonRef: String,
+        animBlueprintRef: String,
+        materialId: Int,
+        addToScene: Boolean,
+        saveAsset: Boolean,
+    ): CharacterAssetDef {
+        val cleanName = name.trim().ifBlank { "Character_${_uiState.value.characterAssets.size + 1}" }
+        val skel = _uiState.value.skeletonAssets.firstOrNull { it.id == skeletonRef || it.name == skeletonRef }
+            ?: SkeletonAssetDef.defaultHumanoid12()
+        val def = CharacterAssetDef(
+            id = cleanName.replace(Regex("[^A-Za-z0-9_\\-]"), "_"),
+            name = cleanName,
+            meshRef = "Content/Characters/${cleanName}.achar",
+            skeletonRef = skel.id,
+            animBlueprintRef = animBlueprintRef.ifBlank { "ABP_Humanoid_Default" },
+            scale = Vec3Data(
+                scale.x.coerceIn(0.1f, 10f),
+                scale.y.coerceIn(0.1f, 10f),
+                scale.z.coerceIn(0.1f, 10f),
+            ),
+            location = location,
+            rotationDeg = rotationDeg,
+            boneCount = skel.bones.size,
+            sourceFormat = skel.sourceFormat,
+        )
+        if (saveAsset) {
+            _uiState.update { st ->
+                val list = st.characterAssets.filterNot { it.id == def.id } + def
+                st.copy(characterAssets = list)
+            }
+            repo?.let { r ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    r.saveCharacterAsset(def)
+                    r.refreshAssetIndex()
+                }
+            }
+        }
+        if (addToScene) {
+            pushUndoSnapshot()
+            val bp = _uiState.value.animBlueprints.firstOrNull { it.id == def.animBlueprintRef }
+            if (glView != null && AstaNativeBridge.isLoaded()) {
+                glView?.runOnGlThread(syncAfter = true) {
+                    val eid = AstaNativeBridge.nativeCreatePlayableCharacter(def.name, 0)
+                    if (eid > 0) {
+                        AstaNativeBridge.nativeSetEntityTransform(
+                            eid,
+                            def.location.x, def.location.y, def.location.z,
+                            def.rotationDeg.x, def.rotationDeg.y, def.rotationDeg.z,
+                            def.scale.x, def.scale.y, def.scale.z,
+                        )
+                        if (materialId > 0) AstaNativeBridge.nativeSetEntityMaterial(eid, materialId)
+                        if (bp != null) {
+                            AstaNativeBridge.nativeSetEntityAnimStateMachineConfig(
+                                eid,
+                                bp.resolvedRuntimeWalkThreshold(),
+                                bp.resolvedRuntimeRunThreshold(),
+                                bp.transitionDurationSec,
+                                bp.allowJump,
+                                bp.allowCrouch,
+                                bp.defaultStateNativeIndex(),
+                            )
+                        }
+                    }
+                }
+            } else {
+                val nextId = (_uiState.value.entities.maxOfOrNull { it.id } ?: 0) + 1
+                val entity = SceneEntityUi(
+                    id = nextId,
+                    parentId = 0,
+                    name = def.name,
+                    type = EntityType.SKINNED_MESH,
+                    materialId = materialId.coerceAtLeast(1),
+                    position = def.location,
+                    rotation = def.rotationDeg,
+                    scale = def.scale,
+                    physicsEnabled = true,
+                    collisionEnabled = true,
+                    animEnabled = true,
+                    animUseStateMachine = true,
+                    animPlaying = true,
+                    characterEnabled = true,
+                    cameraEnabled = true,
+                    characterMeshRef = def.meshRef,
+                    characterSkeletonRef = def.skeletonRef,
+                    characterAnimBlueprintRef = def.animBlueprintRef,
+                    characterAvailableParts = def.availableMeshParts,
+                    characterHiddenParts = def.hiddenMeshParts,
+                    characterMaterialSlotRefs = def.materialSlotRefs,
+                )
+                _uiState.update {
+                    it.copy(entities = it.entities + entity, selectedEntityId = nextId, multiSelectIds = setOf(nextId), isDirty = true)
+                }
+            }
+        }
+        appendLog("INFO", "CharacterCreator", "Created character '${def.name}' (skel=${def.skeletonRef}, abp=${def.animBlueprintRef})")
+        setStatus("Created character '${def.name}'")
+        return def
+    }
+
+    fun saveSelectedCharacterAsset() {
+        val sel = _uiState.value.selectedEntity ?: return
+        val def = CharacterAssetDef(
+            id = sel.name.replace(Regex("[^A-Za-z0-9_\\-]"), "_").ifBlank { "Character_${sel.id}" },
+            name = sel.name,
+            meshRef = sel.characterMeshRef.ifBlank { "Content/Characters/${sel.name}.achar" },
+            skeletonRef = sel.characterSkeletonRef,
+            animBlueprintRef = sel.characterAnimBlueprintRef,
+            scale = sel.scale,
+            location = sel.position,
+            rotationDeg = sel.rotation,
+            walkSpeed = sel.characterMoveSpeed,
+            runMult = sel.characterRunMult,
+            crouchSpeedMult = sel.characterCrouchSpeedMult,
+            jumpVelocity = sel.characterJumpVel,
+            gravityScale = sel.characterGravityScale,
+            cameraMode = sel.characterCameraMode,
+            hiddenMeshParts = sel.characterHiddenParts,
+            availableMeshParts = sel.characterAvailableParts,
+            materialSlotRefs = sel.characterMaterialSlotRefs,
+        )
+        _uiState.update { st ->
+            st.copy(characterAssets = st.characterAssets.filterNot { it.id == def.id } + def)
+        }
+        repo?.let { r ->
+            viewModelScope.launch(Dispatchers.IO) {
+                r.saveCharacterAsset(def)
+                r.refreshAssetIndex()
+            }
+        }
+        setStatus("Saved character asset '${def.name}.achar.json'")
+    }
+
+    fun assignSkeletonToEntity(entityId: Int, skeletonId: String) {
+        val skel = _uiState.value.skeletonAssets.firstOrNull { it.id == skeletonId } ?: return
+        _uiState.update { st ->
+            st.copy(
+                entities = st.entities.map {
+                    if (it.id == entityId) it.copy(characterSkeletonRef = skel.id) else it
+                },
+                selectedSkeletonAssetId = skel.id,
+                isDirty = true,
+            )
+        }
+        if (AstaNativeBridge.isLoaded() && skel.nativeId == 0) {
+            glView?.runOnGlThread(syncAfter = true) {
+                val nativeId = AstaNativeBridge.nativeRegisterSkeletonFromPayload(skel.name, skel.toNativePayload())
+                if (nativeId > 0) {
+                    _uiState.update { st ->
+                        st.copy(
+                            skeletonAssets = st.skeletonAssets.map { if (it.id == skel.id) it.copy(nativeId = nativeId) else it },
+                        )
+                    }
+                }
+            }
+        }
+        setStatus("Assigned skeleton '${skel.name}' (${skel.bones.size} bones)")
+    }
+
+    fun createNewSkeletonAsset(name: String): SkeletonAssetDef {
+        val clean = name.trim().ifBlank { "Skel_Custom_${_uiState.value.skeletonAssets.size + 1}" }
+        val base = SkeletonAssetDef.defaultHumanoid12().copy(
+            id = clean.replace(Regex("[^A-Za-z0-9_\\-]"), "_"),
+            name = clean,
+            sourceFormat = "Custom",
+            nativeId = 0,
+        )
+        _uiState.update { st ->
+            st.copy(
+                skeletonAssets = st.skeletonAssets.filterNot { it.id == base.id } + base,
+                selectedSkeletonAssetId = base.id,
+            )
+        }
+        repo?.let { r ->
+            viewModelScope.launch(Dispatchers.IO) {
+                r.saveSkeletonAsset(base)
+                r.refreshAssetIndex()
+            }
+        }
+        setStatus("Created skeleton asset '${base.name}.askel'")
+        return base
+    }
+
+    fun toggleCharacterMeshPart(entityId: Int, partName: String) {
+        _uiState.update { st ->
+            st.copy(
+                entities = st.entities.map { e ->
+                    if (e.id != entityId) e
+                    else {
+                        val nextHidden = if (partName in e.characterHiddenParts) e.characterHiddenParts - partName
+                        else e.characterHiddenParts + partName
+                        e.copy(characterHiddenParts = nextHidden)
+                    }
+                },
+                isDirty = true,
+            )
+        }
+    }
+
+    fun selectSkeletonBone(entityId: Int, boneIndex: Int) {
+        _uiState.update { it.copy(selectedBoneIndex = boneIndex) }
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread {
+                AstaNativeBridge.nativeSetEntitySelectedBone(entityId, boneIndex)
+            }
+        }
+    }
+
+    fun setBoneTransformOverride(
+        entityId: Int,
+        boneIndex: Int,
+        posOffset: Vec3Data,
+        rotOffsetDeg: Vec3Data,
+        scaleMul: Vec3Data,
+    ) {
+        val ov = BoneTransformOverrideUi(
+            boneIndex = boneIndex,
+            posOffset = posOffset,
+            rotOffsetDeg = rotOffsetDeg,
+            scaleMul = Vec3Data(
+                scaleMul.x.coerceIn(0.1f, 4f),
+                scaleMul.y.coerceIn(0.1f, 4f),
+                scaleMul.z.coerceIn(0.1f, 4f),
+            ),
+        )
+        _uiState.update { st ->
+            val entityMap = st.boneOverridesByEntity[entityId].orEmpty().toMutableMap()
+            entityMap[boneIndex] = ov
+            st.copy(
+                selectedBoneIndex = boneIndex,
+                boneOverridesByEntity = st.boneOverridesByEntity + (entityId to entityMap),
+            )
+        }
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread {
+                AstaNativeBridge.nativeSetEntityBoneOverride(
+                    entityId, boneIndex,
+                    ov.posOffset.x, ov.posOffset.y, ov.posOffset.z,
+                    ov.rotOffsetDeg.x, ov.rotOffsetDeg.y, ov.rotOffsetDeg.z,
+                    ov.scaleMul.x, ov.scaleMul.y, ov.scaleMul.z,
+                )
+            }
+        }
+    }
+
+    fun resetBoneOverride(entityId: Int, boneIndex: Int) {
+        _uiState.update { st ->
+            val entityMap = st.boneOverridesByEntity[entityId].orEmpty() - boneIndex
+            st.copy(boneOverridesByEntity = st.boneOverridesByEntity + (entityId to entityMap))
+        }
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread {
+                AstaNativeBridge.nativeSetEntityBoneOverride(entityId, boneIndex, 0f, 0f, 0f, 0f, 0f, 0f, 1f, 1f, 1f)
+            }
+        }
+    }
+
+    fun resetSkeletonPose(entityId: Int) {
+        _uiState.update { st ->
+            st.copy(boneOverridesByEntity = st.boneOverridesByEntity - entityId)
+        }
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread {
+                AstaNativeBridge.nativeResetEntityBoneOverrides(entityId)
+            }
+        }
+        setStatus("Skeleton pose reset to rest pose (source asset unchanged)")
+    }
+
+    // ---------- Animation Blueprint (State Machine) ----------
+    fun selectAnimBlueprint(bpId: String) {
+        _uiState.update { it.copy(selectedAnimBlueprintId = bpId) }
+    }
+
+    fun createAnimBlueprint(name: String): AnimBlueprintDef {
+        val clean = name.trim().ifBlank { "ABP_Character_${_uiState.value.animBlueprints.size + 1}" }
+        val bp = AnimBlueprintDef.defaultHumanoid().copy(
+            id = clean.replace(Regex("[^A-Za-z0-9_\\-]"), "_"),
+            name = clean,
+        )
+        _uiState.update { st ->
+            st.copy(animBlueprints = st.animBlueprints + bp, selectedAnimBlueprintId = bp.id)
+        }
+        repo?.let { r ->
+            viewModelScope.launch(Dispatchers.IO) {
+                r.saveAnimBlueprint(bp)
+                r.refreshAssetIndex()
+            }
+        }
+        setStatus("Created Animation Blueprint '${bp.name}'")
+        return bp
+    }
+
+    fun updateAnimBlueprint(bp: AnimBlueprintDef, saveDisk: Boolean = true) {
+        _uiState.update { st ->
+            st.copy(animBlueprints = st.animBlueprints.map { if (it.id == bp.id) bp else it })
+        }
+        if (saveDisk) {
+            repo?.let { r ->
+                viewModelScope.launch(Dispatchers.IO) { r.saveAnimBlueprint(bp) }
+            }
+        }
+        // Push live rules to any scene character referencing this Animation Blueprint
+        val walkT = bp.resolvedRuntimeWalkThreshold()
+        val runT = bp.resolvedRuntimeRunThreshold()
+        val defState = bp.defaultStateNativeIndex()
+        _uiState.value.entities.filter { it.characterAnimBlueprintRef == bp.id }.forEach { ent ->
+            if (AstaNativeBridge.isLoaded()) {
+                glView?.runOnGlThread {
+                    AstaNativeBridge.nativeSetEntityAnimStateMachineConfig(
+                        ent.id, walkT, runT, bp.transitionDurationSec, bp.allowJump, bp.allowCrouch, defState
+                    )
+                }
+            }
+        }
+    }
+
+    fun assignAnimBlueprintToEntity(entityId: Int, bpId: String) {
+        val bp = _uiState.value.animBlueprints.firstOrNull { it.id == bpId } ?: return
+        _uiState.update { st ->
+            st.copy(
+                entities = st.entities.map {
+                    if (it.id == entityId) it.copy(characterAnimBlueprintRef = bp.id, animUseStateMachine = true) else it
+                },
+                selectedAnimBlueprintId = bp.id,
+                isDirty = true,
+            )
+        }
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread {
+                AstaNativeBridge.nativeSetEntityAnimStateMachineConfig(
+                    entityId,
+                    bp.resolvedRuntimeWalkThreshold(),
+                    bp.resolvedRuntimeRunThreshold(),
+                    bp.transitionDurationSec,
+                    bp.allowJump,
+                    bp.allowCrouch,
+                    bp.defaultStateNativeIndex(),
+                )
+            }
+        }
+        setStatus("Assigned Animation Blueprint '${bp.name}'")
+    }
+
+    fun addAnimState(bpId: String, stateName: String, clipName: String = "") {
+        val bp = _uiState.value.animBlueprints.firstOrNull { it.id == bpId } ?: return
+        val newId = "state_${stateName.lowercase().replace(Regex("[^a-z0-9]"), "_")}_${bp.states.size}"
+        val node = AnimStateNodeDef(
+            id = newId,
+            name = stateName.ifBlank { "State_${bp.states.size}" },
+            clipName = clipName,
+            posX = (0.20f + (bp.states.size % 4) * 0.18f).coerceIn(0.08f, 0.85f),
+            posY = (0.25f + (bp.states.size / 4) * 0.25f).coerceIn(0.10f, 0.80f),
+        )
+        updateAnimBlueprint(bp.copy(states = bp.states + node))
+    }
+
+    fun deleteAnimState(bpId: String, stateId: String) {
+        val bp = _uiState.value.animBlueprints.firstOrNull { it.id == bpId } ?: return
+        if (bp.states.size <= 1) return
+        val remaining = bp.states.filterNot { it.id == stateId }
+        val newDefault = if (bp.defaultStateId == stateId) remaining.first().id else bp.defaultStateId
+        val updatedTransitions = bp.transitions.filter { it.fromStateId != stateId && it.toStateId != stateId }
+        updateAnimBlueprint(bp.copy(defaultStateId = newDefault, states = remaining, transitions = updatedTransitions))
+    }
+
+    fun connectAnimStates(
+        bpId: String, fromStateId: String, toStateId: String,
+        param: AnimCondParam, op: AnimCondOp, threshold: Float, blendSec: Float = 0.20f,
+    ) {
+        val bp = _uiState.value.animBlueprints.firstOrNull { it.id == bpId } ?: return
+        if (fromStateId == toStateId) return
+        val tr = AnimTransitionDef(
+            id = "tr_${System.currentTimeMillis()}_${bp.transitions.size}",
+            fromStateId = fromStateId,
+            toStateId = toStateId,
+            param = param,
+            op = op,
+            threshold = threshold,
+            blendDurationSec = blendSec.coerceIn(0.05f, 2f),
+        )
+        updateAnimBlueprint(bp.copy(transitions = bp.transitions + tr))
+    }
+
+    fun setDefaultAnimState(bpId: String, stateId: String) {
+        val bp = _uiState.value.animBlueprints.firstOrNull { it.id == bpId } ?: return
+        updateAnimBlueprint(
+            bp.copy(
+                defaultStateId = stateId,
+                states = bp.states.map { it.copy(isDefault = it.id == stateId) },
+            )
+        )
+    }
+
+    // ---------- Animation Retargeting ----------
+    fun analyzeRetargetCompatibility(
+        srcSkeletonId: String,
+        dstSkeletonId: String,
+        overrides: Map<String, String> = emptyMap(),
+    ): RetargetValidationReport {
+        val src = _uiState.value.skeletonAssets.firstOrNull { it.id == srcSkeletonId } ?: SkeletonAssetDef.defaultHumanoid12()
+        val dst = _uiState.value.skeletonAssets.firstOrNull { it.id == dstSkeletonId } ?: SkeletonAssetDef.defaultHumanoid12()
+        return SkeletonRetargetValidator.analyze(src, dst, overrides)
+    }
+
+    fun executeRetargetAnimation(
+        srcSkeletonId: String,
+        dstSkeletonId: String,
+        clipId: Int,
+        clipName: String,
+        newClipName: String,
+        customMappings: Map<String, String> = emptyMap(),
+    ): String {
+        val src = _uiState.value.skeletonAssets.firstOrNull { it.id == srcSkeletonId }
+        val dst = _uiState.value.skeletonAssets.firstOrNull { it.id == dstSkeletonId }
+        if (src == null || dst == null) return "ERROR: Select both source and target skeletons."
+        val report = SkeletonRetargetValidator.analyze(src, dst, customMappings)
+        if (!report.isCompatible) {
+            val msg = "Incompatible skeletons (${report.compatibilityPercent}% match). Missing target bones: ${report.missingTargetBones.joinToString(", ")}"
+            _uiState.update { it.copy(studioLastError = msg) }
+            return msg
+        }
+        val cfg = RetargetConfigDef(
+            id = "RT_${src.id}_to_${dst.id}",
+            name = newClipName.ifBlank { "${clipName}_Retargeted" },
+            sourceSkeletonName = src.name,
+            targetSkeletonName = dst.name,
+            clipName = clipName,
+            mappings = report.mappings,
+        )
+        _uiState.update { st ->
+            st.copy(
+                retargetConfigs = st.retargetConfigs.filterNot { it.id == cfg.id } + cfg,
+                studioLastError = "",
+            )
+        }
+        repo?.let { r ->
+            viewModelScope.launch(Dispatchers.IO) {
+                r.saveRetargetConfig(cfg)
+                r.refreshAssetIndex()
+            }
+        }
+        if (AstaNativeBridge.isLoaded() && src.nativeId > 0 && dst.nativeId > 0) {
+            var res = ""
+            glView?.runOnGlThread(syncAfter = true) {
+                res = AstaNativeBridge.nativeRetargetAnimationClip(
+                    src.nativeId, dst.nativeId, clipId, cfg.name, report.toNativeMapPayload()
+                )
+            }
+            return res.ifBlank { "Saved retargeting config '${cfg.id}' (${report.compatibilityPercent}% compatible)" }
+        }
+        return "Saved retargeting config '${cfg.id}' (${report.mappings.size} bones mapped, ${report.compatibilityPercent}%)"
     }
 
     fun openDialog(type: EditorDialogType) = _uiState.update { it.copy(activeDialog = type) }

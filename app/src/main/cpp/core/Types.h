@@ -188,6 +188,8 @@ struct RenderStats {
     bool activeCharGrounded   = false;
     u32 cameraComponentCount  = 0;
     u32 audioComponentCount   = 0;
+    bool activeCharCrouching  = false;
+    i32 activeCharCameraMode  = 0;
 };
 
 struct EngineTelemetry {

@@ -13,7 +13,10 @@ enum class AssetTypeTag(val label: String) {
     MESH("Mesh"),
     MODEL("Model"),
     CHARACTER("Character"),
+    SKELETAL_MESH("Skeletal Mesh"),
+    SKELETON("Skeleton"),
     ANIMATION("Animation"),
+    ANIM_BLUEPRINT("Anim Blueprint"),
     AUDIO("Audio"),
     VEHICLE("Vehicle"),
     UI("UI"),
@@ -27,13 +30,17 @@ enum class AssetTypeTag(val label: String) {
             val e = ext.lowercase()
             return when {
                 e == "asta" || lowerPath.contains("/maps/") || lowerPath.contains("/scenes/") -> MAP
+                e == "aabp" || lowerPath.contains("/animationblueprints/") -> ANIM_BLUEPRINT
                 e == "abp" || lowerPath.contains("/blueprints/") -> BLUEPRINT
                 e == "amat" || lowerPath.contains("/materials/") -> MATERIAL
                 e in setOf("png", "jpg", "jpeg", "webp") || lowerPath.contains("/textures/") -> TEXTURE
-                e == "askel" || lowerPath.contains("/characters/") -> CHARACTER
+                e == "askel" || lowerPath.contains("/skeletons/") -> SKELETON
+                e == "aretarget" || lowerPath.contains("/retargetconfigs/") -> ANIMATION
+                lowerPath.endsWith(".achar.json") || e == "achar" || lowerPath.contains("/characters/") -> CHARACTER
+                lowerPath.contains("/skeletalmeshes/") || (e in setOf("glb", "gltf") && lowerPath.contains("skel")) -> SKELETAL_MESH
                 e == "aanim" || lowerPath.contains("/animations/") -> ANIMATION
                 e == "amesh" || lowerPath.contains("/meshes/") -> MESH
-                e == "obj" || lowerPath.contains("/models/") -> MODEL
+                e in setOf("obj", "glb", "gltf") || lowerPath.contains("/models/") -> MODEL
                 e in setOf("wav", "ogg", "mp3") || lowerPath.contains("/audio/") -> AUDIO
                 lowerPath.contains("/vehicles/") -> VEHICLE
                 lowerPath.contains("/ui/") -> UI
@@ -105,7 +112,7 @@ class AssetDatabase(private val projectRoot: File) {
         allFiles.forEach { srcFile ->
             val srcRel = srcFile.relativeTo(projectRoot).path.replace('\\', '/')
             val ext = srcFile.extension.lowercase()
-            if (ext in setOf("asta", "abp", "amat", "json", "txt", "aveh", "achar")) {
+            if (ext in setOf("asta", "abp", "aabp", "amat", "json", "txt", "aveh", "achar", "askel", "aretarget")) {
                 val content = runCatching { srcFile.readText() }.getOrNull() ?: return@forEach
                 targetPaths.forEach { targetPath ->
                     if (targetPath != srcRel) {
@@ -142,8 +149,18 @@ class AssetDatabase(private val projectRoot: File) {
 
     fun search(query: String, typeFilter: String = "All"): List<AssetRecordUi> = synchronized(lock) {
         val q = query.trim().lowercase()
+        val f = typeFilter.trim().lowercase()
         return@synchronized records.values.filter { rec ->
-            val matchesType = typeFilter == "All" || rec.type.label.equals(typeFilter, ignoreCase = true)
+            val matchesType = when (f) {
+                "", "all" -> true
+                "characters", "character" -> rec.type == AssetTypeTag.CHARACTER
+                "skeletal meshes", "skeletal mesh", "skeletal" -> rec.type == AssetTypeTag.SKELETAL_MESH
+                "skeletons", "skeleton" -> rec.type == AssetTypeTag.SKELETON
+                "animations", "animation" -> rec.type == AssetTypeTag.ANIMATION
+                "animation blueprints", "anim blueprint", "animblueprints" -> rec.type == AssetTypeTag.ANIM_BLUEPRINT
+                "materials", "material" -> rec.type == AssetTypeTag.MATERIAL
+                else -> rec.type.label.equals(typeFilter, ignoreCase = true)
+            }
             val matchesQuery = q.isEmpty() ||
                 rec.name.lowercase().contains(q) ||
                 rec.path.lowercase().contains(q) ||
@@ -162,7 +179,7 @@ class AssetDatabase(private val projectRoot: File) {
 
         val refFiles = records.keys.filter { p ->
             val ext = File(p).extension.lowercase()
-            ext in setOf("asta", "abp", "amat", "json", "aveh", "achar")
+            ext in setOf("asta", "abp", "aabp", "amat", "json", "aveh", "achar", "askel", "aretarget")
         }
         refFiles.forEach { rel ->
             val f = File(projectRoot, rel)
@@ -236,9 +253,26 @@ class AssetDatabase(private val projectRoot: File) {
                 "Blueprint Graph · $nodes nodes"
             }
             AssetTypeTag.MATERIAL -> "PBR Material Descriptor"
-            AssetTypeTag.CHARACTER -> "Humanoid Skinned Character (12 Bones)"
-            AssetTypeTag.ANIMATION -> "Animation Clip / Rig Asset"
-            AssetTypeTag.MODEL -> "3D OBJ Geometry Asset"
+            AssetTypeTag.CHARACTER -> "Character Asset (${file.extension.uppercase()})"
+            AssetTypeTag.SKELETAL_MESH -> "Skeletal Mesh Asset (${file.extension.uppercase()})"
+            AssetTypeTag.SKELETON -> {
+                val txt = runCatching { file.readText() }.getOrDefault("")
+                val obj = runCatching { JSONObject(txt) }.getOrNull()
+                val bones = obj?.optJSONArray("bones")?.length() ?: 0
+                if (bones > 0) "Skeleton Rig · $bones bones" else "Skeleton Asset"
+            }
+            AssetTypeTag.ANIM_BLUEPRINT -> {
+                val txt = runCatching { file.readText() }.getOrDefault("")
+                val obj = runCatching { JSONObject(txt) }.getOrNull()
+                val states = obj?.optJSONArray("states")?.length() ?: 0
+                "Anim Blueprint · $states states"
+            }
+            AssetTypeTag.ANIMATION -> if (file.extension.equals("aretarget", ignoreCase = true)) {
+                "Animation Retarget Config"
+            } else {
+                "Animation Clip Asset"
+            }
+            AssetTypeTag.MODEL -> "3D Geometry Asset (${file.extension.uppercase()})"
             AssetTypeTag.MESH -> "Engine Primitive Mesh"
             AssetTypeTag.TEXTURE -> "2D Image Texture (${file.extension.uppercase()})"
             AssetTypeTag.AUDIO -> "Audio Clip (${file.extension.uppercase()})"

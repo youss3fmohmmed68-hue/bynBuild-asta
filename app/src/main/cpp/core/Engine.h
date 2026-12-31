@@ -97,12 +97,28 @@ public:
     void SetEntityCameraComponent(u32 id, bool enabled, f32 fovDeg, bool activePreview);
     void SetEntityAudioComponent(u32 id, bool enabled, const std::string& clipPath, f32 volume, bool loop, bool spatial3D, f32 maxDistance, bool playing);
     void SetEntityCharacterComponent(u32 id, bool enabled, f32 moveSpeed, f32 runMult, f32 jumpVel, bool followCam);
+    void SetEntityCharacterSettings(
+        u32 id,
+        bool enabled,
+        f32 moveSpeed,
+        f32 runMult,
+        f32 crouchSpeedMult,
+        f32 jumpVel,
+        f32 capsuleRadius,
+        f32 capsuleHeight,
+        f32 crouchHeight,
+        f32 gravityScale,
+        i32 cameraMode,
+        bool cameraCollision,
+        f32 followDistance,
+        f32 followHeight
+    );
     void SetEntityMovementComponent(u32 id, bool enabled, f32 linearSpeed, const Vec3& axis, f32 patrolAmp, const Vec3& rotDegPerSec);
 
     // Playable Character System
     u32 CreatePlayableCharacter(const std::string& name, u32 parentId);
-    void SetCharacterTouchInput(f32 moveX, f32 moveY, bool sprint, bool jump);
-    void SetCharacterKeyboardInput(bool forward, bool backward, bool left, bool right, bool sprint, bool jump);
+    void SetCharacterTouchInput(f32 moveX, f32 moveY, bool sprint, bool jump, bool crouch = false);
+    void SetCharacterKeyboardInput(bool forward, bool backward, bool left, bool right, bool sprint, bool jump, bool crouch = false);
     std::string RunCharacterSelfTests();
 
     // ASTA 0.4 Physics & World Controls
@@ -177,6 +193,24 @@ public:
     std::string GetSkeletonStateString(u32 skeletonId) const;
     std::string GetEntityKeyframesString(u32 entityId) const;
     std::string GetAnimEventsString() const;
+
+    // ASTA 0.9 Character Creator, Skeleton Editor, Anim Blueprint & Retargeting
+    void SetEntitySelectedBone(u32 id, i32 boneIndex);
+    bool SetEntityBoneOverride(
+        u32 id, i32 boneIndex,
+        const Vec3& posOffset, const Vec3& rotOffsetDeg, const Vec3& scaleMul
+    );
+    void ResetEntityBoneOverrides(u32 id);
+    void SetEntityAnimStateMachineConfig(
+        u32 id, f32 walkThresh, f32 runThresh, f32 transitionDur,
+        bool allowJump, bool allowCrouch, i32 defaultState
+    );
+    u32 RegisterSkeletonFromPayload(const std::string& name, const std::string& pipePayload);
+    std::string RetargetAnimationClip(
+        u32 srcSkeletonId, u32 dstSkeletonId, u32 srcClipId,
+        const std::string& newClipName, const std::string& boneMapPayload
+    );
+    std::string GetSkeletonsListString() const;
 
     // Material & Texture CRUD
     u32 CreateMaterial(const std::string& name, const Vec3& baseColor, f32 metallic, f32 roughness);

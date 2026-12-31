@@ -27,11 +27,13 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Minimize
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.CharacterStudioMode
 import com.example.engine.ComponentTypeUi
 import com.example.engine.EditorDialogType
 import com.example.engine.EditorUiState
@@ -496,6 +499,16 @@ fun TopToolbar(
                         add(InWindowMenuEntry.Action("Empty Actor / Folder") { viewModel.createEntity(EntityType.GROUP) })
                         add(InWindowMenuEntry.Action("Camera Actor") { viewModel.createCameraActor() })
                         add(InWindowMenuEntry.Action("Playable Character") { viewModel.createPlayableCharacter() })
+                        add(InWindowMenuEntry.Action("Character Creator...") { viewModel.openCharacterStudio(CharacterStudioMode.CREATE_CHARACTER) })
+                        add(InWindowMenuEntry.Action("Skeletal Mesh") { viewModel.createSkinnedCharacter() })
+                        add(InWindowMenuEntry.Action("Skeleton Asset") {
+                            viewModel.createNewSkeletonAsset("Skel_Custom_${uiState.skeletonAssets.size + 1}")
+                            viewModel.openCharacterStudio(CharacterStudioMode.SKELETON_EDITOR)
+                        })
+                        add(InWindowMenuEntry.Action("Animation Blueprint") {
+                            viewModel.createAnimBlueprint("ABP_Custom_${uiState.animBlueprints.size + 1}")
+                            viewModel.openCharacterStudio(CharacterStudioMode.ANIMATION_BLUEPRINT)
+                        })
                         add(InWindowMenuEntry.Action("Drivable Vehicle") { viewModel.createVehicleActor() })
                         val sel = uiState.selectedEntity
                         if (sel != null) {
@@ -511,6 +524,56 @@ fun TopToolbar(
                         add(InWindowMenuEntry.Divider)
                         add(InWindowMenuEntry.Action("Import Asset...") { onImportFile() })
                     }
+                },
+            )
+
+            // Quick Create Character button (ASTA 0.9)
+            Surface(
+                color = Color(0xFF173046),
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(1.dp, Color(0xFF389BFF)),
+                modifier = Modifier
+                    .height(27.dp)
+                    .clickable { viewModel.openCharacterStudio(CharacterStudioMode.CREATE_CHARACTER) }
+                    .testTag("toolbar_create_character_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Outlined.PersonAdd, contentDescription = "Create Character", tint = Color(0xFF9CD0FF), modifier = Modifier.size(13.dp))
+                    Text("Create Character", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                }
+            }
+
+            // Character Studio Dropdown (exposes all 9 ASTA 0.9 tools cleanly on phones & tablets)
+            UeCustomDropdownChip(
+                menuKey = "tb_character_studio",
+                label = "Character",
+                active = uiState.characterStudioMode != CharacterStudioMode.NONE,
+                leadingIcon = { Icon(Icons.Outlined.AccessibilityNew, contentDescription = null, tint = Color(0xFF9CD0FF), modifier = Modifier.size(15.dp)) },
+                itemsProvider = {
+                    listOf(
+                        InWindowMenuEntry.Action("Create Character") { viewModel.openCharacterStudio(CharacterStudioMode.CREATE_CHARACTER) },
+                        InWindowMenuEntry.Action("Character Editor") { viewModel.openCharacterStudio(CharacterStudioMode.CHARACTER_EDITOR) },
+                        InWindowMenuEntry.Action("Skeleton Editor") { viewModel.openCharacterStudio(CharacterStudioMode.SKELETON_EDITOR) },
+                        InWindowMenuEntry.Action("Animation Blueprint") { viewModel.openCharacterStudio(CharacterStudioMode.ANIMATION_BLUEPRINT) },
+                        InWindowMenuEntry.Action("Retarget Animation") { viewModel.openCharacterStudio(CharacterStudioMode.RETARGET_ANIMATION) },
+                        InWindowMenuEntry.Divider,
+                        InWindowMenuEntry.Action("Animation Editor (Sequencer)") { viewModel.setBottomDockTab(1) },
+                        InWindowMenuEntry.Action("Import Character (GLB / glTF)") { onImportFile() },
+                        InWindowMenuEntry.Action("Add Animation") { viewModel.setBottomDockTab(1) },
+                        InWindowMenuEntry.Action("Preview Animation") {
+                            val ch = uiState.entities.firstOrNull { it.characterEnabled || it.type == EntityType.SKINNED_MESH }
+                            if (ch != null) {
+                                viewModel.selectEntity(ch.id)
+                                viewModel.openCharacterStudio(CharacterStudioMode.CHARACTER_EDITOR)
+                            } else {
+                                viewModel.setBottomDockTab(1)
+                            }
+                        },
+                    )
                 },
             )
 

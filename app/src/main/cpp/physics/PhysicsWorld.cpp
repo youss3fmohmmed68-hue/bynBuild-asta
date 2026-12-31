@@ -989,6 +989,91 @@ void PhysicsWorld::BuildDebugLines(
     }
 }
 
+bool PhysicsWorld::ResolveCapsuleHorizontalCollision(
+    const Scene& scene,
+    u32 ignoreEntityId,
+    Vec3& ioFootPosition,
+    f32 radius,
+    f32 height
+) const {
+    const f32 safeRadius = Clamp(radius, 0.12f, 2.0f);
+    const f32 safeHeight = Clamp(height, 0.5f, 4.0f);
+    const f32 stepUpMargin = 0.22f;
+    const f32 capMinY = ioFootPosition.y + stepUpMargin;
+    const f32 capMaxY = ioFootPosition.y + safeHeight;
+    bool collided = false;
+
+    for (const Entity& e : scene.GetEntities()) {
+        if (e.id == ignoreEntityId) continue;
+        if (!e.physics.collisionEnabled) continue;
+        if (e.type == EntityType::Plane || e.type == EntityType::Group ||
+            e.type == EntityType::DirectionalLight || e.type == EntityType::PointLight ||
+            e.type == EntityType::SpotLight || e.type == EntityType::SkyLight ||
+            e.type == EntityType::SkyAtmosphere || e.type == EntityType::VolumetricCloud ||
+            e.type == EntityType::ExponentialHeightFog || e.type == EntityType::PlayerStart) {
+            continue;
+        }
+        if (!scene.IsEffectivelyVisible(e.id)) continue;
+
+        const WorldCollider col = BuildWorldCollider(e, scene.GetWorldMatrix(e.id));
+        if (col.aabbMax.y <= capMinY || col.aabbMin.y >= capMaxY) continue;
+
+        if (ioFootPosition.x + safeRadius < col.aabbMin.x || ioFootPosition.x - safeRadius > col.aabbMax.x ||
+            ioFootPosition.z + safeRadius < col.aabbMin.z || ioFootPosition.z - safeRadius > col.aabbMax.z) {
+            continue;
+        }
+
+        if (col.shape == CollisionShape::Sphere) {
+            const f32 dx = ioFootPosition.x - col.center.x;
+            const f32 dz = ioFootPosition.z - col.center.z;
+            const f32 distSq = dx * dx + dz * dz;
+            const f32 minDist = safeRadius + col.radius;
+            if (distSq < minDist * minDist) {
+                const f32 dist = std::sqrt(distSq);
+                if (dist > 1e-4f) {
+                    const f32 push = minDist - dist;
+                    ioFootPosition.x += (dx / dist) * push;
+                    ioFootPosition.z += (dz / dist) * push;
+                } else {
+                    ioFootPosition.x += minDist;
+                }
+                collided = true;
+            }
+        } else {
+            const f32 midY = Clamp((capMinY + capMaxY) * 0.5f, col.aabbMin.y, col.aabbMax.y);
+            const Vec3 p{ioFootPosition.x, midY, ioFootPosition.z};
+            const Vec3 d = p - col.center;
+            const f32 lx = Clamp(Vec3::Dot(d, col.axes[0]), -col.halfExtents.x, col.halfExtents.x);
+            const f32 ly = Clamp(Vec3::Dot(d, col.axes[1]), -col.halfExtents.y, col.halfExtents.y);
+            const f32 lz = Clamp(Vec3::Dot(d, col.axes[2]), -col.halfExtents.z, col.halfExtents.z);
+            const Vec3 closest = col.center + col.axes[0] * lx + col.axes[1] * ly + col.axes[2] * lz;
+            const f32 dx = p.x - closest.x;
+            const f32 dz = p.z - closest.z;
+            const f32 distSq = dx * dx + dz * dz;
+            if (distSq < safeRadius * safeRadius) {
+                if (distSq > 1e-6f) {
+                    const f32 dist = std::sqrt(distSq);
+                    const f32 push = safeRadius - dist;
+                    ioFootPosition.x += (dx / dist) * push;
+                    ioFootPosition.z += (dz / dist) * push;
+                } else {
+                    const f32 toMinX = std::fabs(ioFootPosition.x - col.aabbMin.x);
+                    const f32 toMaxX = std::fabs(col.aabbMax.x - ioFootPosition.x);
+                    const f32 toMinZ = std::fabs(ioFootPosition.z - col.aabbMin.z);
+                    const f32 toMaxZ = std::fabs(col.aabbMax.z - ioFootPosition.z);
+                    const f32 m = std::min(std::min(toMinX, toMaxX), std::min(toMinZ, toMaxZ));
+                    if (m == toMinX) ioFootPosition.x = col.aabbMin.x - safeRadius;
+                    else if (m == toMaxX) ioFootPosition.x = col.aabbMax.x + safeRadius;
+                    else if (m == toMinZ) ioFootPosition.z = col.aabbMin.z - safeRadius;
+                    else ioFootPosition.z = col.aabbMax.z + safeRadius;
+                }
+                collided = true;
+            }
+        }
+    }
+    return collided;
+}
+
 bool PhysicsWorld::RunNativeSelfTests(std::string& outReport) {
     std::ostringstream ss;
     i32 passed = 0;
