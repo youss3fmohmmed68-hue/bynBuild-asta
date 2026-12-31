@@ -80,7 +80,17 @@ android {
       version = "3.22.1"
     }
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      // Robolectric downloads android-all from Maven Central at test runtime.
+      // Use the canonical Central endpoint to avoid repo1 redirect/connection failures in CI.
+      all {
+        systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        systemProperty("robolectric.dependency.repo.id", "central")
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
