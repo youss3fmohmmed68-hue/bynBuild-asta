@@ -1,8 +1,10 @@
 package com.example
 
+import android.Manifest
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.KeyEvent
@@ -23,7 +25,12 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.engine.AstaGLTextureView
 import com.example.engine.AstaNativeBridge
+import com.example.engine.AstaNotificationManager
 import com.example.engine.ContentBrowserRepository
+import com.example.engine.LocalNewsDataSource
+import com.example.engine.NewsRepository
+import com.example.engine.SamplesRepository
+import com.example.engine.SettingsRepository
 import com.example.ui.EditorViewModel
 import com.example.ui.editor.AstaEditorScreen
 import com.example.ui.launcher.AstaLauncherScreen
@@ -36,6 +43,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: EditorViewModel by viewModels()
     private var glViewportView: AstaGLTextureView? = null
     private lateinit var contentRepo: ContentBrowserRepository
+    private lateinit var notificationManager: AstaNotificationManager
     private var supportsGles3: Boolean = false
     private val heldDrivingKeys = mutableSetOf<Int>()
 
@@ -52,6 +60,11 @@ class MainActivity : ComponentActivity() {
         }
 
         contentRepo = ContentBrowserRepository(applicationContext)
+        notificationManager = AstaNotificationManager(applicationContext)
+        notificationManager.ensureChannels()
+        viewModel.attachSystemNotificationDispatcher { notif ->
+            notificationManager.showNotification(notif)
+        }
         supportsGles3 = detectOpenGlEs3Support()
         viewModel.setGles3Supported(supportsGles3)
 
@@ -59,6 +72,21 @@ class MainActivity : ComponentActivity() {
             glViewportView = AstaGLTextureView(this)
         }
         viewModel.attachEnvironment(contentRepo, glViewportView)
+        viewModel.attachNewsRepository(
+            NewsRepository(
+                localSource = LocalNewsDataSource(
+                    filesDir = applicationContext.filesDir,
+                    context = applicationContext,
+                )
+            )
+        )
+        viewModel.attachSamplesRepository(SamplesRepository(filesDir = applicationContext.filesDir))
+        viewModel.attachSettingsRepository(
+            SettingsRepository(
+                filesDir = applicationContext.filesDir,
+                cacheDir = applicationContext.cacheDir,
+            )
+        )
 
         setContent {
             AstaEngineTheme {
@@ -82,6 +110,23 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Runtime POST_NOTIFICATIONS request on Android 13+ (API 33+)
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (granted) {
+                        notificationManager.ensureChannels()
+                    }
+                }
+                LaunchedEffect(Unit) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !notificationManager.hasNotificationPermission() &&
+                        uiState.launcherSettings.enableNotifications
+                    ) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+
                 // Poll native C++ telemetry cleanly while STARTED
                 LaunchedEffect(supportsGles3) {
                     if (!supportsGles3) return@LaunchedEffect
@@ -97,12 +142,19 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (uiState.isInLauncher) {
+                    BackHandler {
+                        viewModel.requestExitLauncher { finish() }
+                    }
                     AstaLauncherScreen(
                         uiState = uiState,
                         viewModel = viewModel,
                         onImportClicked = {
                             fileImporter.launch(arrayOf("*/*"))
-                        }
+                        },
+                        onConfirmExitApp = {
+                            viewModel.dismissExitConfirmation()
+                            finish()
+                        },
                     )
                 } else {
                     BackHandler {

@@ -55,10 +55,24 @@ import com.example.engine.VehicleCameraModeUi
 import com.example.engine.WindowConfigUi
 import com.example.engine.LauncherTab
 import com.example.engine.ProjectItem
+import com.example.engine.NewsCategory
 import com.example.engine.NewsItemUi
+import com.example.engine.NewsRepository
+import com.example.engine.NewsSourceType
 import com.example.engine.MarketplaceItemUi
 import com.example.engine.DownloadItemUi
+import com.example.engine.LauncherNotificationType
+import com.example.engine.LauncherNotificationUi
 import com.example.engine.LauncherSettingsUi
+import com.example.engine.SampleCategory
+import com.example.engine.SampleDownloadState
+import com.example.engine.SampleInstallStatus
+import com.example.engine.SampleProjectItem
+import com.example.engine.SampleSceneLoaderType
+import com.example.engine.SamplesRepository
+import com.example.engine.SettingsRepository
+import com.example.engine.SettingsSection
+import com.example.engine.formatNewsDate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -72,36 +86,28 @@ class EditorViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
+    private var newsRepo: NewsRepository = NewsRepository()
+    private var samplesRepo: SamplesRepository = SamplesRepository()
+    private var settingsRepo: SettingsRepository = SettingsRepository()
+
     init {
         loadLauncherData()
     }
 
     private fun loadLauncherData() {
-        val starterProjects = listOf(
-            ProjectItem("p1", "ShowcaseScene", "Content/Maps/ShowcaseScene.asta", "ASTA 0.6.5", System.currentTimeMillis() - 3600000L, "Blank 3D Scene", "showcase"),
-            ProjectItem("p2", "VehicleTrackSave", "Content/Maps/VehicleTrackSave.asta", "ASTA 0.6.5", System.currentTimeMillis() - 86400000L, "Vehicle Physics Sim", "vehicle"),
-            ProjectItem("p3", "ArchVizDemo", "Content/Maps/ArchVizDemo.asta", "ASTA 0.6.5", System.currentTimeMillis() - 172800000L, "Architectural Visualization", "arch"),
-        )
-        val news = listOf(
-            NewsItemUi("n1", "ASTA Engine 0.6.5 Released!", "Advanced Skeletal Animation, Frustum Culling, Render Batching, and Unreal-inspired Editor Overhaul are now live.", "Dec 30, 2026", "RELEASE"),
-            NewsItemUi("n2", "Inside ASTA | High Performance Mobile OpenGL ES 3.0 Rendering", "Learn how ASTA Engine achieves 200+ FPS with batched draw calls and efficient shadow mapping on mobile devices.", "Dec 28, 2026", "ARTICLE"),
-            NewsItemUi("n3", "Unreal-Inspired Professional Editor Workflow", "Explore dockable windows, multi-selection, asset database indexing, and blueprint node graphs.", "Dec 25, 2026", "TUTORIAL"),
-        )
+        val news = NewsRepository.sortNewestFirst(NewsRepository.defaultSampleNews())
         val market = listOf(
             MarketplaceItemUi("m1", "Sci-Fi Industrial Pack", "Environments", "Free", 4.9f, "Complete sci-fi industrial asset bundle with PBR materials and 4K textures.", true),
             MarketplaceItemUi("m2", "Low Poly Vehicle Pack", "Vehicles", "$14.99", 4.8f, "12 fully rigged vehicles with physics setup and wheel rotation animation clips.", false),
             MarketplaceItemUi("m3", "Fantasy Medieval Castle", "Environments", "$29.99", 4.9f, "Epic castle asset kit with modular walls, towers, and lighting props.", false),
             MarketplaceItemUi("m4", "Procedural Sky & Weather", "Blueprints", "Free", 4.7f, "Dynamic skybox blueprint with real-time sun rotation and volumetric cloud simulation.", true),
         )
-        val downloads = listOf(
-            DownloadItemUi("d1", "Android NDK Toolchain v26", 1.0f, "0 MB/s", "Installed"),
-            DownloadItemUi("d2", "ASTA Sample Content Pack v0.6", 1.0f, "0 MB/s", "Installed"),
-            DownloadItemUi("d3", "Raycast Visualizer Plugin", 0.75f, "4.2 MB/s", "Downloading..."),
-        )
+        val downloads = emptyList<DownloadItemUi>()
         _uiState.update {
             it.copy(
-                projects = starterProjects,
+                projects = emptyList(),
                 newsItems = news,
+                samplesList = samplesRepo.getCompatibleSamples(),
                 marketplaceItems = market,
                 downloadsList = downloads,
             )
@@ -133,60 +139,834 @@ class EditorViewModel : ViewModel() {
     fun setShowImportProjectDialog(show: Boolean) = _uiState.update { it.copy(showImportProjectDialog = show) }
     fun setDeletingProject(project: ProjectItem?) = _uiState.update { it.copy(deletingProject = project) }
 
+    fun requestDeleteProject(project: ProjectItem) {
+        if (_uiState.value.launcherSettings.confirmBeforeDeletingProjects) {
+            setDeletingProject(project)
+        } else {
+            confirmDeleteProject(project)
+        }
+    }
+
+    fun requestExitLauncher(onConfirmedImmediateExit: () -> Unit) {
+        if (_uiState.value.launcherSettings.confirmBeforeExiting) {
+            _uiState.update { it.copy(showExitConfirmationDialog = true) }
+        } else {
+            onConfirmedImmediateExit()
+        }
+    }
+
+    fun dismissExitConfirmation() = _uiState.update { it.copy(showExitConfirmationDialog = false) }
+
+    private fun persistProjectsIfEnabled(projects: List<ProjectItem>) {
+        if (_uiState.value.launcherSettings.autoSaveProjectInfo) {
+            viewModelScope.launch {
+                settingsRepo.saveProjects(projects)
+            }
+        }
+    }
+
+    private var toastDismissJob: Job? = null
+    private var systemNotificationDispatcher: ((LauncherNotificationUi) -> Boolean)? = null
+
+    fun attachSystemNotificationDispatcher(dispatcher: (LauncherNotificationUi) -> Boolean) {
+        systemNotificationDispatcher = dispatcher
+    }
+
+    fun dispatchLauncherNotification(
+        type: LauncherNotificationType,
+        title: String,
+        message: String,
+        forceShow: Boolean = false,
+    ) {
+        val s = _uiState.value.launcherSettings
+        val allowed = forceShow || (s.enableNotifications && when (type) {
+            LauncherNotificationType.NEWS -> s.notifyNews
+            LauncherNotificationType.ENGINE_UPDATE -> s.notifyEngineUpdates && s.notifyWhenUpdatesAvailable
+            LauncherNotificationType.DOWNLOAD_COMPLETED -> s.notifyDownloadCompleted && s.showDownloadNotifications
+            LauncherNotificationType.NEW_FEATURE -> s.notifyNewFeatures
+            LauncherNotificationType.SYSTEM -> true
+        })
+        if (!allowed) return
+        val notif = LauncherNotificationUi(
+            id = "notif_${System.currentTimeMillis()}",
+            title = title,
+            message = message,
+            type = type,
+        )
+        // Post real Android OS notification if runtime permission & channels allow
+        systemNotificationDispatcher?.invoke(notif)
+        _uiState.update {
+            it.copy(
+                activeToastNotification = notif,
+                notificationHistory = (listOf(notif) + it.notificationHistory).take(20),
+            )
+        }
+        toastDismissJob?.cancel()
+        toastDismissJob = viewModelScope.launch {
+            delay(3600L)
+            _uiState.update { state ->
+                if (state.activeToastNotification?.id == notif.id) {
+                    state.copy(activeToastNotification = null)
+                } else state
+            }
+        }
+    }
+
+    fun dismissToastNotification() {
+        toastDismissJob?.cancel()
+        _uiState.update { it.copy(activeToastNotification = null) }
+    }
+
+    fun sendTestNotification() {
+        dispatchLauncherNotification(
+            type = LauncherNotificationType.NEW_FEATURE,
+            title = "ASTA Notification Test",
+            message = "Alerts are enabled and working according to your Settings.",
+        )
+    }
+
     fun createNewProject(name: String, templateType: String) {
         val cleanName = name.ifBlank { "NewProject" }
         val newProj = ProjectItem(
             id = "proj_${System.currentTimeMillis()}",
             name = cleanName,
-            path = "Content/Maps/$cleanName.asta",
+            path = "${_uiState.value.launcherSettings.projectSavePath}/$cleanName.asta",
             engineVersion = "ASTA 0.6.5",
             lastModified = System.currentTimeMillis(),
             templateType = templateType,
             thumbnailName = "showcase",
         )
         newEmptyScene()
+        val updatedProjects = listOf(newProj) + _uiState.value.projects
         _uiState.update {
             it.copy(
-                projects = listOf(newProj) + it.projects,
+                projects = updatedProjects,
                 showNewProjectDialog = false,
                 isInLauncher = false,
                 currentSceneName = cleanName,
                 statusMessage = "Created new empty project $cleanName",
             )
         }
+        persistProjectsIfEnabled(updatedProjects)
     }
 
     fun confirmDeleteProject(project: ProjectItem) {
+        val updatedProjects = _uiState.value.projects.filter { p -> p.id != project.id }
         _uiState.update {
             it.copy(
-                projects = it.projects.filter { p -> p.id != project.id },
+                projects = updatedProjects,
                 deletingProject = null,
                 statusMessage = "Deleted project ${project.name}",
             )
         }
+        persistProjectsIfEnabled(updatedProjects)
     }
 
     fun importProject(uri: Uri, displayName: String) {
         val imported = ProjectItem(
             id = "proj_${System.currentTimeMillis()}",
             name = displayName.substringBeforeLast('.'),
-            path = "Content/Maps/$displayName",
+            path = "${_uiState.value.launcherSettings.projectSavePath}/$displayName",
             engineVersion = "ASTA 0.6.5",
             lastModified = System.currentTimeMillis(),
             templateType = "Imported Scene",
             thumbnailName = "showcase",
         )
+        val updatedProjects = listOf(imported) + _uiState.value.projects
         _uiState.update {
             it.copy(
-                projects = listOf(imported) + it.projects,
+                projects = updatedProjects,
                 showImportProjectDialog = false,
                 statusMessage = "Imported project $displayName successfully",
             )
         }
+        persistProjectsIfEnabled(updatedProjects)
     }
 
     fun updateLauncherSettings(newSettings: LauncherSettingsUi) {
-        _uiState.update { it.copy(launcherSettings = newSettings, statusMessage = "Launcher settings saved") }
+        _uiState.update { it.copy(launcherSettings = newSettings, statusMessage = "Settings saved") }
+        viewModelScope.launch {
+            settingsRepo.saveSettings(newSettings)
+        }
+    }
+
+    fun attachSettingsRepository(repository: SettingsRepository) {
+        settingsRepo = repository
+        viewModelScope.launch {
+            val loaded = settingsRepo.loadSettings()
+            val cacheBytes = settingsRepo.measureDownloadCacheBytes()
+            val storage = settingsRepo.getStorageInfo()
+            val savedProjects = if (loaded.autoSaveProjectInfo) settingsRepo.loadProjects() else null
+            _uiState.update {
+                it.copy(
+                    launcherSettings = loaded,
+                    downloadCacheBytes = cacheBytes,
+                    storageStats = storage,
+                    projects = savedProjects ?: it.projects,
+                )
+            }
+            // Auto-check updates on startup if enabled and stale (>12 hours)
+            val twelveHoursMs = 12L * 3600L * 1000L
+            if (loaded.autoCheckUpdates && System.currentTimeMillis() - loaded.lastUpdateCheckTimestamp > twelveHoursMs) {
+                checkForEngineUpdates()
+            }
+        }
+    }
+
+    fun refreshSettingsStorageStats() {
+        viewModelScope.launch {
+            val cacheBytes = settingsRepo.measureDownloadCacheBytes()
+            val storage = settingsRepo.getStorageInfo()
+            _uiState.update { it.copy(downloadCacheBytes = cacheBytes, storageStats = storage) }
+        }
+    }
+
+    fun setActiveSettingsSection(section: SettingsSection) = _uiState.update {
+        it.copy(activeSettingsSection = section)
+    }
+
+    fun resetLauncherSettings() {
+        viewModelScope.launch {
+            val defaults = settingsRepo.resetDefaults()
+            _uiState.update {
+                it.copy(launcherSettings = defaults, statusMessage = "Settings reset to defaults")
+            }
+        }
+    }
+
+    fun clearLauncherDownloadCache() {
+        viewModelScope.launch {
+            val freed = settingsRepo.clearDownloadCache()
+            val remainingCache = settingsRepo.measureDownloadCacheBytes()
+            val storage = settingsRepo.getStorageInfo()
+            _uiState.update {
+                it.copy(
+                    downloadCacheBytes = remainingCache,
+                    storageStats = storage,
+                    statusMessage = "Cleared ${SettingsRepository.formatBytes(freed)} from download cache",
+                )
+            }
+        }
+    }
+
+    fun addEngineInstallLocation(path: String) {
+        val clean = path.trim()
+        if (clean.isEmpty()) return
+        val current = _uiState.value.launcherSettings
+        if (current.additionalInstallLocations.contains(clean) || current.engineInstallDir == clean) return
+        updateLauncherSettings(
+            current.copy(additionalInstallLocations = current.additionalInstallLocations + clean)
+        )
+    }
+
+    fun removeEngineInstallLocation(path: String) {
+        val current = _uiState.value.launcherSettings
+        updateLauncherSettings(
+            current.copy(additionalInstallLocations = current.additionalInstallLocations.filterNot { it == path })
+        )
+    }
+
+    fun clearRecentProjects() {
+        _uiState.update {
+            it.copy(
+                projects = emptyList(),
+                statusMessage = "Cleared recent projects list",
+            )
+        }
+        persistProjectsIfEnabled(emptyList())
+    }
+
+    fun checkForEngineUpdates() {
+        if (_uiState.value.isCheckingEngineUpdates) return
+        _uiState.update { it.copy(isCheckingEngineUpdates = true) }
+        viewModelScope.launch {
+            delay(450L)
+            val now = System.currentTimeMillis()
+            val formatted = formatNewsDate(now)
+            val msg = "ASTA Engine 0.6.5 is current (checked $formatted · local build, no remote feed connected)"
+            val updated = _uiState.value.launcherSettings.copy(
+                lastUpdateCheckTimestamp = now,
+                lastUpdateCheckMessage = msg,
+            )
+            _uiState.update {
+                it.copy(
+                    launcherSettings = updated,
+                    isCheckingEngineUpdates = false,
+                    statusMessage = msg,
+                )
+            }
+            settingsRepo.saveSettings(updated)
+            dispatchLauncherNotification(
+                type = LauncherNotificationType.ENGINE_UPDATE,
+                title = "Engine Update Check",
+                message = "ASTA Engine 0.6.5 is up to date.",
+            )
+        }
+    }
+
+    // ==================== Engine News & Updates Center ====================
+
+    fun attachNewsRepository(repository: NewsRepository) {
+        newsRepo = repository
+        viewModelScope.launch {
+            val loaded = newsRepo.loadNews()
+            _uiState.update {
+                it.copy(
+                    newsItems = loaded,
+                    newsSyncStatus = if (newsRepo.isRemoteSyncReady) "Firebase Connected" else "Local · Firebase Ready",
+                )
+            }
+        }
+    }
+
+    fun openNewsDetail(item: NewsItemUi) = _uiState.update {
+        it.copy(selectedNewsItem = item)
+    }
+
+    fun closeNewsDetail() = _uiState.update {
+        it.copy(selectedNewsItem = null)
+    }
+
+    fun setShowAllNewsView(show: Boolean) = _uiState.update {
+        it.copy(
+            showAllNewsView = show,
+            selectedNewsItem = if (!show) null else it.selectedNewsItem,
+        )
+    }
+
+    fun setNewsCategoryFilter(category: NewsCategory?) = _uiState.update {
+        it.copy(selectedNewsCategoryFilter = category)
+    }
+
+    fun openAddNewsDialog() = _uiState.update {
+        it.copy(editingNewsItem = null, showNewsEditorDialog = true)
+    }
+
+    fun openEditNewsDialog(item: NewsItemUi) = _uiState.update {
+        it.copy(editingNewsItem = item, showNewsEditorDialog = true)
+    }
+
+    fun closeNewsEditorDialog() = _uiState.update {
+        it.copy(editingNewsItem = null, showNewsEditorDialog = false)
+    }
+
+    fun setDeletingNewsItem(item: NewsItemUi?) = _uiState.update {
+        it.copy(deletingNewsItem = item)
+    }
+
+    fun saveNewsItem(
+        existingId: String?,
+        title: String,
+        description: String,
+        fullContent: String,
+        category: NewsCategory,
+        publishedAtMillis: Long,
+        imageSource: String,
+        author: String,
+        isSample: Boolean,
+    ) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        val cleanDesc = description.trim().ifEmpty { cleanTitle }
+        val cleanBody = fullContent.trim().ifEmpty { cleanDesc }
+        val cleanAuthor = author.trim().ifEmpty { "ASTA Engine Team" }
+        val item = NewsItemUi(
+            id = existingId ?: "",
+            title = cleanTitle,
+            description = cleanDesc,
+            fullContent = cleanBody,
+            category = category,
+            tag = category.badgeCode,
+            publishedAtMillis = publishedAtMillis,
+            date = formatNewsDate(publishedAtMillis),
+            imageSource = imageSource.ifBlank { "preset:rendering" },
+            isSample = isSample,
+            author = cleanAuthor,
+            sourceType = if (isSample) NewsSourceType.SAMPLE else NewsSourceType.LOCAL,
+        )
+        viewModelScope.launch {
+            val updatedList = if (existingId == null) {
+                newsRepo.addNews(item)
+            } else {
+                newsRepo.updateNews(item)
+            }
+            val refreshedDetail = if (existingId != null && _uiState.value.selectedNewsItem?.id == existingId) {
+                updatedList.firstOrNull { it.id == existingId }
+            } else {
+                _uiState.value.selectedNewsItem
+            }
+            _uiState.update {
+                it.copy(
+                    newsItems = updatedList,
+                    selectedNewsItem = refreshedDetail,
+                    showNewsEditorDialog = false,
+                    editingNewsItem = null,
+                    statusMessage = if (existingId == null) "Published news: $cleanTitle" else "Updated news: $cleanTitle",
+                )
+            }
+            if (existingId == null) {
+                val notifType = if (category == NewsCategory.NEW_FEATURES) {
+                    LauncherNotificationType.NEW_FEATURE
+                } else {
+                    LauncherNotificationType.NEWS
+                }
+                dispatchLauncherNotification(
+                    type = notifType,
+                    title = "Published: ${category.displayName}",
+                    message = cleanTitle,
+                )
+            }
+        }
+    }
+
+    fun confirmDeleteNewsItem(item: NewsItemUi) {
+        viewModelScope.launch {
+            val updatedList = newsRepo.deleteNews(item.id)
+            _uiState.update {
+                it.copy(
+                    newsItems = updatedList,
+                    deletingNewsItem = null,
+                    selectedNewsItem = if (it.selectedNewsItem?.id == item.id) null else it.selectedNewsItem,
+                    statusMessage = "Deleted news: ${item.title}",
+                )
+            }
+        }
+    }
+
+    fun resetSampleNews() {
+        viewModelScope.launch {
+            val samples = newsRepo.restoreSampleNews()
+            _uiState.update {
+                it.copy(
+                    newsItems = samples,
+                    selectedNewsCategoryFilter = null,
+                    statusMessage = "Loaded sample preview news",
+                )
+            }
+        }
+    }
+
+    fun syncNewsFromFirebase() {
+        if (_uiState.value.isSyncingNews) return
+        _uiState.update { it.copy(isSyncingNews = true) }
+        viewModelScope.launch {
+            val (items, msg) = newsRepo.syncFromRemote()
+            _uiState.update {
+                it.copy(
+                    newsItems = items,
+                    isSyncingNews = false,
+                    newsSyncStatus = if (newsRepo.isRemoteSyncReady) "Firebase Synced" else "Local · Firebase Ready",
+                    statusMessage = msg,
+                )
+            }
+        }
+    }
+
+    suspend fun importNewsCoverImage(uri: Uri): String? {
+        return newsRepo.importImage(uri)
+    }
+
+    // ==================== ASTA Samples Center ====================
+
+    private val activeDownloadJobs = mutableMapOf<String, Job>()
+
+    fun attachSamplesRepository(repository: SamplesRepository) {
+        samplesRepo = repository
+        val compatible = samplesRepo.getCompatibleSamples()
+        _uiState.update { it.copy(samplesList = compatible) }
+        viewModelScope.launch {
+            val savedStates = samplesRepo.loadDownloadedStates().toMutableMap()
+            val restoredDownloads = mutableListOf<DownloadItemUi>()
+
+            compatible.forEach { sample ->
+                val doneState = savedStates[sample.id]
+                if (doneState != null && doneState.status == SampleInstallStatus.DOWNLOADED) {
+                    restoredDownloads.add(
+                        DownloadItemUi(
+                            id = "sample_dl_${sample.id}",
+                            title = sample.name,
+                            progress = 1f,
+                            speed = "0 KB/s",
+                            status = "Installed",
+                            sampleId = sample.id,
+                            downloadedBytes = doneState.archiveBytes,
+                            totalBytes = doneState.archiveBytes,
+                            sourceUrl = sample.remoteDownloadUrl,
+                            filePath = doneState.localFilePath,
+                        )
+                    )
+                } else {
+                    val partialBytes = samplesRepo.findPartialDownloadBytes(sample)
+                    if (partialBytes > 0L) {
+                        savedStates[sample.id] = SampleDownloadState(
+                            sampleId = sample.id,
+                            status = SampleInstallStatus.PAUSED,
+                            progress = 0f,
+                            statusMessage = "Paused at ${SettingsRepository.formatBytes(partialBytes)}",
+                            downloadedBytes = partialBytes,
+                        )
+                        restoredDownloads.add(
+                            DownloadItemUi(
+                                id = "sample_dl_${sample.id}",
+                                title = sample.name,
+                                progress = 0f,
+                                speed = "0 KB/s",
+                                status = "Paused",
+                                sampleId = sample.id,
+                                downloadedBytes = partialBytes,
+                                sourceUrl = sample.remoteDownloadUrl,
+                                isPaused = true,
+                            )
+                        )
+                    }
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    sampleDownloadStates = savedStates,
+                    downloadsList = restoredDownloads,
+                )
+            }
+
+            // Auto-resume interrupted .part downloads when enabled in Settings
+            if (_uiState.value.launcherSettings.autoResumeInterruptedDownloads) {
+                compatible.filter { savedStates[it.id]?.status == SampleInstallStatus.PAUSED }
+                    .forEach { downloadSample(it) }
+            }
+        }
+    }
+
+    fun openSampleDetail(sample: SampleProjectItem) = _uiState.update {
+        it.copy(selectedSampleDetail = sample)
+    }
+
+    fun closeSampleDetail() = _uiState.update {
+        it.copy(selectedSampleDetail = null)
+    }
+
+    fun setSampleSearchQuery(query: String) = _uiState.update {
+        it.copy(sampleSearchQuery = query)
+    }
+
+    fun setSampleCategoryFilter(category: SampleCategory?) = _uiState.update {
+        it.copy(selectedSampleCategory = category)
+    }
+
+    fun showCreateProjectFromSampleDialog(sample: SampleProjectItem?) = _uiState.update {
+        it.copy(createProjectFromSampleTarget = sample)
+    }
+
+    fun downloadSample(sample: SampleProjectItem) {
+        val current = _uiState.value.sampleDownloadStates[sample.id]
+        if (current?.status == SampleInstallStatus.DOWNLOADING ||
+            current?.status == SampleInstallStatus.VERIFYING
+        ) {
+            return
+        }
+        val speedLimit = _uiState.value.launcherSettings.downloadSpeedLimit
+        val maxBytesPerSec = SettingsRepository.speedLimitBytesPerSec(speedLimit)
+        val jobKey = "sample_dl_${sample.id}"
+
+        activeDownloadJobs[jobKey]?.cancel()
+        val job = viewModelScope.launch {
+            try {
+                val result = samplesRepo.downloadAndExtractSample(
+                    sample = sample,
+                    maxBytesPerSec = maxBytesPerSec,
+                ) { progressState ->
+                    _uiState.update { state ->
+                        val updatedMap = state.sampleDownloadStates.toMutableMap().apply {
+                            put(sample.id, progressState)
+                        }
+                        val dlEntry = DownloadItemUi(
+                            id = jobKey,
+                            title = sample.name,
+                            progress = progressState.progress,
+                            speed = when (progressState.status) {
+                                SampleInstallStatus.DOWNLOADING -> SettingsRepository.formatSpeed(progressState.speedBytesPerSec)
+                                SampleInstallStatus.VERIFYING -> "SHA-256"
+                                else -> "0 KB/s"
+                            },
+                            status = when (progressState.status) {
+                                SampleInstallStatus.DOWNLOADED -> "Installed"
+                                SampleInstallStatus.VERIFYING -> "Verifying..."
+                                SampleInstallStatus.DOWNLOADING -> "Downloading..."
+                                SampleInstallStatus.PAUSED -> "Paused"
+                                SampleInstallStatus.ERROR -> "Error"
+                                else -> "Queued"
+                            },
+                            sampleId = sample.id,
+                            downloadedBytes = progressState.downloadedBytes,
+                            totalBytes = progressState.totalBytes,
+                            sourceUrl = sample.remoteDownloadUrl,
+                            filePath = progressState.localFilePath,
+                            errorMessage = progressState.errorMessage,
+                            isPaused = progressState.status == SampleInstallStatus.PAUSED,
+                        )
+                        val filteredDl = state.downloadsList.filterNot { it.id == jobKey }
+                        state.copy(
+                            sampleDownloadStates = updatedMap,
+                            downloadsList = listOf(dlEntry) + filteredDl,
+                            statusMessage = "${sample.name}: ${progressState.statusMessage}",
+                        )
+                    }
+                }
+                if (result.status == SampleInstallStatus.DOWNLOADED) {
+                    refreshSettingsStorageStats()
+                    dispatchLauncherNotification(
+                        type = LauncherNotificationType.DOWNLOAD_COMPLETED,
+                        title = "Download Complete",
+                        message = "${sample.name} (${SettingsRepository.formatBytes(result.archiveBytes)}) verified and ready.",
+                    )
+                } else if (result.status == SampleInstallStatus.ERROR) {
+                    _uiState.update {
+                        it.copy(statusMessage = "Download failed: ${result.errorMessage ?: "Network error"}")
+                    }
+                }
+            } finally {
+                activeDownloadJobs.remove(jobKey)
+            }
+        }
+        activeDownloadJobs[jobKey] = job
+    }
+
+    fun pauseSampleDownload(sampleId: String) {
+        val jobKey = "sample_dl_$sampleId"
+        activeDownloadJobs[jobKey]?.cancel()
+        activeDownloadJobs.remove(jobKey)
+    }
+
+    fun resumeSampleDownload(sampleId: String) {
+        val sample = _uiState.value.samplesList.firstOrNull { it.id == sampleId } ?: return
+        downloadSample(sample)
+    }
+
+    fun cancelSampleDownload(sampleId: String) {
+        val jobKey = "sample_dl_$sampleId"
+        activeDownloadJobs[jobKey]?.cancel()
+        activeDownloadJobs.remove(jobKey)
+        val sample = _uiState.value.samplesList.firstOrNull { it.id == sampleId }
+        if (sample != null) {
+            samplesRepo.cancelAndDeletePartial(sample)
+        }
+        _uiState.update { state ->
+            val updatedMap = state.sampleDownloadStates.toMutableMap().apply { remove(sampleId) }
+            state.copy(
+                sampleDownloadStates = updatedMap,
+                downloadsList = state.downloadsList.filterNot { it.id == jobKey },
+                statusMessage = "Cancelled download: ${sample?.name ?: sampleId}",
+            )
+        }
+    }
+
+    fun downloadCustomUrl(url: String, customTitle: String) {
+        val trimmedUrl = url.trim()
+        if (!SamplesRepository.isValidHttpUrl(trimmedUrl)) {
+            _uiState.update { it.copy(statusMessage = "Invalid URL — use http:// or https://") }
+            return
+        }
+        val title = customTitle.trim().ifBlank {
+            trimmedUrl.substringAfterLast('/').substringBefore('?').ifBlank { "Custom Asset" }
+        }
+        val id = "custom_dl_${System.currentTimeMillis()}"
+        val maxBytesPerSec = SettingsRepository.speedLimitBytesPerSec(_uiState.value.launcherSettings.downloadSpeedLimit)
+
+        _uiState.update { state ->
+            val initial = DownloadItemUi(
+                id = id,
+                title = title,
+                progress = 0f,
+                speed = "Connecting...",
+                status = "Downloading...",
+                sourceUrl = trimmedUrl,
+            )
+            state.copy(downloadsList = listOf(initial) + state.downloadsList)
+        }
+
+        val job = viewModelScope.launch {
+            try {
+                val res = samplesRepo.downloadCustomAsset(
+                    id = id,
+                    url = trimmedUrl,
+                    displayTitle = title,
+                    maxBytesPerSec = maxBytesPerSec,
+                ) { dl, total, bps, _ ->
+                    val frac = if (total > 0L) (dl.toFloat() / total.toFloat()).coerceIn(0f, 0.99f) else 0.35f
+                    _uiState.update { state ->
+                        val updated = state.downloadsList.map { item ->
+                            if (item.id == id) {
+                                item.copy(
+                                    progress = frac,
+                                    speed = SettingsRepository.formatSpeed(bps),
+                                    status = "Downloading...",
+                                    downloadedBytes = dl,
+                                    totalBytes = total,
+                                )
+                            } else item
+                        }
+                        state.copy(downloadsList = updated)
+                    }
+                }
+                res.onSuccess { file ->
+                    refreshSettingsStorageStats()
+                    _uiState.update { state ->
+                        val updated = state.downloadsList.map { item ->
+                            if (item.id == id) {
+                                item.copy(
+                                    progress = 1f,
+                                    speed = "0 KB/s",
+                                    status = "Installed",
+                                    downloadedBytes = file.length(),
+                                    totalBytes = file.length(),
+                                    filePath = file.absolutePath,
+                                )
+                            } else item
+                        }
+                        state.copy(
+                            downloadsList = updated,
+                            statusMessage = "Downloaded ${file.name} (${SettingsRepository.formatBytes(file.length())})",
+                        )
+                    }
+                    dispatchLauncherNotification(
+                        type = LauncherNotificationType.DOWNLOAD_COMPLETED,
+                        title = "Download Complete",
+                        message = "${file.name} (${SettingsRepository.formatBytes(file.length())}) saved locally.",
+                    )
+                }.onFailure { err ->
+                    _uiState.update { state ->
+                        val updated = state.downloadsList.map { item ->
+                            if (item.id == id) {
+                                item.copy(
+                                    speed = "0 KB/s",
+                                    status = "Error",
+                                    errorMessage = err.message ?: "Download failed",
+                                )
+                            } else item
+                        }
+                        state.copy(
+                            downloadsList = updated,
+                            statusMessage = "URL download failed: ${err.message}",
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                _uiState.update { state ->
+                    val updated = state.downloadsList.map { item ->
+                        if (item.id == id) item.copy(speed = "0 KB/s", status = "Paused", isPaused = true) else item
+                    }
+                    state.copy(downloadsList = updated, statusMessage = "Paused: $title")
+                }
+            } finally {
+                activeDownloadJobs.remove(id)
+            }
+        }
+        activeDownloadJobs[id] = job
+    }
+
+    fun cancelDownloadItem(id: String) {
+        activeDownloadJobs[id]?.cancel()
+        activeDownloadJobs.remove(id)
+        val item = _uiState.value.downloadsList.firstOrNull { it.id == id }
+        if (item?.sampleId != null) {
+            cancelSampleDownload(item.sampleId)
+        } else {
+            _uiState.update { state ->
+                state.copy(
+                    downloadsList = state.downloadsList.filterNot { it.id == id },
+                    statusMessage = "Removed download item",
+                )
+            }
+        }
+    }
+
+    fun removeDownloadedSample(sample: SampleProjectItem) {
+        activeDownloadJobs["sample_dl_${sample.id}"]?.cancel()
+        activeDownloadJobs.remove("sample_dl_${sample.id}")
+        viewModelScope.launch {
+            val updated = samplesRepo.deleteDownloadedSample(sample.id)
+            refreshSettingsStorageStats()
+            _uiState.update { state ->
+                state.copy(
+                    sampleDownloadStates = updated,
+                    downloadsList = state.downloadsList.filterNot { it.id == "sample_dl_${sample.id}" },
+                    statusMessage = "Removed local package: ${sample.name}",
+                )
+            }
+        }
+    }
+
+    /**
+     * Real end-to-end Create Project workflow:
+     * 1. Ensures sample archive is downloaded, extracted & SHA-256 verified.
+     * 2. Clones sample into an independent folder under filesDir/projects/<newId>/.
+     * 3. Adds the new ProjectItem to My Projects.
+     * 4. Opens the project straight inside ASTA ENGINE Editor with the matching native scene.
+     */
+    fun createProjectFromSample(sample: SampleProjectItem, customProjectName: String) {
+        if (_uiState.value.isCreatingSampleProject) return
+        _uiState.update { it.copy(isCreatingSampleProject = true) }
+        viewModelScope.launch {
+            val existingState = _uiState.value.sampleDownloadStates[sample.id]
+            val ready = if (existingState?.status == SampleInstallStatus.DOWNLOADED) {
+                existingState
+            } else {
+                val maxBps = SettingsRepository.speedLimitBytesPerSec(_uiState.value.launcherSettings.downloadSpeedLimit)
+                samplesRepo.downloadAndExtractSample(sample, maxBytesPerSec = maxBps) { progressState ->
+                    _uiState.update { state ->
+                        val updatedMap = state.sampleDownloadStates.toMutableMap().apply {
+                            put(sample.id, progressState)
+                        }
+                        state.copy(
+                            sampleDownloadStates = updatedMap,
+                            statusMessage = "${sample.name}: ${progressState.statusMessage}",
+                        )
+                    }
+                }
+            }
+
+            if (ready.status != SampleInstallStatus.DOWNLOADED) {
+                _uiState.update {
+                    it.copy(
+                        isCreatingSampleProject = false,
+                        statusMessage = "Could not prepare sample: ${ready.errorMessage ?: "Download failed"}",
+                    )
+                }
+                return@launch
+            }
+
+            val cloneResult = samplesRepo.createIndependentProject(sample, customProjectName)
+            cloneResult.onSuccess { newProject ->
+                val updatedProjects = listOf(newProject) + _uiState.value.projects
+                _uiState.update { state ->
+                    state.copy(
+                        projects = updatedProjects,
+                        isCreatingSampleProject = false,
+                        createProjectFromSampleTarget = null,
+                        selectedSampleDetail = null,
+                        isInLauncher = false,
+                        currentSceneName = newProject.name,
+                        statusMessage = "Created project '${newProject.name}' from ${sample.name}",
+                    )
+                }
+                persistProjectsIfEnabled(updatedProjects)
+                // Launch the matching real native scene inside OpenGL ES 3.0 viewport
+                when (sample.sceneLoaderType) {
+                    SampleSceneLoaderType.GRAPHICS -> loadGraphicsValidationScene()
+                    SampleSceneLoaderType.PHYSICS -> loadPhysicsValidationScene()
+                    SampleSceneLoaderType.VEHICLE -> loadVehicleValidationScene()
+                    SampleSceneLoaderType.ANIMATION -> loadAnimationValidationScene()
+                    SampleSceneLoaderType.BLUEPRINT -> newEmptyScene()
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isCreatingSampleProject = false,
+                        statusMessage = "Failed to create project: ${err.message}",
+                    )
+                }
+            }
+        }
     }
 
     fun setGameResolution(profile: com.example.engine.GameResolutionProfile) = _uiState.update {

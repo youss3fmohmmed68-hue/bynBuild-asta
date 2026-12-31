@@ -27,10 +27,17 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Minimize
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -44,12 +51,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.EditorUiState
+import com.example.engine.LauncherNotificationUi
 import com.example.engine.LauncherTab
 import com.example.ui.EditorViewModel
 
@@ -71,8 +80,12 @@ fun AstaLauncherScreen(
     uiState: EditorUiState,
     viewModel: EditorViewModel,
     onImportClicked: () -> Unit,
+    onConfirmExitApp: () -> Unit = {},
 ) {
     val realDensity = LocalDensity.current
+    val strings = remember(uiState.launcherSettings.language) {
+        LauncherLocalization.forLanguage(uiState.launcherSettings.language)
+    }
 
     // Full-screen edge-to-edge desktop workspace (minimum 1280x720 virtual dp) on ALL devices
     BoxWithConstraints(
@@ -90,7 +103,11 @@ fun AstaLauncherScreen(
         val isEngineSection = uiState.launcherTab != LauncherTab.DOWNLOADS &&
             uiState.launcherTab != LauncherTab.SETTINGS
 
-        CompositionLocalProvider(LocalDensity provides desktopDensity) {
+        CompositionLocalProvider(
+            LocalDensity provides desktopDensity,
+            LocalLayoutDirection provides strings.layoutDirection,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -175,7 +192,7 @@ fun AstaLauncherScreen(
                                 modifier = Modifier.size(22.dp),
                             )
                             Text(
-                                text = "Downloads",
+                                text = strings.downloads,
                                 color = if (dlActive) Color.White else EpicTextSecondary,
                                 fontSize = 15.sp,
                             )
@@ -211,7 +228,7 @@ fun AstaLauncherScreen(
                                 )
                             }
                             Text(
-                                text = "Settings",
+                                text = strings.settings,
                                 color = if (setActive) Color.White else EpicTextSecondary,
                                 fontSize = 15.sp,
                             )
@@ -275,6 +292,7 @@ fun AstaLauncherScreen(
                         // Top Horizontal Navigation Bar (matches reference screenshot!)
                         EpicEngineTopBar(
                             uiState = uiState,
+                            strings = strings,
                             viewModel = viewModel,
                             onImportClicked = onImportClicked,
                         )
@@ -289,7 +307,7 @@ fun AstaLauncherScreen(
                     ) {
                         when (uiState.launcherTab) {
                             LauncherTab.NEWS -> HomeTab(uiState, viewModel)
-                            LauncherTab.SAMPLES -> SamplesTab(uiState, viewModel)
+                            LauncherTab.SAMPLES -> SamplesCenterScreen(uiState, viewModel)
                             LauncherTab.MARKETPLACE -> MarketplaceTab(uiState, viewModel)
                             LauncherTab.LIBRARY -> EpicLibraryTab(uiState, viewModel, onImportClicked)
                             LauncherTab.TWINMOTION -> TwinmotionStudioTab(uiState, viewModel)
@@ -300,6 +318,18 @@ fun AstaLauncherScreen(
                         }
                     }
                 }
+            }
+
+            // Floating In-App Notification Toast honoring Settings toggles
+            uiState.activeToastNotification?.let { toast ->
+                LauncherToastBanner(
+                    notification = toast,
+                    onDismiss = { viewModel.dismissToastNotification() },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 24.dp, bottom = 20.dp),
+                )
+            }
             }
         }
     }
@@ -312,11 +342,74 @@ fun AstaLauncherScreen(
     uiState.deletingProject?.let { proj ->
         DeleteProjectDialog(proj, viewModel, onDismiss = { viewModel.setDeletingProject(null) })
     }
+
+    if (uiState.showExitConfirmationDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissExitConfirmation() },
+            containerColor = Color(0xFF232323),
+            title = { Text("Exit ASTA ENGINE?", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Do you want to close ASTA ENGINE LAUNCHER? You can turn off this prompt under Settings > General.",
+                    color = EpicTextSecondary,
+                    fontSize = 13.5.sp,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = onConfirmExitApp,
+                    colors = ButtonDefaults.buttonColors(containerColor = EpicGold),
+                    shape = RoundedCornerShape(3.dp),
+                    modifier = Modifier.testTag("launcher_exit_confirm"),
+                ) {
+                    Text("Exit", color = Color(0xFF141414), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissExitConfirmation() }) {
+                    Text("Stay", color = EpicTextSecondary)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LauncherToastBanner(
+    notification: LauncherNotificationUi,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(5.dp),
+        color = Color(0xFF242424),
+        shadowElevation = 10.dp,
+        modifier = modifier
+            .width(360.dp)
+            .border(1.dp, EpicGold, RoundedCornerShape(5.dp))
+            .testTag("launcher_toast_notification"),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(Icons.Outlined.Notifications, contentDescription = null, tint = EpicGold, modifier = Modifier.size(20.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(notification.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(notification.message, color = EpicTextSecondary, fontSize = 11.5.sp, maxLines = 2)
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Outlined.Close, contentDescription = "Dismiss notification", tint = EpicTextSecondary, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
 }
 
 @Composable
 private fun EpicEngineTopBar(
     uiState: EditorUiState,
+    strings: LocalizedLauncherStrings,
     viewModel: EditorViewModel,
     onImportClicked: () -> Unit,
 ) {
@@ -408,7 +501,7 @@ private fun EpicEngineTopBar(
                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
                             Text(
-                                text = tab.title,
+                                text = strings.tabLabels[tab] ?: tab.title,
                                 color = if (active) Color.White else EpicTextSecondary,
                                 fontSize = 15.5.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
@@ -455,7 +548,7 @@ private fun EpicEngineTopBar(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("Launch", color = Color(0xFF141414), fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                        Text(strings.launch, color = Color(0xFF141414), fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                         Text("ASTA Engine 0.6.5", color = Color(0xFF282200), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
                     }
                     Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFFC49200)))

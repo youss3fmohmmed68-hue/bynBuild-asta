@@ -22,12 +22,37 @@ data class ProjectItem(
     val thumbnailName: String = "showcase",
 )
 
+enum class NewsCategory(val displayName: String, val badgeCode: String) {
+    NEW_FEATURES("New Features", "FEATURE"),
+    ENGINE_UPDATES("Engine Updates", "UPDATE"),
+    DEVELOPMENT_NEWS("Development News", "DEV NEWS"),
+    BUG_FIXES("Bug Fixes", "BUG FIX"),
+    PERFORMANCE_IMPROVEMENTS("Performance Improvements", "PERF"),
+    NEW_TOOLS("New Tools", "TOOLS"),
+    TUTORIALS("Tutorials", "TUTORIAL"),
+    COMMUNITY_NEWS("Community News", "COMMUNITY"),
+}
+
+enum class NewsSourceType(val label: String) {
+    LOCAL("Local"),
+    SAMPLE("Demo Sample"),
+    FIREBASE("Firebase"),
+}
+
 data class NewsItemUi(
     val id: String,
     val title: String,
     val description: String,
     val date: String,
-    val tag: String = "ANNOUNCEMENT",
+    val tag: String = "UPDATE",
+    val category: NewsCategory = NewsCategory.ENGINE_UPDATES,
+    val fullContent: String = description,
+    val publishedAtMillis: Long = System.currentTimeMillis(),
+    val imageSource: String = "preset:rendering",
+    val isSample: Boolean = false,
+    val author: String = "ASTA Engine Team",
+    val sourceType: NewsSourceType = if (isSample) NewsSourceType.SAMPLE else NewsSourceType.LOCAL,
+    val remoteDocumentId: String? = null,
 )
 
 data class MarketplaceItemUi(
@@ -46,12 +71,78 @@ data class DownloadItemUi(
     val progress: Float, // 0.0 to 1.0
     val speed: String,
     val status: String,
+    val sampleId: String? = null,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val sourceUrl: String = "",
+    val filePath: String = "",
+    val errorMessage: String? = null,
+    val isPaused: Boolean = false,
 )
 
+enum class LauncherNotificationType {
+    NEWS,
+    ENGINE_UPDATE,
+    DOWNLOAD_COMPLETED,
+    NEW_FEATURE,
+    SYSTEM,
+}
+
+data class LauncherNotificationUi(
+    val id: String,
+    val title: String,
+    val message: String,
+    val type: LauncherNotificationType,
+    val timestampMillis: Long = System.currentTimeMillis(),
+)
+
+enum class SettingsSection(val title: String) {
+    GENERAL("General"),
+    DOWNLOADS("Downloads"),
+    INSTALL_LOCATIONS("Install Locations"),
+    PROJECTS("Projects"),
+    ENGINE_UPDATES("Engine Updates"),
+    NOTIFICATIONS("Notifications"),
+    ABOUT("About"),
+}
+
 data class LauncherSettingsUi(
+    // Preserved legacy fields
     val language: String = "English (US)",
     val theme: String = "ASTA Dark",
-    val projectSavePath: String = "asta_project",
+    val projectSavePath: String = "Internal/projects",
     val performanceMode: String = "Balanced (60 FPS)",
     val raycastPreviewEnabled: Boolean = true,
+    // General
+    val startOnStartup: Boolean = false,
+    val minimizeToTray: Boolean = false,
+    val enableNotifications: Boolean = true,
+    val showNewsAndAnnouncements: Boolean = true,
+    val confirmBeforeExiting: Boolean = true,
+    // Downloads
+    val defaultDownloadLocation: String = "Internal/samples/downloads",
+    val defaultDownloadTreeUri: String = "",
+    val downloadSpeedLimit: String = "Unlimited",
+    val showDownloadNotifications: Boolean = true,
+    val autoResumeInterruptedDownloads: Boolean = true,
+    // Install Locations
+    val engineInstallDir: String = "Internal/engine/ASTA_0.6.5",
+    val engineInstallTreeUri: String = "",
+    val additionalInstallLocations: List<String> = listOf("Internal/samples/extracted"),
+    // Projects
+    val projectSaveTreeUri: String = "",
+    val autoSaveProjectInfo: Boolean = true,
+    val showRecentProjects: Boolean = true,
+    val confirmBeforeDeletingProjects: Boolean = true,
+    // Engine Updates
+    val autoCheckUpdates: Boolean = true,
+    val autoEngineUpdates: Boolean = false,
+    val notifyWhenUpdatesAvailable: Boolean = true,
+    val lastUpdateCheckTimestamp: Long = 0L,
+    val lastUpdateCheckMessage: String = "Up to date (local build · no remote update feed configured)",
+    // Notifications
+    val notifyNews: Boolean = true,
+    val notifyEngineUpdates: Boolean = true,
+    val notifyDownloadCompleted: Boolean = true,
+    val notifyNewFeatures: Boolean = true,
 )

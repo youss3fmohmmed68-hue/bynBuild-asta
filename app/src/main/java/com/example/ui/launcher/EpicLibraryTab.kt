@@ -43,6 +43,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -392,22 +393,63 @@ fun EpicLibraryTab(
         Spacer(Modifier.height(22.dp))
 
         // ==================== 5-ACROSS PROJECT THUMBNAIL GRID ====================
-        if (filteredProjects.isEmpty()) {
+        if (!uiState.launcherSettings.showRecentProjects) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(160.dp)
-                    .background(Color(0xFF202020), RoundedCornerShape(6.dp)),
+                    .height(140.dp)
+                    .background(Color(0xFF202020), RoundedCornerShape(6.dp))
+                    .border(1.dp, EpicDivider, RoundedCornerShape(6.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("No projects match your search.", color = EpicTextSecondary, fontSize = 14.sp)
-                    Button(
-                        onClick = { viewModel.setShowNewProjectDialog(true) },
-                        colors = ButtonDefaults.buttonColors(containerColor = EpicGold),
+                    Text("Recent Projects are hidden by Settings > Projects.", color = EpicTextSecondary, fontSize = 14.sp)
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.setActiveSettingsSection(com.example.engine.SettingsSection.PROJECTS)
+                            viewModel.setLauncherTab(LauncherTab.SETTINGS)
+                        },
                         shape = RoundedCornerShape(4.dp),
                     ) {
-                        Text("+ Create Project", color = Color(0xFF141414), fontWeight = FontWeight.Bold)
+                        Text("Open Project Settings", color = EpicGold, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        } else if (filteredProjects.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(180.dp)
+                    .background(Color(0xFF202020), RoundedCornerShape(6.dp))
+                    .border(1.dp, EpicDivider, RoundedCornerShape(6.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = if (uiState.projects.isEmpty()) {
+                            "No projects yet. Create a new project or clone one from Samples."
+                        } else {
+                            "No projects match your search."
+                        },
+                        color = EpicTextSecondary,
+                        fontSize = 14.sp,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { viewModel.setShowNewProjectDialog(true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = EpicGold),
+                            shape = RoundedCornerShape(4.dp),
+                        ) {
+                            Text("+ Create Project", color = Color(0xFF141414), fontWeight = FontWeight.Bold)
+                        }
+                        if (uiState.projects.isEmpty()) {
+                            OutlinedButton(
+                                onClick = { viewModel.setLauncherTab(LauncherTab.SAMPLES) },
+                                shape = RoundedCornerShape(4.dp),
+                            ) {
+                                Text("Browse Samples", color = EpicTextPrimary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
@@ -424,7 +466,7 @@ fun EpicLibraryTab(
                                 project = proj,
                                 variantIndex = idx,
                                 onOpen = { viewModel.openProject(proj) },
-                                onDelete = { viewModel.setDeletingProject(proj) },
+                                onDelete = { viewModel.requestDeleteProject(proj) },
                                 modifier = Modifier.weight(1f),
                             )
                         }
