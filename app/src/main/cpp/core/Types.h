@@ -122,6 +122,14 @@ struct RenderStats {
     i32 animStateId         = 0;
     f32 animBlendWeight     = 0.0f;
     f32 animStepMs          = 0.0f;
+
+    // Professional Editor Overhaul (UE Workflow + Character + Components)
+    bool simPaused            = false;
+    u32 multiSelectCount      = 0;
+    f32 activeCharSpeed       = 0.0f;
+    bool activeCharGrounded   = false;
+    u32 cameraComponentCount  = 0;
+    u32 audioComponentCount   = 0;
 };
 
 struct EngineTelemetry {

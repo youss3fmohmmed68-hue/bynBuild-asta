@@ -1,9 +1,9 @@
 package com.example.ui.editor
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,27 +24,32 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccessibilityNew
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.ArrowRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.ListAlt
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,8 +59,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -63,33 +71,36 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.CollisionShapeUi
+import com.example.engine.ComponentTypeUi
 import com.example.engine.EditorDialogType
 import com.example.engine.EditorUiState
 import com.example.engine.EntityType
-import com.example.engine.MaterialUi
+import com.example.engine.GameResolutionProfile
 import com.example.engine.SceneEntityUi
 import com.example.engine.ShadowQuality
 import com.example.engine.Vec3Data
 import com.example.engine.VehicleCameraModeUi
 import com.example.ui.EditorViewModel
-import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberTertiary
 import com.example.ui.theme.AxisBlue
 import com.example.ui.theme.AxisGreen
 import com.example.ui.theme.AxisRed
+import com.example.ui.theme.BorderHairline
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyanBright
-import com.example.ui.theme.CyanContainer
 import com.example.ui.theme.CyanPrimary
+import com.example.ui.theme.EditorBarBg
 import com.example.ui.theme.StatusDanger
+import com.example.ui.theme.StatusLive
 import com.example.ui.theme.SurfaceChip
-import com.example.ui.theme.SurfaceElevated
-import com.example.ui.theme.SurfaceHeader
 import com.example.ui.theme.SurfaceInput
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.UeAddGreen
+import com.example.ui.theme.UeFolderGold
+import com.example.ui.theme.UeToolbarBg
 import java.util.Locale
 
 @Composable
@@ -99,27 +110,43 @@ fun RightInspectorPanel(
     onImportTexture: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var columnHeightPx by remember { mutableFloatStateOf(1f) }
+
     Column(
         modifier = modifier
             .fillMaxHeight()
             .background(SurfacePanel)
-            .border(BorderStroke(1.dp, BorderSubtle))
+            .onSizeChanged { if (it.height > 0) columnHeightPx = it.height.toFloat() }
     ) {
-        // ==================== WORLD OUTLINER ====================
+        // ==================== TOP: UE5 OUTLINER ====================
         WorldOutlinerSection(
             uiState = uiState,
             viewModel = viewModel,
-            modifier = Modifier.weight(uiState.outlinerWeight),
+            modifier = Modifier.weight(uiState.outlinerWeight.coerceIn(0.24f, 0.78f)),
         )
 
-        HorizontalDivider(color = BorderSubtle, thickness = 2.dp)
+        // Draggable 3.dp black split handle
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(BorderHairline)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        if (columnHeightPx > 40f) {
+                            viewModel.resizeOutlinerWeight(dragAmount.y / columnHeightPx)
+                        }
+                    }
+                }
+        )
 
-        // ==================== DETAILS PANEL ====================
+        // ==================== BOTTOM: DETAILS / WORLD SETTINGS / MATERIAL ====================
         DetailsInspectorSection(
             uiState = uiState,
             viewModel = viewModel,
             onImportTexture = onImportTexture,
-            modifier = Modifier.weight(1f - uiState.outlinerWeight),
+            modifier = Modifier.weight((1f - uiState.outlinerWeight).coerceIn(0.22f, 0.76f)),
         )
     }
 }
@@ -132,118 +159,214 @@ private fun WorldOutlinerSection(
 ) {
     val menuController = LocalEditorMenuController.current
     var addAnchorBounds by remember { mutableStateOf(Rect.Zero) }
+    var sortAsc by remember { mutableStateOf(true) }
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        // Header
+    Column(modifier = modifier.fillMaxWidth().background(SurfacePanel)) {
+        // Tab header: Outliner x
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(30.dp)
-                .background(SurfaceHeader)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .height(26.dp)
+                .background(EditorBarBg)
+                .padding(horizontal = 5.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            Text(
-                text = "WORLD OUTLINER",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp, fontWeight = FontWeight.SemiBold),
-                color = TextPrimary,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.onGloballyPositioned { addAnchorBounds = it.boundsInRoot() }) {
-                    SmallPanelIcon(Icons.Outlined.Add, "Create Actor", "outliner_add_button") {
-                        val targetGroup = uiState.selectedEntity?.let { if (it.type == EntityType.GROUP) it.id else it.parentId } ?: 0
-                        val actorTypes = listOf(
-                            EntityType.CUBE, EntityType.SPHERE, EntityType.PLANE,
-                            EntityType.CYLINDER, EntityType.CONE, EntityType.SKINNED_MESH,
-                            EntityType.POINT_LIGHT, EntityType.SPOT_LIGHT, EntityType.DIRECTIONAL_LIGHT,
-                            EntityType.GROUP,
-                        )
-                        menuController?.open(
-                            key = "outliner_add",
-                            anchor = addAnchorBounds,
-                            items = actorTypes.map { type ->
-                                InWindowMenuEntry.Action("+ ${type.label}") {
-                                    if (type == EntityType.SKINNED_MESH) {
-                                        viewModel.createSkinnedCharacter()
-                                    } else {
-                                        viewModel.createEntity(type, if (type == EntityType.GROUP) 0 else targetGroup)
-                                    }
-                                }
-                            },
-                            minWidthDp = 176f,
-                        )
-                    }
-                }
-                SmallPanelIcon(Icons.Outlined.ContentCopy, "Duplicate", "outliner_duplicate_button") {
-                    viewModel.duplicateSelected()
-                }
-                SmallPanelIcon(Icons.Outlined.Delete, "Delete", "outliner_delete_button") {
-                    uiState.selectedEntity?.let { viewModel.deleteEntity(it.id) }
-                }
+            Row(
+                modifier = Modifier
+                    .height(23.dp)
+                    .background(UeToolbarBg, RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Outlined.ListAlt, null, tint = TextPrimary, modifier = Modifier.size(13.dp))
+                Text("Outliner", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                Icon(
+                    Icons.Outlined.Close,
+                    "Toggle Right Panel",
+                    tint = TextMuted,
+                    modifier = Modifier.size(12.dp).clickable { viewModel.toggleRightPanel() },
+                )
             }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
 
-        // Search input
+        // Search row: Filter | Search... | + Add Actor | Gear
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 4.dp)
-                .height(26.dp)
-                .background(SurfaceInput, RoundedCornerShape(4.dp))
-                .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                .height(28.dp)
+                .background(SurfacePanel)
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(Icons.Outlined.FilterAlt, null, tint = TextSecondary, modifier = Modifier.size(14.dp))
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(21.dp)
+                    .background(SurfaceInput, RoundedCornerShape(3.dp))
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(3.dp))
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.Search, null, tint = TextMuted, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(5.dp))
+                BasicTextField(
+                    value = uiState.outlinerSearch,
+                    onValueChange = { viewModel.setOutlinerSearch(it) },
+                    singleLine = true,
+                    textStyle = TextStyle(color = TextPrimary, fontSize = 10.5.sp),
+                    cursorBrush = SolidColor(CyanPrimary),
+                    decorationBox = { inner ->
+                        if (uiState.outlinerSearch.isEmpty()) Text("Search...", color = TextMuted, fontSize = 10.sp)
+                        inner()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Box(modifier = Modifier.onGloballyPositioned { addAnchorBounds = it.boundsInRoot() }) {
+                Icon(
+                    Icons.Outlined.AddBox,
+                    contentDescription = "Create Actor",
+                    tint = TextSecondary,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clickable {
+                            val targetGroup = uiState.selectedEntity?.let { if (it.type == EntityType.GROUP) it.id else it.parentId } ?: 0
+                            val actorTypes = listOf(
+                                EntityType.CUBE, EntityType.SPHERE, EntityType.PLANE,
+                                EntityType.CYLINDER, EntityType.CONE, EntityType.SKINNED_MESH,
+                                EntityType.POINT_LIGHT, EntityType.SPOT_LIGHT, EntityType.DIRECTIONAL_LIGHT,
+                                EntityType.GROUP,
+                            )
+                            menuController?.open(
+                                key = "outliner_add",
+                                anchor = addAnchorBounds,
+                                items = actorTypes.map { type ->
+                                    InWindowMenuEntry.Action("+ ${type.label}") {
+                                        if (type == EntityType.SKINNED_MESH) viewModel.createSkinnedCharacter()
+                                        else viewModel.createEntity(type, if (type == EntityType.GROUP) 0 else targetGroup)
+                                    }
+                                },
+                                minWidthDp = 165f,
+                            )
+                        }
+                        .testTag("outliner_add_button"),
+                )
+            }
+            Icon(
+                Icons.Outlined.Settings,
+                contentDescription = "Outliner Settings",
+                tint = TextMuted,
+                modifier = Modifier
+                    .size(13.dp)
+                    .clickable {
+                        viewModel.duplicateSelected()
+                    }
+                    .testTag("outliner_duplicate_button"),
+            )
+        }
+
+        // Table Header: [Eye] [*] [Item Label ▲] [Type]
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp)
+                .background(Color(0xFF1F1F1F))
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Outlined.Search, null, tint = TextMuted, modifier = Modifier.size(13.dp))
-            Spacer(modifier = Modifier.width(5.dp))
-            BasicTextField(
-                value = uiState.outlinerSearch,
-                onValueChange = { viewModel.setOutlinerSearch(it) },
-                singleLine = true,
-                textStyle = TextStyle(color = TextPrimary, fontSize = 11.sp),
-                cursorBrush = SolidColor(CyanPrimary),
-                decorationBox = { inner ->
-                    if (uiState.outlinerSearch.isEmpty()) {
-                        Text("Search actors...", color = TextMuted, fontSize = 11.sp)
-                    }
-                    inner()
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Icon(Icons.Outlined.Visibility, null, tint = TextSecondary, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("★", fontSize = 10.sp, color = TextMuted, modifier = Modifier.width(12.dp))
+            Row(
+                modifier = Modifier.weight(0.64f).clickable { sortAsc = !sortAsc },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (sortAsc) "Item Label ▲" else "Item Label ▼",
+                    fontSize = 10.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                )
+            }
+            Text("Type", fontSize = 10.sp, color = TextSecondary, modifier = Modifier.weight(0.36f))
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
 
-        // Hierarchical entity list
-        val ordered = remember(uiState.entities, uiState.outlinerSearch) {
+        // Outliner rows
+        val ordered = remember(uiState.entities, uiState.outlinerSearch, sortAsc) {
             val q = uiState.outlinerSearch.trim().lowercase()
-            if (q.isNotEmpty()) {
+            val list = if (q.isNotEmpty()) {
                 uiState.entities.filter { it.name.lowercase().contains(q) }.map { it to 0 }
             } else {
                 buildHierarchyOrder(uiState.entities)
             }
+            if (sortAsc) list else list.reversed()
         }
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(horizontal = 4.dp),
-        ) {
+        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f).background(Color(0xFF161616))) {
+            // World root row matching UE5 screenshot
+            item(key = "__world_root__") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(23.dp)
+                        .background(Color(0xFF191919))
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Spacer(Modifier.width(30.dp))
+                    Icon(Icons.Outlined.Public, null, tint = TextPrimary, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        "${uiState.currentSceneName.ifBlank { "Untitled" }} (Editor)",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(0.64f),
+                    )
+                    Text("World", fontSize = 10.sp, color = TextMuted, modifier = Modifier.weight(0.36f))
+                }
+            }
+
             items(ordered, key = { it.first.id }) { (entity, depth) ->
                 val selected = entity.id == uiState.selectedEntityId
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(26.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (selected) CyanContainer else Color.Transparent)
+                        .height(23.dp)
+                        .background(if (selected) CyanPrimary else Color.Transparent)
                         .clickable { viewModel.selectEntity(entity.id) }
-                        .padding(start = (6 + depth * 12).dp, end = 4.dp),
+                        .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    Icon(
+                        imageVector = if (entity.visible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                        contentDescription = "Toggle Visibility",
+                        tint = when {
+                            selected -> Color.White
+                            entity.visible -> TextMuted
+                            else -> StatusDanger.copy(alpha = 0.8f)
+                        },
+                        modifier = Modifier
+                            .size(13.dp)
+                            .clickable { viewModel.toggleEntityVisible(entity.id, entity.visible) },
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Box(modifier = Modifier.width(12.dp), contentAlignment = Alignment.Center) {
+                        if (entity.vehicleEnabled || entity.characterEnabled) {
+                            Text("●", fontSize = 8.sp, color = if (selected) Color.White else UeAddGreen)
+                        }
+                    }
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(0.64f)
+                            .padding(start = (6 + depth * 12).dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
@@ -254,38 +377,72 @@ private fun WorldOutlinerSection(
                             else -> Icons.Outlined.ViewInAr
                         }
                         val tint = when {
-                            selected -> CyanBright
+                            selected -> Color.White
+                            entity.type == EntityType.GROUP -> UeFolderGold
                             entity.type.isLight -> AmberTertiary
-                            entity.type == EntityType.GROUP -> TextSecondary
-                            else -> CyanPrimary.copy(alpha = 0.85f)
+                            else -> TextSecondary
                         }
                         Icon(icon, null, tint = tint, modifier = Modifier.size(13.dp))
                         Text(
                             text = entity.name,
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = if (selected) TextPrimary else if (entity.visible) TextSecondary else TextMuted,
+                            fontSize = 10.5.sp,
+                            color = if (selected) Color.White else if (entity.visible) TextPrimary else TextMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .clickable { viewModel.toggleEntityVisible(entity.id, entity.visible) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (entity.visible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                            contentDescription = "Toggle Visibility",
-                            tint = if (entity.visible) TextMuted else StatusDanger.copy(alpha = 0.7f),
-                            modifier = Modifier.size(13.dp),
-                        )
-                    }
+                    Text(
+                        text = ueActorTypeLabel(entity),
+                        fontSize = 10.sp,
+                        color = if (selected) Color.White.copy(alpha = 0.88f) else TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(0.36f),
+                    )
                 }
             }
         }
+
+        // Bottom actor count footer
+        Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(21.dp)
+                .background(Color(0xFF161616))
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                "${uiState.entities.size} ${if (uiState.entities.size == 1) "actor" else "actors"}",
+                fontSize = 10.sp,
+                color = TextSecondary,
+            )
+            if (uiState.selectedEntity != null) {
+                Icon(
+                    Icons.Outlined.Delete,
+                    contentDescription = "Delete Selected",
+                    tint = TextMuted,
+                    modifier = Modifier
+                        .size(13.dp)
+                        .clickable { uiState.selectedEntity?.let { viewModel.deleteEntity(it.id) } }
+                        .testTag("outliner_delete_button"),
+                )
+            }
+        }
     }
+}
+
+private fun ueActorTypeLabel(entity: SceneEntityUi): String = when {
+    entity.vehicleEnabled -> "VehiclePawn"
+    entity.characterEnabled -> "Character"
+    entity.type == EntityType.GROUP -> "Folder"
+    entity.type == EntityType.DIRECTIONAL_LIGHT -> "DirectionalLight"
+    entity.type == EntityType.POINT_LIGHT -> "PointLight"
+    entity.type == EntityType.SPOT_LIGHT -> "SpotLight"
+    entity.type == EntityType.SKINNED_MESH -> "SkeletalMesh"
+    else -> "StaticMeshActor"
 }
 
 private fun buildHierarchyOrder(entities: List<SceneEntityUi>): List<Pair<SceneEntityUi, Int>> {
@@ -300,7 +457,6 @@ private fun buildHierarchyOrder(entities: List<SceneEntityUi>): List<Pair<SceneE
         }
     }
     dfs(0, 0)
-    // Append any orphans safely
     entities.filter { it.id !in visited }.forEach { result.add(it to 0) }
     return result
 }
@@ -312,136 +468,151 @@ private fun DetailsInspectorSection(
     onImportTexture: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        // Tab bar: Object | Material | Lighting
+    var searchQuery by remember { mutableStateOf("") }
+
+    Column(modifier = modifier.fillMaxWidth().background(SurfacePanel)) {
+        // UE5 Tab Bar: Details | World Settings | Material
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(30.dp)
-                .background(SurfaceHeader)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .height(26.dp)
+                .background(EditorBarBg)
+                .padding(horizontal = 5.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            InspectorTab("DETAILS", uiState.detailsTab == 0) { viewModel.setDetailsTab(0) }
-            InspectorTab("MATERIAL", uiState.detailsTab == 1) { viewModel.setDetailsTab(1) }
-            InspectorTab("LIGHTING", uiState.detailsTab == 2) { viewModel.setDetailsTab(2) }
+            UeDetailsTab(Icons.Outlined.Edit, "Details", uiState.detailsTab == 0) { viewModel.setDetailsTab(0) }
+            UeDetailsTab(Icons.Outlined.Public, "World Settings", uiState.detailsTab == 2) { viewModel.setDetailsTab(2) }
+            UeDetailsTab(Icons.Outlined.Palette, "Material", uiState.detailsTab == 1) { viewModel.setDetailsTab(1) }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
 
+        // Search row matching screenshot
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(27.dp)
+                .background(SurfacePanel)
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(20.dp)
+                    .background(SurfaceInput, RoundedCornerShape(3.dp))
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(3.dp))
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.Search, null, tint = TextMuted, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(5.dp))
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = TextPrimary, fontSize = 10.5.sp),
+                    cursorBrush = SolidColor(CyanPrimary),
+                    decorationBox = { inner ->
+                        if (searchQuery.isEmpty()) Text("Search", color = TextMuted, fontSize = 10.sp)
+                        inner()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Icon(Icons.Outlined.Settings, null, tint = TextMuted, modifier = Modifier.size(14.dp))
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
+
+        // Accordion Body
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .background(Color(0xFF171717))
+                .verticalScroll(rememberScrollState()),
         ) {
             when (uiState.detailsTab) {
-                0 -> ObjectDetailsContent(uiState, viewModel)
-                1 -> MaterialInspectorContent(uiState, viewModel, onImportTexture)
-                else -> LightingInspectorContent(uiState, viewModel)
+                0 -> ObjectDetailsAccordions(uiState, viewModel, searchQuery)
+                1 -> MaterialInspectorAccordions(uiState, viewModel, onImportTexture)
+                else -> WorldSettingsAccordions(uiState, viewModel)
             }
         }
     }
 }
 
 @Composable
-private fun InspectorTab(title: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
+private fun UeDetailsTab(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
         modifier = Modifier
-            .height(22.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (selected) CyanContainer else Color.Transparent)
+            .height(23.dp)
+            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+            .background(if (selected) UeToolbarBg else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        Icon(icon, null, tint = if (selected) TextPrimary else TextMuted, modifier = Modifier.size(12.dp))
         Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
-            color = if (selected) CyanBright else TextMuted,
+            label,
+            fontSize = 10.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) TextPrimary else TextSecondary,
+            maxLines = 1,
         )
     }
 }
 
 @Composable
-private fun ObjectDetailsContent(uiState: EditorUiState, viewModel: EditorViewModel) {
+private fun ObjectDetailsAccordions(
+    uiState: EditorUiState,
+    viewModel: EditorViewModel,
+    searchQuery: String,
+) {
     val entity = uiState.selectedEntity
     if (entity == null) {
-        Text("Select an actor in the Outliner or Viewport.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+        Box(Modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) {
+            Text("Select an actor in the Outliner or Viewport.", fontSize = 9.5.sp, color = TextMuted)
+        }
         return
     }
+    val q = searchQuery.trim().lowercase()
+    fun match(section: String): Boolean = q.isEmpty() || section.lowercase().contains(q)
 
-    // Name & Type badge
+    // Selected actor name header
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF1D1D1D))
+            .padding(horizontal = 6.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = entity.name,
-            style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp),
-            color = TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = entity.type.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = CyanBright,
-            modifier = Modifier
-                .background(CyanContainer, RoundedCornerShape(4.dp))
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-        )
+        Text(entity.name, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(ueActorTypeLabel(entity), fontSize = 8.5.sp, color = CyanBright)
     }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
 
-    if (entity.type != EntityType.GROUP) {
-        InspectorSectionCard("TRANSFORM") {
-            Vec3SliderRow("Location", entity.position, -8f..8f, AxisRed, AxisGreen, AxisBlue) { next ->
+    if (entity.type != EntityType.GROUP && match("transform location rotation scale")) {
+        UeAccordion("Transform", initiallyExpanded = true) {
+            UeVec3Row("Location", entity.position, -8f..8f) { next ->
                 viewModel.updateEntityTransform(entity, next, entity.rotation, entity.scale)
             }
-            Vec3SliderRow("Rotation", entity.rotation, -180f..180f, AxisRed, AxisGreen, AxisBlue) { next ->
+            UeVec3Row("Rotation", entity.rotation, -180f..180f) { next ->
                 viewModel.updateEntityTransform(entity, entity.position, next, entity.scale)
             }
-            Vec3SliderRow("Scale", entity.scale, 0.2f..4f, AxisRed, AxisGreen, AxisBlue) { next ->
+            UeVec3Row("Scale", entity.scale, 0.2f..4f) { next ->
                 viewModel.updateEntityTransform(entity, entity.position, entity.rotation, next)
             }
         }
     }
 
-    if (entity.type.isMesh) {
-        InspectorSectionCard("MESH & SHADOWS") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Cast Shadows", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Switch(
-                    checked = entity.castShadows,
-                    onCheckedChange = { viewModel.updateEntityShadows(entity.id, it, entity.receiveShadows) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Receive Shadows", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Switch(
-                    checked = entity.receiveShadows,
-                    onCheckedChange = { viewModel.updateEntityShadows(entity.id, entity.castShadows, it) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Play Auto-Rotate", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Switch(
-                    checked = entity.autoRotate,
-                    onCheckedChange = { viewModel.toggleEntityAutoRotate(entity.id, it) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
-                )
-            }
-        }
-
-        // Quick material selector
-        InspectorSectionCard("ASSIGNED MATERIAL") {
+    if (entity.type.isMesh && match("materials")) {
+        UeAccordion("Materials", initiallyExpanded = true) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 uiState.materials.take(3).forEach { mat ->
@@ -449,313 +620,255 @@ private fun ObjectDetailsContent(uiState: EditorUiState, viewModel: EditorViewMo
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(24.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (isAssigned) CyanContainer else SurfaceChip)
-                            .border(1.dp, if (isAssigned) CyanPrimary else BorderSubtle, RoundedCornerShape(4.dp))
+                            .height(20.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (isAssigned) CyanPrimary else SurfaceChip)
+                            .border(1.dp, if (isAssigned) CyanBright else BorderSubtle, RoundedCornerShape(2.dp))
                             .clickable { viewModel.assignEntityMaterial(entity.id, mat.id) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             mat.name.removePrefix("M_"),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                            color = if (isAssigned) CyanBright else TextSecondary,
+                            fontSize = 8.5.sp,
+                            color = if (isAssigned) Color.White else TextSecondary,
                             maxLines = 1,
                         )
                     }
                 }
             }
         }
+    }
 
-        // ASTA 0.4 Physics & Collision Inspector
-        InspectorSectionCard("PHYSICS & COLLISION") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Enable Physics", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Switch(
-                    checked = entity.physicsEnabled,
-                    onCheckedChange = { viewModel.updateEntityPhysics(entity.copy(physicsEnabled = it)) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
-                    modifier = Modifier.testTag("phys_enable_switch"),
-                )
+    if (entity.type.isMesh && match("rendering shadows")) {
+        UeAccordion("Rendering", initiallyExpanded = false) {
+            UeBoolRow("Cast Shadows", entity.castShadows) {
+                viewModel.updateEntityShadows(entity.id, it, entity.receiveShadows)
             }
-            CompactSliderRow("Mass (kg)", entity.mass, 0.2f..50f) {
+            UeBoolRow("Receive Shadows", entity.receiveShadows) {
+                viewModel.updateEntityShadows(entity.id, entity.castShadows, it)
+            }
+            UeBoolRow("Play Auto-Rotate", entity.autoRotate) {
+                viewModel.toggleEntityAutoRotate(entity.id, it)
+            }
+        }
+    }
+
+    if (entity.type.isMesh && match("physics collision")) {
+        UeAccordion("Physics & Collision", initiallyExpanded = false) {
+            UeBoolRow("Simulate Physics", entity.physicsEnabled, "phys_enable_switch") {
+                viewModel.updateEntityPhysics(entity.copy(physicsEnabled = it))
+            }
+            UeSliderRow("Mass (kg)", entity.mass, 0.2f..50f, 1) {
                 viewModel.updateEntityPhysics(entity.copy(mass = it), recordUndo = false)
             }
-            Text(
-                text = String.format(
-                    Locale.US,
-                    "Density: %.2f kg/m³ · State: %s",
-                    entity.density,
-                    if (entity.isStatic) "Static" else if (entity.isKinematic) "Kinematic" else if (entity.isGrounded) "Grounded" else "Dynamic",
-                ),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                color = TextMuted,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Gravity Enabled", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Switch(
-                    checked = entity.gravityEnabled,
-                    onCheckedChange = { viewModel.updateEntityPhysics(entity.copy(gravityEnabled = it)) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
-                    modifier = Modifier.testTag("phys_gravity_switch"),
-                )
+            UeBoolRow("Enable Gravity", entity.gravityEnabled, "phys_gravity_switch") {
+                viewModel.updateEntityPhysics(entity.copy(gravityEnabled = it))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Is Static", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Switch(
-                    checked = entity.isStatic,
-                    onCheckedChange = { nextStatic ->
-                        viewModel.updateEntityPhysics(
-                            entity.copy(
-                                isStatic = nextStatic,
-                                isKinematic = if (nextStatic) false else entity.isKinematic,
-                            )
-                        )
-                    },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
-                    modifier = Modifier.testTag("phys_static_switch"),
-                )
+            UeBoolRow("Is Static", entity.isStatic, "phys_static_switch") { nextStatic ->
+                viewModel.updateEntityPhysics(entity.copy(isStatic = nextStatic, isKinematic = if (nextStatic) false else entity.isKinematic))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Is Kinematic", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Switch(
-                    checked = entity.isKinematic,
-                    onCheckedChange = { nextKin ->
-                        viewModel.updateEntityPhysics(
-                            entity.copy(
-                                isKinematic = nextKin,
-                                isStatic = if (nextKin) false else entity.isStatic,
-                            )
-                        )
-                    },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
-                    modifier = Modifier.testTag("phys_kinematic_switch"),
-                )
+            UeBoolRow("Collision", entity.collisionEnabled, "phys_collision_switch") {
+                viewModel.updateEntityPhysics(entity.copy(collisionEnabled = it))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Collision Enabled", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Switch(
-                    checked = entity.collisionEnabled,
-                    onCheckedChange = { viewModel.updateEntityPhysics(entity.copy(collisionEnabled = it)) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
-                    modifier = Modifier.testTag("phys_collision_switch"),
-                )
-            }
-            Text("Collision Shape", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = TextSecondary)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 CollisionShapeUi.entries.forEach { shape ->
                     val active = entity.collisionShape == shape
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(24.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (active) CyanContainer else SurfaceChip)
-                            .border(1.dp, if (active) CyanPrimary else BorderSubtle, RoundedCornerShape(4.dp))
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (active) CyanPrimary else SurfaceChip)
                             .clickable { viewModel.updateEntityPhysics(entity.copy(collisionShape = shape)) }
                             .testTag("phys_shape_${shape.name.lowercase()}"),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            shape.label,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                            color = if (active) CyanBright else TextSecondary,
-                        )
+                        Text(shape.label, fontSize = 8.sp, color = if (active) Color.White else TextSecondary)
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(24.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(SurfaceChip)
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                    Modifier.weight(1f).height(18.dp).background(SurfaceChip, RoundedCornerShape(2.dp))
                         .clickable { viewModel.applyPhysicsImpulse(entity.id, Vec3Data(0f, 5.5f * entity.mass, 0f)) }
                         .testTag("phys_impulse_button"),
                     contentAlignment = Alignment.Center,
-                ) {
-                    Text("Impulse +Y", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = CyanBright)
-                }
+                ) { Text("Impulse +Y", fontSize = 8.sp, color = CyanBright) }
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(24.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(SurfaceChip)
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                    Modifier.weight(1f).height(18.dp).background(SurfaceChip, RoundedCornerShape(2.dp))
                         .clickable { viewModel.raycastEntityDown(entity.id) }
                         .testTag("phys_raycast_button"),
                     contentAlignment = Alignment.Center,
-                ) {
-                    Text("Raycast Down", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = AmberTertiary)
-                }
-            }
-            if (uiState.lastRaycastInfo.isNotBlank()) {
-                Text(
-                    text = uiState.lastRaycastInfo,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = CyanBright,
-                )
+                ) { Text("Raycast Down", fontSize = 8.sp, color = AmberTertiary) }
             }
         }
+    }
 
-        // ASTA 0.5 Vehicle Physics & Driving Inspector
-        InspectorSectionCard("VEHICLE PHYSICS & DRIVING") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Vehicle Physics Enabled", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Switch(
-                    checked = entity.vehicleEnabled,
-                    onCheckedChange = { enabled ->
-                        viewModel.updateEntityVehicle(
-                            entity.copy(
-                                vehicleEnabled = enabled,
-                                physicsEnabled = if (enabled) true else entity.physicsEnabled,
-                            )
-                        )
-                    },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
-                    modifier = Modifier.testTag("vehicle_enable_switch"),
-                )
+    if (entity.type.isMesh && match("vehicle driving")) {
+        UeAccordion("Vehicle Physics", initiallyExpanded = entity.vehicleEnabled) {
+            UeBoolRow("Enable Vehicle", entity.vehicleEnabled, "vehicle_enable_switch") { enabled ->
+                viewModel.updateEntityVehicle(entity.copy(vehicleEnabled = enabled, physicsEnabled = if (enabled) true else entity.physicsEnabled))
             }
             if (entity.vehicleEnabled) {
-                CompactSliderRow("Veh Mass (kg)", entity.vehicleMass, 400f..5000f, decimals = 0) {
+                UeSliderRow("Mass (kg)", entity.vehicleMass, 400f..5000f, 0) {
                     viewModel.updateEntityVehicle(entity.copy(vehicleMass = it), recordUndo = false)
                 }
-                CompactSliderRow("Engine Force", entity.engineForce, 1000f..15000f, decimals = 0) {
+                UeSliderRow("Engine Force", entity.engineForce, 1000f..15000f, 0) {
                     viewModel.updateEntityVehicle(entity.copy(engineForce = it), recordUndo = false)
                 }
-                CompactSliderRow("Brake Force", entity.brakeForce, 1000f..20000f, decimals = 0) {
-                    viewModel.updateEntityVehicle(entity.copy(brakeForce = it), recordUndo = false)
-                }
-                CompactSliderRow("Steer Angle", entity.maxSteerAngleDeg, 10f..48f, decimals = 0) {
-                    viewModel.updateEntityVehicle(entity.copy(maxSteerAngleDeg = it), recordUndo = false)
-                }
-                CompactSliderRow("Max Speed", entity.maxSpeedKmh, 30f..240f, decimals = 0) {
+                UeSliderRow("Max Speed", entity.maxSpeedKmh, 30f..240f, 0) {
                     viewModel.updateEntityVehicle(entity.copy(maxSpeedKmh = it), recordUndo = false)
                 }
-                Text("Forward Gears (${entity.gearCount})", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = TextSecondary)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(3, 4, 5, 6).forEach { gears ->
-                        val active = entity.gearCount == gears
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .height(26.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(if (active) CyanContainer else SurfaceChip)
-                                .border(1.dp, if (active) CyanPrimary else BorderSubtle, RoundedCornerShape(4.dp))
-                                .clickable { viewModel.updateEntityVehicle(entity.copy(gearCount = gears)) }
-                                .testTag("vehicle_gear_count_$gears"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("${gears}G", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = if (active) CyanBright else TextSecondary)
-                        }
-                    }
-                }
-                CompactSliderRow("Wheel Radius", entity.wheelRadius, 0.22f..0.75f, decimals = 2) {
-                    viewModel.updateEntityVehicle(entity.copy(wheelRadius = it), recordUndo = false)
-                }
-                CompactSliderRow("Susp Stiffness", entity.suspensionStrength, 6000f..80000f, decimals = 0) {
-                    viewModel.updateEntityVehicle(entity.copy(suspensionStrength = it), recordUndo = false)
-                }
-                CompactSliderRow("Susp Damping", entity.suspensionDamping, 600f..14000f, decimals = 0) {
-                    viewModel.updateEntityVehicle(entity.copy(suspensionDamping = it), recordUndo = false)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .height(28.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(SurfaceChip)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
-                            .clickable { viewModel.attachVehicleWheels(entity.id) }
-                            .testTag("vehicle_attach_wheels_button"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("Attach 4 Wheels", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = CyanBright)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .height(28.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(SurfaceChip)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
-                            .clickable { viewModel.resetActiveVehicle(entity.id) }
-                            .testTag("vehicle_reset_inspector_button"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("Reset Vehicle", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = AmberTertiary)
-                    }
-                }
-                Text("Driving Camera Mode", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = TextSecondary)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     VehicleCameraModeUi.entries.forEach { cam ->
                         val active = uiState.vehicleCameraMode == cam
                         Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .height(26.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(if (active) CyanContainer else SurfaceChip)
-                                .border(1.dp, if (active) CyanPrimary else BorderSubtle, RoundedCornerShape(4.dp))
-                                .clickable { viewModel.setVehicleCameraMode(cam) }
-                                .testTag("vehicle_cam_${cam.name.lowercase()}"),
+                            Modifier.weight(1f).height(18.dp).background(if (active) CyanPrimary else SurfaceChip, RoundedCornerShape(2.dp))
+                                .clickable { viewModel.setVehicleCameraMode(cam) },
                             contentAlignment = Alignment.Center,
-                        ) {
-                            Text(cam.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = if (active) CyanBright else TextSecondary)
-                        }
+                        ) { Text(cam.label, fontSize = 7.5.sp, color = if (active) Color.White else TextSecondary) }
                     }
                 }
-                CompactSliderRow("Cam Distance", uiState.vehicleCameraDistance, 2.8f..14f, decimals = 1) {
-                    viewModel.updateVehicleCameraConfig(it, uiState.vehicleCameraHeight)
-                }
-                CompactSliderRow("Cam Height", uiState.vehicleCameraHeight, 0.8f..5.0f, decimals = 1) {
-                    viewModel.updateVehicleCameraConfig(uiState.vehicleCameraDistance, it)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Box(
+                        Modifier.weight(1f).height(18.dp).background(SurfaceChip, RoundedCornerShape(2.dp))
+                            .clickable { viewModel.attachVehicleWheels(entity.id) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Attach Wheels", fontSize = 8.sp, color = CyanBright) }
+                    Box(
+                        Modifier.weight(1f).height(18.dp).background(SurfaceChip, RoundedCornerShape(2.dp))
+                            .clickable { viewModel.resetActiveVehicle(entity.id) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Reset", fontSize = 8.sp, color = AmberTertiary) }
                 }
             }
         }
-
-        // ASTA 0.6 Advanced Animation & Rig Inspector
-        AnimationInspectorSection(
-            entity = entity,
-            uiState = uiState,
-            viewModel = viewModel,
-        )
     }
 
-    if (entity.type.isLight) {
-        LightActorControls(entity, viewModel)
-    }
-
-    // Group parenting dropdown shortcut
-    val groups = uiState.entities.filter { it.type == EntityType.GROUP && it.id != entity.id }
-    if (groups.isNotEmpty() && entity.type != EntityType.GROUP) {
-        InspectorSectionCard("GROUP") {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                groups.take(3).forEach { g ->
-                    val active = entity.parentId == g.id
+    if (entity.type.isMesh && match("animation skeleton")) {
+        UeAccordion("Animation", initiallyExpanded = entity.animEnabled) {
+            UeBoolRow("Enable Animation", entity.animEnabled, "anim_enable_switch") {
+                viewModel.updateEntityAnimation(entity.copy(animEnabled = it, animClipId = if (entity.animClipId > 0) entity.animClipId else 1))
+            }
+            if (entity.animEnabled) {
+                UeBoolRow("State Machine", entity.animUseStateMachine, "anim_sm_switch") {
+                    viewModel.updateEntityAnimation(entity.copy(animUseStateMachine = it, animPlaying = if (it) true else entity.animPlaying))
+                }
+                UeSliderRow("Speed", entity.animPlaybackSpeed, 0.2f..3f, 2) {
+                    viewModel.updateEntityAnimation(entity.copy(animPlaybackSpeed = it), recordUndo = false)
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (active) AmberContainer else SurfaceChip)
-                            .clickable { viewModel.moveEntityToGroup(entity.id, if (active) 0 else g.id) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            g.name,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                            color = if (active) AmberTertiary else TextSecondary,
-                            maxLines = 1,
+                        Modifier.weight(1f).height(18.dp).background(SurfaceChip, RoundedCornerShape(2.dp)).clickable { viewModel.setBottomDockTab(1) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Sequencer", fontSize = 8.sp, color = CyanBright) }
+                    Box(
+                        Modifier.weight(1f).height(18.dp).background(SurfaceChip, RoundedCornerShape(2.dp)).clickable { viewModel.setBottomDockTab(2) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Skeleton", fontSize = 8.sp, color = AmberTertiary) }
+                }
+            }
+        }
+    }
+
+    if (entity.type.isLight && match("light")) {
+        UeAccordion("Light", initiallyExpanded = true) {
+            UeSliderRow("Intensity", entity.lightIntensity, 0f..20f, 1) {
+                viewModel.updateEntityLight(entity.copy(lightIntensity = it))
+            }
+            if (entity.type == EntityType.POINT_LIGHT || entity.type == EntityType.SPOT_LIGHT) {
+                UeSliderRow("Range", entity.lightRange, 1f..30f, 1) {
+                    viewModel.updateEntityLight(entity.copy(lightRange = it))
+                }
+            }
+            if (entity.type == EntityType.DIRECTIONAL_LIGHT) {
+                UeBoolRow("Cast Shadows", entity.lightCastShadows) {
+                    viewModel.updateEntityLight(entity.copy(lightCastShadows = it))
+                }
+            }
+        }
+    }
+
+    if (match("components camera audio character movement")) {
+        val menuController = LocalEditorMenuController.current
+        var addCompAnchor by remember { mutableStateOf(Rect.Zero) }
+        val attached = entity.attachedComponents()
+        UeAccordion("Components (${attached.size})", initiallyExpanded = false) {
+            // Add Component Button
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .height(19.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(UeAddGreen.copy(alpha = 0.2f))
+                    .border(1.dp, UeAddGreen.copy(alpha = 0.7f), RoundedCornerShape(2.dp))
+                    .onGloballyPositioned { addCompAnchor = it.boundsInRoot() }
+                    .clickable {
+                        val missing = ComponentTypeUi.entries.filter { it !in attached }
+                        menuController?.open(
+                            key = "add_component",
+                            anchor = addCompAnchor,
+                            items = missing.map { ct ->
+                                InWindowMenuEntry.Action("+ ${ct.label}") {
+                                    viewModel.addComponentToEntity(entity.id, ct)
+                                }
+                            }.ifEmpty { listOf(InWindowMenuEntry.Action("All components attached", enabled = false) {}) },
+                            minWidthDp = 160f,
                         )
-                    }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("+ Add Component", fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold, color = UeAddGreen)
+            }
+
+            attached.forEach { ct ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(19.dp)
+                        .background(Color(0xFF1C1C1C))
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(ct.label, fontSize = 8.5.sp, color = TextPrimary)
+                    Text(
+                        "Remove",
+                        fontSize = 8.sp,
+                        color = StatusDanger,
+                        modifier = Modifier.clickable { viewModel.removeComponentFromEntity(entity.id, ct) },
+                    )
+                }
+            }
+
+            if (entity.cameraEnabled) {
+                UeSliderRow("Cam FOV", entity.cameraFovDeg, 25f..110f, 0) {
+                    viewModel.updateCameraComponent(entity.copy(cameraFovDeg = it), recordUndo = false)
+                }
+                UeBoolRow("Active Cam", entity.cameraActivePreview) {
+                    viewModel.updateCameraComponent(entity.copy(cameraActivePreview = it))
+                }
+            }
+            if (entity.audioEnabled) {
+                UeSliderRow("Volume", entity.audioVolume, 0f..1f, 2) {
+                    viewModel.updateAudioComponent(entity.copy(audioVolume = it), recordUndo = false)
+                }
+                UeBoolRow("Playing", entity.audioPlaying) {
+                    viewModel.updateAudioComponent(entity.copy(audioPlaying = it))
+                }
+            }
+            if (entity.characterEnabled) {
+                UeSliderRow("Move Spd", entity.characterMoveSpeed, 1f..15f, 1) {
+                    viewModel.updateCharacterComponent(entity.copy(characterMoveSpeed = it), recordUndo = false)
+                }
+                UeBoolRow("Follow Cam", entity.characterFollowCam) {
+                    viewModel.updateCharacterComponent(entity.copy(characterFollowCam = it))
+                }
+            }
+            if (entity.movementEnabled) {
+                UeSliderRow("Linear Spd", entity.movementLinearSpeed, 0f..12f, 1) {
+                    viewModel.updateMovementComponent(entity.copy(movementLinearSpeed = it), recordUndo = false)
                 }
             }
         }
@@ -763,299 +876,345 @@ private fun ObjectDetailsContent(uiState: EditorUiState, viewModel: EditorViewMo
 }
 
 @Composable
-private fun MaterialInspectorContent(
+private fun WorldSettingsAccordions(
+    uiState: EditorUiState,
+    viewModel: EditorViewModel,
+) {
+    val menuController = LocalEditorMenuController.current
+    var resAnchor by remember { mutableStateOf(Rect.Zero) }
+
+    // Exact UE5 Screenshot World Settings categories!
+    UeAccordion("Game Mode", initiallyExpanded = true) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Target Resolution", fontSize = 8.5.sp, color = TextSecondary, modifier = Modifier.weight(0.48f))
+            Row(
+                modifier = Modifier
+                    .weight(0.52f)
+                    .height(17.dp)
+                    .background(SurfaceInput, RoundedCornerShape(2.dp))
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(2.dp))
+                    .onGloballyPositioned { resAnchor = it.boundsInRoot() }
+                    .clickable {
+                        menuController?.open(
+                            key = "ws_res_profile",
+                            anchor = resAnchor,
+                            items = GameResolutionProfile.entries.map { p ->
+                                InWindowMenuEntry.Action("${if (uiState.gameResolution == p) "● " else "   "}${p.label}") {
+                                    viewModel.setGameResolution(p)
+                                }
+                            },
+                            minWidthDp = 175f,
+                        )
+                    }
+                    .padding(horizontal = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(uiState.gameResolution.label, fontSize = 8.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(Icons.Outlined.ArrowDropDown, null, tint = TextSecondary, modifier = Modifier.size(11.dp))
+            }
+        }
+        UeBoolRow("Game Preview Frame", uiState.isGamePreviewMode) {
+            if (it != uiState.isGamePreviewMode) viewModel.toggleGamePreviewMode()
+        }
+    }
+
+    UeAccordion("Lightmass", initiallyExpanded = false) {
+        UeSliderRow("Ambient Int", uiState.ambientIntensity, 0f..1.5f, 2) {
+            viewModel.setAmbientLighting(uiState.ambientColor, it)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            ShadowQuality.entries.forEach { q ->
+                val active = uiState.shadowQuality == q
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(if (active) CyanPrimary else SurfaceChip)
+                        .clickable { viewModel.setShadowQuality(q) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("${q.resolution}px", fontSize = 8.sp, color = if (active) Color.White else TextSecondary)
+                }
+            }
+        }
+    }
+
+    UeAccordion("World", initiallyExpanded = true) {
+        UeBoolRow("Enable Terrain System", uiState.terrainEnabled) {
+            if (it != uiState.terrainEnabled) viewModel.toggleTerrainEnabled()
+        }
+        UeBoolRow("Frustum Culling", uiState.frustumCullingEnabled) {
+            if (it != uiState.frustumCullingEnabled) viewModel.toggleFrustumCulling()
+        }
+        UeBoolRow("Material Batching", uiState.batchingEnabled) {
+            if (it != uiState.batchingEnabled) viewModel.toggleBatching()
+        }
+        UeBoolRow("Physics Debug Lines", uiState.physicsDebugVisible) {
+            if (it != uiState.physicsDebugVisible) viewModel.togglePhysicsDebug()
+        }
+        UeBoolRow("Vehicle Debug Vectors", uiState.vehicleDebugVisible) {
+            if (it != uiState.vehicleDebugVisible) viewModel.toggleVehicleDebug()
+        }
+        UeBoolRow("Skeleton Debug Bones", uiState.skeletonDebugVisible) {
+            if (it != uiState.skeletonDebugVisible) viewModel.toggleSkeletonDebug()
+        }
+        // Kill Z readout matching screenshot
+        Row(
+            modifier = Modifier.fillMaxWidth().height(21.dp).padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Kill Z", fontSize = 8.5.sp, color = TextSecondary, modifier = Modifier.weight(0.48f))
+            Box(
+                modifier = Modifier
+                    .weight(0.52f)
+                    .height(16.dp)
+                    .background(SurfaceInput, RoundedCornerShape(2.dp))
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(2.dp))
+                    .padding(horizontal = 5.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text("-1048575.0", fontSize = 8.5.sp, color = TextPrimary)
+            }
+        }
+    }
+
+    UeAccordion("Advanced", initiallyExpanded = false) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Box(
+                Modifier.weight(1f).height(20.dp).background(SurfaceChip, RoundedCornerShape(2.dp))
+                    .clickable { viewModel.recompileShadersAndBuild() },
+                contentAlignment = Alignment.Center,
+            ) { Text("Recompile Shaders", fontSize = 8.sp, color = CyanBright) }
+            Box(
+                Modifier.weight(1f).height(20.dp).background(SurfaceChip, RoundedCornerShape(2.dp))
+                    .clickable { viewModel.openDialog(EditorDialogType.PERF_MONITOR) },
+                contentAlignment = Alignment.Center,
+            ) { Text("Perf Monitor", fontSize = 8.sp, color = TextPrimary) }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .height(20.dp)
+                .background(SurfaceChip, RoundedCornerShape(2.dp))
+                .clickable { viewModel.openDialog(EditorDialogType.STRESS_VALIDATION) },
+            contentAlignment = Alignment.Center,
+        ) { Text("GPU Stress Validation", fontSize = 8.sp, color = AmberTertiary) }
+    }
+}
+
+@Composable
+private fun MaterialInspectorAccordions(
     uiState: EditorUiState,
     viewModel: EditorViewModel,
     onImportTexture: () -> Unit,
 ) {
     val mat = uiState.selectedMaterial
     if (mat == null) {
-        Text("No material available.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+        Box(Modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.Center) {
+            Text("No material selected.", fontSize = 9.5.sp, color = TextMuted)
+        }
         return
     }
+    Row(
+        modifier = Modifier.fillMaxWidth().background(Color(0xFF1D1D1D)).padding(horizontal = 6.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(mat.name, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Text("+ New", fontSize = 8.5.sp, color = UeAddGreen, modifier = Modifier.clickable { viewModel.openDialog(EditorDialogType.CREATE_MATERIAL) })
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
 
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(mat.name, style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp), color = TextPrimary)
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(4.dp))
-                .background(CyanContainer)
-                .clickable { viewModel.openDialog(EditorDialogType.CREATE_MATERIAL) }
-                .padding(horizontal = 7.dp, vertical = 3.dp),
-        ) {
-            Text("+ New", style = MaterialTheme.typography.labelSmall, color = CyanBright)
-        }
+    UeAccordion("PBR Parameters", initiallyExpanded = true) {
+        UeSliderRow("Metallic", mat.metallic, 0f..1f, 2) { viewModel.updateMaterial(mat.copy(metallic = it)) }
+        UeSliderRow("Roughness", mat.roughness, 0.04f..1f, 2) { viewModel.updateMaterial(mat.copy(roughness = it)) }
+        UeSliderRow("Normal Str", mat.normalStrength, 0f..2f, 2) { viewModel.updateMaterial(mat.copy(normalStrength = it)) }
+        UeSliderRow("UV Tiling", mat.uvTiling, 0.5f..8f, 1) { viewModel.updateMaterial(mat.copy(uvTiling = it)) }
     }
 
-    // Material list switcher
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        uiState.materials.take(4).forEach { m ->
-            val selected = m.id == mat.id
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(Color(m.baseColor.x, m.baseColor.y, m.baseColor.z))
-                    .border(if (selected) 2.dp else 1.dp, if (selected) CyanBright else BorderSubtle, CircleShape)
-                    .clickable { uiState.selectedEntity?.let { viewModel.assignEntityMaterial(it.id, m.id) } }
-            )
-        }
-    }
-
-    InspectorSectionCard("PBR PARAMETERS") {
-        CompactSliderRow("Metallic", mat.metallic, 0f..1f) {
-            viewModel.updateMaterial(mat.copy(metallic = it))
-        }
-        CompactSliderRow("Roughness", mat.roughness, 0.04f..1f) {
-            viewModel.updateMaterial(mat.copy(roughness = it))
-        }
-        CompactSliderRow("Normal Str", mat.normalStrength, 0f..2f) {
-            viewModel.updateMaterial(mat.copy(normalStrength = it))
-        }
-        CompactSliderRow("UV Tiling", mat.uvTiling, 0.5f..8f) {
-            viewModel.updateMaterial(mat.copy(uvTiling = it))
-        }
-    }
-
-    InspectorSectionCard("BASE COLOR") {
-        val swatches = listOf(
-            Vec3Data(0.22f, 0.56f, 0.82f),
-            Vec3Data(0.78f, 0.82f, 0.88f),
-            Vec3Data(0.94f, 0.72f, 0.28f),
-            Vec3Data(0.86f, 0.30f, 0.32f),
-            Vec3Data(0.18f, 0.76f, 0.56f),
-            Vec3Data(0.62f, 0.38f, 0.88f),
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            swatches.forEach { col ->
+    UeAccordion("Base Color", initiallyExpanded = true) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            listOf(
+                Vec3Data(0.22f, 0.56f, 0.82f),
+                Vec3Data(0.78f, 0.82f, 0.88f),
+                Vec3Data(0.94f, 0.72f, 0.28f),
+                Vec3Data(0.86f, 0.30f, 0.32f),
+                Vec3Data(0.18f, 0.76f, 0.56f),
+                Vec3Data(0.62f, 0.38f, 0.88f),
+            ).forEach { col ->
                 Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                    Modifier.size(18.dp).clip(RoundedCornerShape(2.dp))
                         .background(Color(col.x, col.y, col.z))
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(2.dp))
                         .clickable { viewModel.updateMaterial(mat.copy(baseColor = col)) }
                 )
             }
         }
-        CompactSliderRow("Red", mat.baseColor.x, 0f..1f) { viewModel.updateMaterial(mat.copy(baseColor = mat.baseColor.copy(x = it))) }
-        CompactSliderRow("Green", mat.baseColor.y, 0f..1f) { viewModel.updateMaterial(mat.copy(baseColor = mat.baseColor.copy(y = it))) }
-        CompactSliderRow("Blue", mat.baseColor.z, 0f..1f) { viewModel.updateMaterial(mat.copy(baseColor = mat.baseColor.copy(z = it))) }
+        UeSliderRow("Red", mat.baseColor.x, 0f..1f, 2) { viewModel.updateMaterial(mat.copy(baseColor = mat.baseColor.copy(x = it))) }
+        UeSliderRow("Green", mat.baseColor.y, 0f..1f, 2) { viewModel.updateMaterial(mat.copy(baseColor = mat.baseColor.copy(y = it))) }
+        UeSliderRow("Blue", mat.baseColor.z, 0f..1f, 2) { viewModel.updateMaterial(mat.copy(baseColor = mat.baseColor.copy(z = it))) }
     }
 
-    InspectorSectionCard("TEXTURES") {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    UeAccordion("Textures", initiallyExpanded = false) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(26.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(CyanContainer)
+                Modifier.weight(1f).height(20.dp).background(SurfaceChip, RoundedCornerShape(2.dp))
                     .clickable { onImportTexture() },
                 contentAlignment = Alignment.Center,
-            ) {
-                Text("Import Map", style = MaterialTheme.typography.labelSmall, color = CyanBright)
-            }
+            ) { Text("Import Map", fontSize = 8.sp, color = CyanBright) }
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(26.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (mat.useCheckerPattern) AmberContainer else SurfaceChip)
+                Modifier.weight(1f).height(20.dp).background(SurfaceChip, RoundedCornerShape(2.dp))
                     .clickable { viewModel.updateMaterial(mat.copy(useCheckerPattern = !mat.useCheckerPattern)) },
                 contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    if (mat.useCheckerPattern) "Checker: ON" else "Checker: OFF",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (mat.useCheckerPattern) AmberTertiary else TextSecondary,
-                )
-            }
-        }
-        if (uiState.uploadedTextures.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            uiState.uploadedTextures.forEach { (texId, name) ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, style = MaterialTheme.typography.labelSmall, color = TextSecondary, maxLines = 1, modifier = Modifier.weight(1f))
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            "Albedo",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CyanBright,
-                            modifier = Modifier.clickable { viewModel.assignTextureToSelectedMaterial(texId, false) }.padding(2.dp),
-                        )
-                        Text(
-                            "Norm",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AmberTertiary,
-                            modifier = Modifier.clickable { viewModel.assignTextureToSelectedMaterial(texId, true) }.padding(2.dp),
-                        )
-                    }
-                }
-            }
+            ) { Text(if (mat.useCheckerPattern) "Checker: ON" else "Checker: OFF", fontSize = 8.sp, color = TextPrimary) }
         }
     }
 }
 
 @Composable
-private fun LightingInspectorContent(uiState: EditorUiState, viewModel: EditorViewModel) {
-    val lightEntities = uiState.entities.filter { it.type.isLight }
-    val selectedLight = uiState.selectedEntity?.takeIf { it.type.isLight } ?: lightEntities.firstOrNull()
-
-    InspectorSectionCard("AMBIENT & SHADOWS") {
-        CompactSliderRow("Ambient Int", uiState.ambientIntensity, 0f..1.5f) {
-            viewModel.setAmbientLighting(uiState.ambientColor, it)
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ShadowQuality.entries.forEach { q ->
-                val active = uiState.shadowQuality == q
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(24.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (active) CyanContainer else SurfaceChip)
-                        .border(1.dp, if (active) CyanPrimary else BorderSubtle, RoundedCornerShape(4.dp))
-                        .clickable { viewModel.setShadowQuality(q) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(q.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = if (active) CyanBright else TextSecondary)
-                }
-            }
-        }
-    }
-
-    if (selectedLight != null) {
-        LightActorControls(selectedLight, viewModel)
-    } else {
-        Text("No lights in scene. Use + to add Directional, Point, or Spot light.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
-    }
-}
-
-@Composable
-private fun LightActorControls(entity: SceneEntityUi, viewModel: EditorViewModel) {
-    InspectorSectionCard("LIGHT: ${entity.name}") {
-        CompactSliderRow("Intensity", entity.lightIntensity, 0f..20f) {
-            viewModel.updateEntityLight(entity.copy(lightIntensity = it))
-        }
-        if (entity.type == EntityType.POINT_LIGHT || entity.type == EntityType.SPOT_LIGHT) {
-            CompactSliderRow("Range", entity.lightRange, 1f..30f) {
-                viewModel.updateEntityLight(entity.copy(lightRange = it))
-            }
-        }
-        if (entity.type == EntityType.SPOT_LIGHT) {
-            CompactSliderRow("Outer Cone", entity.lightOuterCone, 10f..80f) {
-                viewModel.updateEntityLight(entity.copy(lightOuterCone = it))
-            }
-        }
-        val lightPresets = listOf(
-            Vec3Data(1f, 0.96f, 0.90f),
-            Vec3Data(1f, 0.68f, 0.36f),
-            Vec3Data(0.32f, 0.82f, 1f),
-            Vec3Data(0.96f, 0.34f, 0.48f),
-            Vec3Data(0.45f, 0.95f, 0.58f),
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            lightPresets.forEach { c ->
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(Color(c.x, c.y, c.z))
-                        .border(1.dp, BorderSubtle, CircleShape)
-                        .clickable { viewModel.updateEntityLight(entity.copy(lightColor = c)) }
-                )
-            }
-        }
-        if (entity.type == EntityType.DIRECTIONAL_LIGHT) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Cast Real-Time Shadows", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Switch(
-                    checked = entity.lightCastShadows,
-                    onCheckedChange = { viewModel.updateEntityLight(entity.copy(lightCastShadows = it)) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = CyanPrimary, checkedTrackColor = CyanContainer),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun InspectorSectionCard(
+private fun UeAccordion(
     title: String,
+    initiallyExpanded: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(SurfaceInput, RoundedCornerShape(6.dp))
-            .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
-            .padding(7.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.8.sp),
-            color = TextMuted,
-        )
-        content()
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(20.dp)
+                .background(UeToolbarBg)
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ArrowDropDown else Icons.Outlined.ArrowRight,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(title, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
+        if (expanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth().background(Color(0xFF171717)).padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                content()
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
+        }
     }
 }
 
 @Composable
-private fun Vec3SliderRow(
+private fun UeVec3Row(
     label: String,
     value: Vec3Data,
     range: ClosedFloatingPointRange<Float>,
-    colorX: Color,
-    colorY: Color,
-    colorZ: Color,
     onChange: (Vec3Data) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = TextSecondary)
-        AxisSlider("X", value.x, range, colorX) { onChange(value.copy(x = it)) }
-        AxisSlider("Y", value.y, range, colorY) { onChange(value.copy(y = it)) }
-        AxisSlider("Z", value.z, range, colorZ) { onChange(value.copy(z = it)) }
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp)) {
+        Text(label, fontSize = 8.sp, color = TextSecondary)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            UeAxisValueChip("X", AxisRed, value.x, range) { onChange(value.copy(x = it)) }
+            UeAxisValueChip("Y", AxisGreen, value.y, range) { onChange(value.copy(y = it)) }
+            UeAxisValueChip("Z", AxisBlue, value.z, range) { onChange(value.copy(z = it)) }
+        }
     }
 }
 
 @Composable
-private fun AxisSlider(
+private fun androidx.compose.foundation.layout.RowScope.UeAxisValueChip(
     axis: String,
+    color: Color,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
-    color: Color,
     onChange: (Float) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(22.dp)) {
-        Text(axis, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold), color = color, modifier = Modifier.width(12.dp))
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color, inactiveTrackColor = BorderSubtle),
-            modifier = Modifier.weight(1f),
-        )
+    val step = ((range.endInclusive - range.start) / 40f).coerceAtLeast(0.1f)
+    Row(
+        modifier = Modifier
+            .weight(1f)
+            .height(17.dp)
+            .background(SurfaceInput, RoundedCornerShape(2.dp))
+            .border(1.dp, BorderSubtle, RoundedCornerShape(2.dp))
+            .pointerInput(axis, value) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    val next = (value + dragAmount.x * step * 0.15f).coerceIn(range.start, range.endInclusive)
+                    onChange(next)
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(modifier = Modifier.width(3.dp).fillMaxHeight().background(color))
         Text(
-            String.format(Locale.US, "%.1f", value),
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-            color = TextSecondary,
-            modifier = Modifier.width(34.dp),
+            String.format(Locale.US, "%.2f", value),
+            fontSize = 8.sp,
+            color = TextPrimary,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 4.dp),
         )
     }
 }
 
 @Composable
-private fun CompactSliderRow(
+private fun UeBoolRow(
+    label: String,
+    checked: Boolean,
+    testTag: String? = null,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(19.dp)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, fontSize = 8.5.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = CheckboxDefaults.colors(
+                checkedColor = CyanPrimary,
+                uncheckedColor = TextMuted,
+                checkmarkColor = Color.White,
+            ),
+            modifier = Modifier.size(18.dp).let { if (testTag != null) it.testTag(testTag) else it },
+        )
+    }
+}
+
+@Composable
+private fun UeSliderRow(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
-    decimals: Int = 2,
+    decimals: Int,
     onChange: (Float) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(24.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = TextSecondary, modifier = Modifier.width(72.dp), maxLines = 1)
+    Row(
+        modifier = Modifier.fillMaxWidth().height(19.dp).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 8.sp, color = TextSecondary, modifier = Modifier.width(64.dp), maxLines = 1)
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
@@ -1063,26 +1222,6 @@ private fun CompactSliderRow(
             colors = SliderDefaults.colors(thumbColor = CyanPrimary, activeTrackColor = CyanPrimary, inactiveTrackColor = BorderSubtle),
             modifier = Modifier.weight(1f),
         )
-        Text(
-            String.format(Locale.US, "%.${decimals}f", value),
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-            color = TextPrimary,
-            modifier = Modifier.width(42.dp),
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun SmallPanelIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, testTag: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(22.dp)
-            .clip(RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick)
-            .testTag(testTag),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, desc, tint = TextSecondary, modifier = Modifier.size(14.dp))
+        Text(String.format(Locale.US, "%.${decimals}f", value), fontSize = 8.sp, color = TextPrimary, modifier = Modifier.width(34.dp))
     }
 }

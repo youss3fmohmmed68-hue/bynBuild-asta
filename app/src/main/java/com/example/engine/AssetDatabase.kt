@@ -1,0 +1,242 @@
+package com.example.engine
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+enum class AssetTypeTag(val label: String) {
+    MAP("Map"),
+    BLUEPRINT("Blueprint"),
+    MATERIAL("Material"),
+    TEXTURE("Texture"),
+    MESH("Mesh"),
+    MODEL("Model"),
+    CHARACTER("Character"),
+    ANIMATION("Animation"),
+    AUDIO("Audio"),
+    VEHICLE("Vehicle"),
+    UI("UI"),
+    SCRIPT("Script"),
+    CONFIG("Config"),
+    OTHER("Asset");
+
+    companion object {
+        fun infer(path: String, ext: String): AssetTypeTag {
+            val lowerPath = path.lowercase()
+            val e = ext.lowercase()
+            return when {
+                e == "asta" || lowerPath.contains("/maps/") || lowerPath.contains("/scenes/") -> MAP
+                e == "abp" || lowerPath.contains("/blueprints/") -> BLUEPRINT
+                e == "amat" || lowerPath.contains("/materials/") -> MATERIAL
+                e in setOf("png", "jpg", "jpeg", "webp") || lowerPath.contains("/textures/") -> TEXTURE
+                e == "askel" || lowerPath.contains("/characters/") -> CHARACTER
+                e == "aanim" || lowerPath.contains("/animations/") -> ANIMATION
+                e == "amesh" || lowerPath.contains("/meshes/") -> MESH
+                e == "obj" || lowerPath.contains("/models/") -> MODEL
+                e in setOf("wav", "ogg", "mp3") || lowerPath.contains("/audio/") -> AUDIO
+                lowerPath.contains("/vehicles/") -> VEHICLE
+                lowerPath.contains("/ui/") -> UI
+                lowerPath.startsWith("scripts/") || e == "kts" -> SCRIPT
+                lowerPath.startsWith("config/") || e == "json" || e == "ini" -> CONFIG
+                else -> OTHER
+            }
+        }
+    }
+}
+
+data class AssetRecordUi(
+    val guid: String,
+    val path: String,
+    val name: String,
+    val type: AssetTypeTag,
+    val sizeBytes: Long,
+    val lastModifiedMs: Long,
+    val summary: String,
+    val references: List<String> = emptyList(),
+)
+
+/**
+ * Persistent AssetDatabase stored in `Saved/AssetRegistry.json`.
+ * Tracks GUIDs, asset metadata, dependency references, fast search/filtering, and safe rename ref updates.
+ */
+class AssetDatabase(private val projectRoot: File) {
+
+    private val registryFile = File(File(projectRoot, "Saved"), "AssetRegistry.json")
+    private val records = linkedMapOf<String, AssetRecordUi>()
+
+    fun rebuildIndex(scanRoots: List<String> = listOf("Content", "Config", "Scripts", "Plugins", "Source", "Assets")): List<AssetRecordUi> {
+        val existingByPath = loadExistingGuidMap()
+        records.clear()
+
+        val allFiles = mutableListOf<File>()
+        scanRoots.forEach { rel ->
+            val dir = File(projectRoot, rel)
+            if (dir.exists() && dir.isDirectory) {
+                dir.walkTopDown()
+                    .filter { it.isFile && !it.name.startsWith(".") }
+                    .forEach { allFiles.add(it) }
+            }
+        }
+
+        // First pass: register records
+        allFiles.sortedBy { it.path }.forEach { file ->
+            val relPath = file.relativeTo(projectRoot).path.replace('\\', '/')
+            val ext = file.extension.lowercase()
+            val type = AssetTypeTag.infer(relPath, ext)
+            val guid = existingByPath[relPath] ?: UUID.nameUUIDFromBytes(relPath.toByteArray()).toString()
+            val summary = summarizeFile(file, type)
+            records[relPath] = AssetRecordUi(
+                guid = guid,
+                path = relPath,
+                name = file.name,
+                type = type,
+                sizeBytes = file.length(),
+                lastModifiedMs = file.lastModified(),
+                summary = summary,
+                references = emptyList(),
+            )
+        }
+
+        // Second pass: compute asset references (which maps/blueprints/materials point to each asset)
+        val refMap = mutableMapOf<String, MutableList<String>>()
+        allFiles.forEach { srcFile ->
+            val srcRel = srcFile.relativeTo(projectRoot).path.replace('\\', '/')
+            val ext = srcFile.extension.lowercase()
+            if (ext in setOf("asta", "abp", "amat", "json", "txt", "aveh", "achar")) {
+                val content = runCatching { srcFile.readText() }.getOrNull() ?: return@forEach
+                records.keys.forEach { targetPath ->
+                    if (targetPath != srcRel) {
+                        val baseName = File(targetPath).nameWithoutExtension
+                        val fullName = File(targetPath).name
+                        if (content.contains(targetPath) ||
+                            content.contains(fullName) ||
+                            (baseName.length >= 4 && content.contains(baseName))
+                        ) {
+                            refMap.getOrPut(targetPath) { mutableListOf() }.add(srcRel)
+                        }
+                    }
+                }
+            }
+        }
+
+        refMap.forEach { (path, refs) ->
+            records[path]?.let { rec ->
+                records[path] = rec.copy(references = refs.distinct().sorted())
+            }
+        }
+
+        saveRegistry()
+        return records.values.toList()
+    }
+
+    fun getAll(): List<AssetRecordUi> = records.values.toList()
+
+    fun findByPath(relativePath: String): AssetRecordUi? = records[relativePath.replace('\\', '/')]
+
+    fun search(query: String, typeFilter: String = "All"): List<AssetRecordUi> {
+        val q = query.trim().lowercase()
+        return records.values.filter { rec ->
+            val matchesType = typeFilter == "All" || rec.type.label.equals(typeFilter, ignoreCase = true)
+            val matchesQuery = q.isEmpty() ||
+                rec.name.lowercase().contains(q) ||
+                rec.path.lowercase().contains(q) ||
+                rec.summary.lowercase().contains(q)
+            matchesType && matchesQuery
+        }
+    }
+
+    fun updateReferencesOnRename(oldRelativePath: String, newRelativePath: String) {
+        val oldNorm = oldRelativePath.replace('\\', '/')
+        val newNorm = newRelativePath.replace('\\', '/')
+        val oldName = File(oldNorm).name
+        val newName = File(newNorm).name
+        val oldBase = File(oldNorm).nameWithoutExtension
+        val newBase = File(newNorm).nameWithoutExtension
+
+        val refFiles = records.keys.filter { p ->
+            val ext = File(p).extension.lowercase()
+            ext in setOf("asta", "abp", "amat", "json", "aveh", "achar")
+        }
+        refFiles.forEach { rel ->
+            val f = File(projectRoot, rel)
+            if (f.exists() && f.isFile) {
+                val raw = runCatching { f.readText() }.getOrNull() ?: return@forEach
+                var updated = raw.replace(oldNorm, newNorm)
+                if (oldName != newName) updated = updated.replace(oldName, newName)
+                if (oldBase.length >= 4 && oldBase != newBase) updated = updated.replace("\"$oldBase\"", "\"$newBase\"")
+                if (updated != raw) {
+                    runCatching { f.writeText(updated) }
+                }
+            }
+        }
+        rebuildIndex()
+    }
+
+    fun saveRegistry() {
+        runCatching {
+            registryFile.parentFile?.mkdirs()
+            val arr = JSONArray()
+            records.values.forEach { r ->
+                arr.put(
+                    JSONObject()
+                        .put("guid", r.guid)
+                        .put("path", r.path)
+                        .put("name", r.name)
+                        .put("type", r.type.label)
+                        .put("sizeBytes", r.sizeBytes)
+                        .put("lastModifiedMs", r.lastModifiedMs)
+                        .put("summary", r.summary)
+                        .put("references", JSONArray(r.references))
+                )
+            }
+            val root = JSONObject()
+                .put("schemaVersion", 1)
+                .put("assetCount", records.size)
+                .put("assets", arr)
+            registryFile.writeText(root.toString(2))
+        }
+    }
+
+    private fun loadExistingGuidMap(): Map<String, String> {
+        if (!registryFile.exists()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(registryFile.readText())
+            val arr = root.optJSONArray("assets") ?: return emptyMap()
+            buildMap {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val p = o.optString("path", "")
+                    val g = o.optString("guid", "")
+                    if (p.isNotEmpty() && g.isNotEmpty()) put(p, g)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun summarizeFile(file: File, type: AssetTypeTag): String {
+        return when (type) {
+            AssetTypeTag.MAP -> {
+                val txt = runCatching { file.readText() }.getOrDefault("")
+                val obj = runCatching { JSONObject(txt) }.getOrNull()
+                val ver = obj?.optInt("version", 2) ?: 2
+                val count = obj?.optJSONArray("entities")?.length() ?: 0
+                "Map v$ver · $count actors"
+            }
+            AssetTypeTag.BLUEPRINT -> {
+                val txt = runCatching { file.readText() }.getOrDefault("")
+                val obj = runCatching { JSONObject(txt) }.getOrNull()
+                val nodes = obj?.optJSONArray("nodes")?.length() ?: 0
+                "Blueprint Graph · $nodes nodes"
+            }
+            AssetTypeTag.MATERIAL -> "PBR Material Descriptor"
+            AssetTypeTag.CHARACTER -> "Humanoid Skinned Character (12 Bones)"
+            AssetTypeTag.ANIMATION -> "Animation Clip / Rig Asset"
+            AssetTypeTag.MODEL -> "3D OBJ Geometry Asset"
+            AssetTypeTag.MESH -> "Engine Primitive Mesh"
+            AssetTypeTag.TEXTURE -> "2D Image Texture (${file.extension.uppercase()})"
+            AssetTypeTag.AUDIO -> "Audio Clip (${file.extension.uppercase()})"
+            else -> "${type.label} (${file.length()} B)"
+        }
+    }
+}

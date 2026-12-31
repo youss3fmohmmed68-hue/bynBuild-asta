@@ -30,6 +30,7 @@ class AstaGLTextureView(context: Context) : TextureView(context), TextureView.Su
     var onEntityPicked: ((entityId: Int) -> Unit)? = null
     var onTransformEditBegin: (() -> Unit)? = null
     var onTransformEdited: (() -> Unit)? = null
+    @Volatile var isMultiSelectMode: Boolean = false
 
     private var renderThread: AstaRenderThread? = null
     private var pendingStartRunnable: Runnable? = null
@@ -61,8 +62,11 @@ class AstaGLTextureView(context: Context) : TextureView(context), TextureView.Su
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 val tx = e.x
                 val ty = e.y
+                val additive = isMultiSelectMode ||
+                    (e.metaState and android.view.KeyEvent.META_SHIFT_ON) != 0 ||
+                    (e.metaState and android.view.KeyEvent.META_CTRL_ON) != 0
                 enqueue {
-                    val hitId = AstaNativeBridge.nativeOnTapSelect(tx, ty)
+                    val hitId = AstaNativeBridge.nativeOnTapSelectEx(tx, ty, additive)
                     post { onEntityPicked?.invoke(hitId) }
                     dispatchSceneSyncFromGlThread(hitId)
                 }

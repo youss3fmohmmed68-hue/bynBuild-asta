@@ -1,4 +1,5 @@
 #include "renderer/Renderer.h"
+#include "character/CharacterController.h"
 #include "core/Log.h"
 #include "math/Frustum.h"
 #include <GLES3/gl3.h>
@@ -660,6 +661,9 @@ void Renderer::QueryGlCapabilities() {
 }
 
 const Mesh* Renderer::ResolveMesh(const Entity& entity) const {
+    if (!entity.hasStaticMeshComponent) {
+        return nullptr;
+    }
     switch (entity.type) {
         case EntityType::Cube:     return &m_cubeMesh;
         case EntityType::Sphere:   return &m_sphereMesh;
@@ -682,7 +686,7 @@ const Mesh* Renderer::ResolveMesh(const Entity& entity) const {
             }
             return &m_skinnedHumanoidMesh;
         }
-        default: return nullptr;
+        default: return &m_cubeMesh;
     }
 }
 
@@ -763,23 +767,25 @@ void Renderer::RenderFrame(
         visibleMeshesFallback.reserve(entityCount);
     }
 
+    bool hasComponentGizmos = (scene.GetSelectedIds().size() > 1);
     for (const Entity& e : scene.GetEntities()) {
         if (!scene.IsEffectivelyVisible(e.id)) continue;
 
-        if (e.type == EntityType::DirectionalLight && !dirLight) {
-            dirLight = &e;
-            ++outStats.lightCount;
-            continue;
+        if (e.camera.enabled || e.audio.enabled || e.character.enabled) {
+            hasComponentGizmos = true;
         }
-        if (e.type == EntityType::PointLight && pointLightCount < pointLights.size()) {
-            pointLights[pointLightCount++] = &e;
-            ++outStats.lightCount;
-            continue;
-        }
-        if (e.type == EntityType::SpotLight && spotLightCount < spotLights.size()) {
-            spotLights[spotLightCount++] = &e;
-            ++outStats.lightCount;
-            continue;
+
+        if (e.hasLightComponent) {
+            if (e.lightKind == LightKind::Directional && !dirLight) {
+                dirLight = &e;
+                ++outStats.lightCount;
+            } else if (e.lightKind == LightKind::Point && pointLightCount < pointLights.size()) {
+                pointLights[pointLightCount++] = &e;
+                ++outStats.lightCount;
+            } else if (e.lightKind == LightKind::Spot && spotLightCount < spotLights.size()) {
+                spotLights[spotLightCount++] = &e;
+                ++outStats.lightCount;
+            }
         }
 
         const Mesh* mesh = ResolveMesh(e);
@@ -838,7 +844,7 @@ void Renderer::RenderFrame(
 
             RenderInstanceItem item{};
             item.model = world;
-            item.isSelected = (!isPlaying && e.id == selectedId) ? 1.0f : 0.0f;
+            item.isSelected = (!isPlaying && scene.IsSelected(e.id)) ? 1.0f : 0.0f;
             item.entityId = e.id;
             if (isTransparent) {
                 const Vec3 diff = world.GetTranslation() - cameraPos;
@@ -1135,7 +1141,7 @@ void Renderer::RenderFrame(
                 if (!mat) mat = materials.GetFallback();
 
                 m_pbrShader.SetMat4("uModel", scene.GetWorldMatrix(e.id));
-                m_pbrShader.SetInt("uIsSelected", (!isPlaying && e.id == selectedId) ? 1 : 0);
+                m_pbrShader.SetInt("uIsSelected", (!isPlaying && scene.IsSelected(e.id)) ? 1 : 0);
                 m_pbrShader.SetInt("uReceiveShadows", e.receiveShadows ? 1 : 0);
                 if (e.type == EntityType::SkinnedMesh && e.anim.enabled && e.anim.activeBoneCount > 0) {
                     m_pbrShader.SetInt("uUseSkinning", 1);
@@ -1203,7 +1209,7 @@ void Renderer::RenderFrame(
                     const BoundingBox localBox{mesh->GetBoundsMin(), mesh->GetBoundsMax()};
                     if (!frustum.IsVisible(localBox, mesh->GetBoundingRadius(), world)) continue;
                 }
-                const Vec4 entityCol = (e.id == selectedId && !isPlaying)
+                const Vec4 entityCol = (scene.IsSelected(e.id) && !isPlaying)
                     ? Vec4{0.98f, 0.65f, 0.14f, 0.95f}
                     : wireCol;
                 m_lineShader.SetVec4("uOverrideColor", entityCol);
@@ -1220,10 +1226,10 @@ void Renderer::RenderFrame(
             m_lineShader.SetInt("uUseOverrideColor", 1);
             for (const Entity& e : scene.GetEntities()) {
                 if (!scene.IsEffectivelyVisible(e.id)) continue;
-                if (e.type != EntityType::PointLight && e.type != EntityType::SpotLight && e.type != EntityType::DirectionalLight) {
+                if (!e.hasLightComponent) {
                     continue;
                 }
-                const Vec4 markerColor = (e.id == selectedId)
+                const Vec4 markerColor = scene.IsSelected(e.id)
                     ? Vec4{1.0f, 0.92f, 0.45f, 1.0f}
                     : Vec4{e.light.color.x, e.light.color.y, e.light.color.z, 0.95f};
                 m_lineShader.SetVec4("uOverrideColor", markerColor);
@@ -1237,7 +1243,7 @@ void Renderer::RenderFrame(
         // Selected entity 3D Transform Gizmo (always visible on top of scene)
         if (!isPlaying && showGizmos && selectedId != 0) {
             const Entity* sel = scene.FindEntity(selectedId);
-            if (sel && sel->type != EntityType::Group && scene.IsEffectivelyVisible(sel->id)) {
+            if (sel && (sel->type != EntityType::Group || sel->hasStaticMeshComponent || sel->hasLightComponent || sel->camera.enabled || sel->audio.enabled) && scene.IsEffectivelyVisible(sel->id)) {
                 glDisable(GL_DEPTH_TEST);
                 const Vec3 pos = scene.GetWorldMatrix(sel->id).GetTranslation();
                 m_lineShader.SetInt("uEnableDistanceFade", 0);
@@ -1261,10 +1267,11 @@ void Renderer::RenderFrame(
             }
         }
 
-        // Physics, Vehicle & Animation Skeleton Debug Visualization (zero overhead when disabled)
+        // Physics, Vehicle, Animation Skeleton & Component Debug Visualization
         if ((m_showPhysicsDebug && physicsWorld != nullptr) ||
             (m_showVehicleDebug && vehicleSystem != nullptr) ||
-            (m_showSkeletonDebug && animationSystem != nullptr)) {
+            (m_showSkeletonDebug && animationSystem != nullptr) ||
+            (!isPlaying && hasComponentGizmos)) {
             m_physicsDebugLinesScratch.clear();
             if (m_showPhysicsDebug && physicsWorld != nullptr) {
                 physicsWorld->BuildDebugLines(scene, terrain, m_physicsDebugLinesScratch);
@@ -1274,6 +1281,9 @@ void Renderer::RenderFrame(
             }
             if (m_showSkeletonDebug && animationSystem != nullptr) {
                 animationSystem->BuildDebugLines(scene, m_physicsDebugLinesScratch);
+            }
+            if (!isPlaying && hasComponentGizmos) {
+                CharacterController::BuildComponentDebugLines(scene, m_physicsDebugLinesScratch);
             }
             if (!m_physicsDebugLinesScratch.empty()) {
                 m_physicsDebugVertsScratch.clear();

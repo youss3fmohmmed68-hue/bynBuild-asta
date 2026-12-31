@@ -29,13 +29,14 @@ bool Engine::Initialize() {
     m_physicsWorld.Reset();
     m_vehiclePhysics.Reset();
     m_vehicleController.ClearInput();
+    m_characterController.ClearInput();
     m_physicsWorld.SetVehiclePhysicsSystem(&m_vehiclePhysics, &m_vehicleController);
     m_animationSystem.InitializeDefaults(nullptr);
     m_scene.BuildDefaultEditorScene();
     m_animationSystem.Step(m_scene, 0.0f, false, nullptr);
     m_state.store(EngineState::Initialized, std::memory_order_release);
 
-    ASTA_LOGI("ASTA ENGINE 0.6 Core initialized (Animation + Vehicle + Physics + World + Desktop Editor).");
+    ASTA_LOGI("ASTA ENGINE 0.6+ UE Overhaul Core initialized.");
     return true;
 }
 
@@ -93,7 +94,8 @@ void Engine::OnDrawFrame() {
 
     m_timer.Tick();
     const f32 dt = m_timer.GetDeltaTime();
-    m_scene.Update(dt, m_isPlaying);
+    const bool activeSimulation = m_isPlaying && !m_simPaused;
+    m_scene.Update(dt, activeSimulation);
 
     if (const Entity* sel = m_scene.GetSelectedEntity()) {
         if (sel->vehicle.enabled) {
@@ -106,21 +108,28 @@ void Engine::OnDrawFrame() {
             m_vehicleController.SetTargetVehicleId(0);
         }
     }
-    m_vehicleController.Update(dt);
+    if (activeSimulation) {
+        m_vehicleController.Update(dt);
+    }
 
-    m_physicsWorld.Step(m_scene, &m_terrain, dt, m_isPlaying);
-    m_animationSystem.Step(m_scene, dt, m_isPlaying, &m_vehiclePhysics.GetStats());
+    m_physicsWorld.Step(m_scene, &m_terrain, dt, activeSimulation);
+    m_characterController.Step(m_scene, m_physicsWorld, &m_terrain, dt, activeSimulation);
+    m_animationSystem.Step(m_scene, dt, activeSimulation || !m_isPlaying, &m_vehiclePhysics.GetStats());
     m_scene.UpdateWorldTransforms();
     m_scene.RebuildSpatialIndex();
 
-    if (m_isPlaying && m_vehicleCamera.GetMode() != VehicleCameraMode::EditorOrbit) {
-        const u32 camVehId = m_vehiclePhysics.GetStats().activeVehicleEntityId;
+    if (m_isPlaying) {
+        const u32 camVehId = (m_vehicleCamera.GetMode() != VehicleCameraMode::EditorOrbit)
+            ? m_vehiclePhysics.GetStats().activeVehicleEntityId
+            : 0u;
         if (camVehId != 0) {
             m_vehicleCamera.Update(dt, m_scene, camVehId, m_camera);
-        } else {
-            m_camera.ClearDirectLookAt();
+        } else if (!m_characterController.UpdateFollowCamera(m_scene, m_camera, dt)) {
+            if (!m_characterController.UpdatePreviewCamera(m_scene, m_camera)) {
+                m_camera.ClearDirectLookAt();
+            }
         }
-    } else {
+    } else if (!m_characterController.UpdatePreviewCamera(m_scene, m_camera)) {
         m_camera.ClearDirectLookAt();
     }
 
@@ -173,6 +182,15 @@ void Engine::OnDrawFrame() {
     stats.animBlendWeight = aStats.blendWeight;
     stats.animStepMs = aStats.animStepMs;
 
+    const CharacterStats& cStats = m_characterController.GetStats();
+    stats.simPaused = m_simPaused;
+    const u32 selCount = static_cast<u32>(m_scene.GetSelectedIds().size());
+    stats.multiSelectCount = (selCount > 0) ? selCount : (m_scene.GetSelectedEntityId() != 0 ? 1u : 0u);
+    stats.activeCharSpeed = cStats.speed;
+    stats.activeCharGrounded = cStats.grounded;
+    stats.cameraComponentCount = cStats.cameraComponentCount;
+    stats.audioComponentCount = cStats.audioComponentCount;
+
     const EngineState currentState = m_state.load(std::memory_order_acquire);
     const Entity* selected = m_scene.GetSelectedEntity();
 
@@ -221,8 +239,11 @@ void Engine::OnDestroy() {
 void Engine::OnTouchDrag(f32 deltaX, f32 deltaY) {
     if (m_isPlaying) {
         constexpr f32 kOrbitSensitivity = 0.22f;
-        if (m_vehicleCamera.GetMode() != VehicleCameraMode::EditorOrbit) {
+        if (m_vehiclePhysics.GetStats().activeVehicleEntityId != 0 &&
+            m_vehicleCamera.GetMode() != VehicleCameraMode::EditorOrbit) {
             m_vehicleCamera.AddOrbitOffset(-deltaX * kOrbitSensitivity, deltaY * kOrbitSensitivity);
+        } else if (m_characterController.GetStats().activeCharacterId != 0) {
+            m_characterController.AddCameraOrbitOffset(-deltaX * kOrbitSensitivity, deltaY * kOrbitSensitivity);
         } else {
             m_camera.Orbit(-deltaX * kOrbitSensitivity, deltaY * kOrbitSensitivity);
         }
@@ -234,29 +255,105 @@ void Engine::OnTouchDrag(f32 deltaX, f32 deltaY) {
         return;
     }
 
-    Entity* selected = m_scene.GetSelectedEntity();
-    if (!selected || selected->type == EntityType::Group) {
+    std::vector<u32> targets = m_scene.GetSelectedIds();
+    if (targets.empty() && m_scene.GetSelectedEntityId() != 0) {
+        targets.push_back(m_scene.GetSelectedEntityId());
+    }
+    Entity* primary = m_scene.GetSelectedEntity();
+    if (targets.empty() || !primary || (primary->type == EntityType::Group && !primary->hasStaticMeshComponent && !primary->camera.enabled && !primary->audio.enabled && !primary->hasLightComponent)) {
         m_camera.Orbit(-deltaX * 0.22f, deltaY * 0.22f);
         return;
     }
 
+    auto quantize = [](f32& accum, f32 step) -> f32 {
+        if (step <= 0.0001f) {
+            const f32 out = accum;
+            accum = 0.0f;
+            return out;
+        }
+        const f32 steps = std::trunc(accum / step);
+        if (std::fabs(steps) >= 1.0f) {
+            const f32 snapped = steps * step;
+            accum -= snapped;
+            return snapped;
+        }
+        return 0.0f;
+    };
+
     if (m_transformTool == TransformTool::Translate) {
         const f32 speed = m_camera.GetDistance() * 0.0018f;
-        const Vec3 right = m_camera.GetRight();
-        const Vec3 up = m_camera.GetUp();
-        selected->transform.position += right * (deltaX * speed);
-        selected->transform.position += up * (-deltaY * speed);
-        m_scene.MarkTransformDirty(selected->id);
+        Vec3 right = m_camera.GetRight();
+        Vec3 up = m_camera.GetUp();
+        if (m_snapSettings.localSpace) {
+            const f32 yawRad = Radians(primary->transform.rotationDeg.y);
+            right = {std::cos(yawRad), 0.0f, -std::sin(yawRad)};
+            up = {0.0f, 1.0f, 0.0f};
+        }
+        Vec3 moveDelta = right * (deltaX * speed) + up * (-deltaY * speed);
+        if (m_snapSettings.gridSnapEnabled) {
+            m_snapAccumPos += moveDelta;
+            const f32 gs = Clamp(m_snapSettings.gridSnapSize, 0.05f, 10.0f);
+            moveDelta = {
+                quantize(m_snapAccumPos.x, gs),
+                quantize(m_snapAccumPos.y, gs),
+                quantize(m_snapAccumPos.z, gs)
+            };
+        }
+        if (moveDelta.LengthSq() > 0.0f) {
+            for (u32 id : targets) {
+                if (Entity* e = m_scene.FindEntity(id)) {
+                    e->transform.position += moveDelta;
+                    if (m_snapSettings.gridSnapEnabled) {
+                        const f32 gs = Clamp(m_snapSettings.gridSnapSize, 0.05f, 10.0f);
+                        e->transform.position.x = std::round(e->transform.position.x / gs) * gs;
+                        e->transform.position.y = std::round(e->transform.position.y / gs) * gs;
+                        e->transform.position.z = std::round(e->transform.position.z / gs) * gs;
+                    }
+                    m_scene.MarkTransformDirty(e->id);
+                }
+            }
+        }
     } else if (m_transformTool == TransformTool::Rotate) {
-        selected->transform.rotationDeg.y += deltaX * 0.35f;
-        selected->transform.rotationDeg.x += deltaY * 0.35f;
-        m_scene.MarkTransformDirty(selected->id);
+        Vec3 rotDelta{deltaY * 0.35f, deltaX * 0.35f, 0.0f};
+        if (m_snapSettings.rotSnapEnabled) {
+            m_snapAccumRot += rotDelta;
+            const f32 rs = Clamp(m_snapSettings.rotSnapDeg, 1.0f, 90.0f);
+            rotDelta = {
+                quantize(m_snapAccumRot.x, rs),
+                quantize(m_snapAccumRot.y, rs),
+                quantize(m_snapAccumRot.z, rs)
+            };
+        }
+        if (rotDelta.LengthSq() > 0.0f) {
+            for (u32 id : targets) {
+                if (Entity* e = m_scene.FindEntity(id)) {
+                    e->transform.rotationDeg += rotDelta;
+                    if (m_snapSettings.rotSnapEnabled) {
+                        const f32 rs = Clamp(m_snapSettings.rotSnapDeg, 1.0f, 90.0f);
+                        e->transform.rotationDeg.x = std::round(e->transform.rotationDeg.x / rs) * rs;
+                        e->transform.rotationDeg.y = std::round(e->transform.rotationDeg.y / rs) * rs;
+                    }
+                    m_scene.MarkTransformDirty(e->id);
+                }
+            }
+        }
     } else if (m_transformTool == TransformTool::Scale) {
-        const f32 delta = (deltaX - deltaY) * 0.004f;
-        selected->transform.scale.x = Clamp(selected->transform.scale.x + delta, 0.1f, 8.0f);
-        selected->transform.scale.y = Clamp(selected->transform.scale.y + delta, 0.1f, 8.0f);
-        selected->transform.scale.z = Clamp(selected->transform.scale.z + delta, 0.1f, 8.0f);
-        m_scene.MarkTransformDirty(selected->id);
+        f32 delta = (deltaX - deltaY) * 0.004f;
+        if (m_snapSettings.scaleSnapEnabled) {
+            m_snapAccumScale += delta;
+            const f32 ss = Clamp(m_snapSettings.scaleSnapStep, 0.05f, 2.0f);
+            delta = quantize(m_snapAccumScale, ss);
+        }
+        if (std::fabs(delta) > 0.0f) {
+            for (u32 id : targets) {
+                if (Entity* e = m_scene.FindEntity(id)) {
+                    e->transform.scale.x = Clamp(e->transform.scale.x + delta, 0.1f, 8.0f);
+                    e->transform.scale.y = Clamp(e->transform.scale.y + delta, 0.1f, 8.0f);
+                    e->transform.scale.z = Clamp(e->transform.scale.z + delta, 0.1f, 8.0f);
+                    m_scene.MarkTransformDirty(e->id);
+                }
+            }
+        }
     }
 }
 
@@ -265,27 +362,43 @@ void Engine::OnTwoFingerPan(f32 deltaX, f32 deltaY) {
 }
 
 void Engine::OnPinchZoom(f32 scaleFactor) {
-    if (m_isPlaying && m_vehicleCamera.GetMode() == VehicleCameraMode::ThirdPersonFollow && scaleFactor > 0.01f) {
+    if (m_isPlaying && m_vehiclePhysics.GetStats().activeVehicleEntityId != 0 &&
+        m_vehicleCamera.GetMode() == VehicleCameraMode::ThirdPersonFollow && scaleFactor > 0.01f) {
         m_vehicleCamera.SetFollowDistance(m_vehicleCamera.GetFollowDistance() / scaleFactor);
+        return;
+    }
+    if (m_isPlaying && m_characterController.GetStats().activeCharacterId != 0 && scaleFactor > 0.01f) {
+        m_characterController.AdjustFollowDistance(scaleFactor);
         return;
     }
     m_camera.Zoom(scaleFactor);
 }
 
-u32 Engine::OnTapSelect(f32 screenX, f32 screenY) {
+u32 Engine::OnTapSelect(f32 screenX, f32 screenY, bool additive) {
     if (m_isPlaying) return m_scene.GetSelectedEntityId();
     const f32 ndcX = (2.0f * screenX) / static_cast<f32>(m_viewportWidth) - 1.0f;
     const f32 ndcY = 1.0f - (2.0f * screenY) / static_cast<f32>(m_viewportHeight);
     const Ray ray = m_camera.ScreenPointToRay(ndcX, ndcY);
     const u32 hitId = m_scene.PickEntity(ray);
     if (hitId != 0) {
-        m_scene.SetSelectedEntityId(hitId);
+        if (additive) {
+            m_scene.ToggleSelectEntity(hitId);
+        } else {
+            m_scene.SetSelectedEntityId(hitId, false);
+        }
+    } else if (!additive) {
+        m_scene.ClearSelection();
     }
     return hitId;
 }
 
 void Engine::SetProjectionMode(ProjectionMode mode) { m_camera.SetProjectionMode(mode); }
-void Engine::SetTransformTool(TransformTool tool) { m_transformTool = tool; }
+void Engine::SetTransformTool(TransformTool tool) {
+    m_transformTool = tool;
+    m_snapAccumPos = {};
+    m_snapAccumRot = {};
+    m_snapAccumScale = 0.0f;
+}
 void Engine::SetRenderMode(RenderMode mode) { m_renderer.SetRenderMode(mode); }
 void Engine::SetShadowQuality(ShadowQuality quality) { m_renderer.SetShadowQuality(quality); }
 void Engine::SetGridVisible(bool visible) { m_renderer.SetGridVisible(visible); }
@@ -293,11 +406,35 @@ void Engine::SetAxesVisible(bool visible) { m_renderer.SetAxesVisible(visible); 
 void Engine::SetGizmosVisible(bool visible) { m_showGizmos = visible; }
 void Engine::SetFrustumCullingEnabled(bool enabled) { m_renderer.SetFrustumCullingEnabled(enabled); }
 void Engine::SetBatchingEnabled(bool enabled) { m_renderer.SetBatchingEnabled(enabled); }
+void Engine::SetSnapSettings(bool gridSnap, f32 gridSize, bool rotSnap, f32 rotDeg, bool scaleSnap, f32 scaleStep, bool localSpace) {
+    m_snapSettings.gridSnapEnabled = gridSnap;
+    m_snapSettings.gridSnapSize = Clamp(gridSize, 0.05f, 10.0f);
+    m_snapSettings.rotSnapEnabled = rotSnap;
+    m_snapSettings.rotSnapDeg = Clamp(rotDeg, 1.0f, 90.0f);
+    m_snapSettings.scaleSnapEnabled = scaleSnap;
+    m_snapSettings.scaleSnapStep = Clamp(scaleStep, 0.05f, 2.0f);
+    m_snapSettings.localSpace = localSpace;
+}
 u32 Engine::ReleaseUnusedAssets() { return m_renderer.ReleaseUnusedAssets(m_scene, m_materials); }
 
 void Engine::FocusSelectedEntity() {
+    const auto& selIds = m_scene.GetSelectedIds();
+    if (selIds.size() > 1) {
+        Vec3 avg{};
+        i32 count = 0;
+        for (u32 id : selIds) {
+            if (const Entity* e = m_scene.FindEntity(id)) {
+                avg += m_scene.GetWorldMatrix(e->id).GetTranslation();
+                ++count;
+            }
+        }
+        if (count > 0) {
+            m_camera.FocusOn(avg * (1.0f / static_cast<f32>(count)), 6.2f);
+            return;
+        }
+    }
     const Entity* sel = m_scene.GetSelectedEntity();
-    if (sel && sel->type != EntityType::Group) {
+    if (sel && (sel->type != EntityType::Group || sel->hasStaticMeshComponent || sel->camera.enabled || sel->audio.enabled)) {
         m_camera.FocusOn(m_scene.GetWorldMatrix(sel->id).GetTranslation(), 5.2f);
     } else {
         m_camera.Reset();
@@ -312,6 +449,8 @@ void Engine::SetPlaying(bool playing) {
     if (playing) {
         m_scene.SavePlaySnapshot();
         m_vehicleController.ClearInput();
+        m_characterController.ClearInput();
+        m_simPaused = false;
         m_isPlaying = true;
         if (m_vehicleCamera.GetMode() != VehicleCameraMode::EditorOrbit) {
             m_vehiclePhysics.RefreshStats(m_scene, m_vehicleController.GetTargetVehicleId());
@@ -322,7 +461,9 @@ void Engine::SetPlaying(bool playing) {
         }
     } else {
         m_isPlaying = false;
+        m_simPaused = false;
         m_vehicleController.ClearInput();
+        m_characterController.ClearInput();
         m_scene.RestorePlaySnapshot();
         m_physicsWorld.Reset();
         m_vehiclePhysics.Reset();
@@ -333,14 +474,24 @@ void Engine::SetPlaying(bool playing) {
     }
 }
 
+void Engine::SetSimPaused(bool paused) {
+    if (!m_isPlaying) {
+        m_simPaused = false;
+        return;
+    }
+    m_simPaused = paused;
+}
+
 u32 Engine::CreateEntity(const std::string& name, EntityType type, u32 parentId) {
     const u32 id = m_scene.CreateEntity(name, type, parentId);
-    m_scene.SetSelectedEntityId(id);
+    m_scene.SetSelectedEntityId(id, false);
     return id;
 }
 
 bool Engine::DeleteEntity(u32 id) { return m_scene.DeleteEntity(id); }
 u32 Engine::DuplicateEntity(u32 id) { return m_scene.DuplicateEntity(id); }
+u32 Engine::DeleteSelected() { return m_scene.DeleteSelectedEntities(); }
+u32 Engine::DuplicateSelected() { return m_scene.DuplicateSelectedEntities(); }
 
 bool Engine::RenameEntity(u32 id, const std::string& name) {
     Entity* e = m_scene.FindEntity(id);
@@ -350,7 +501,8 @@ bool Engine::RenameEntity(u32 id, const std::string& name) {
 }
 
 bool Engine::ReparentEntity(u32 id, u32 newParentId) { return m_scene.ReparentEntity(id, newParentId); }
-void Engine::SelectEntity(u32 id) { m_scene.SetSelectedEntityId(id); }
+void Engine::SelectEntity(u32 id, bool additive) { m_scene.SetSelectedEntityId(id, additive); }
+void Engine::ToggleSelectEntity(u32 id) { m_scene.ToggleSelectEntity(id); }
 
 void Engine::SetEntityVisible(u32 id, bool visible) {
     if (Entity* e = m_scene.FindEntity(id)) {
@@ -397,6 +549,90 @@ void Engine::SetEntityAutoRotate(u32 id, bool autoRotate) {
 void Engine::SetAmbientLighting(const Vec3& color, f32 intensity) {
     m_scene.SetAmbientColor(color);
     m_scene.SetAmbientIntensity(intensity);
+}
+
+bool Engine::AddComponent(u32 id, ComponentType comp) {
+    const bool ok = m_scene.AddComponent(id, comp);
+    if (ok && comp == ComponentType::Character) {
+        m_animationSystem.Step(m_scene, 0.0f, false, nullptr);
+    }
+    return ok;
+}
+
+bool Engine::RemoveComponent(u32 id, ComponentType comp) {
+    return m_scene.RemoveComponent(id, comp);
+}
+
+void Engine::SetEntityCameraComponent(u32 id, bool enabled, f32 fovDeg, bool activePreview) {
+    if (activePreview) {
+        for (Entity& other : m_scene.GetEntitiesMutable()) {
+            if (other.id != id) other.camera.activePreview = false;
+        }
+    }
+    if (Entity* e = m_scene.FindEntity(id)) {
+        e->camera.enabled = enabled;
+        e->camera.fovDeg = Clamp(fovDeg, 20.0f, 110.0f);
+        e->camera.activePreview = enabled && activePreview;
+    }
+}
+
+void Engine::SetEntityAudioComponent(u32 id, bool enabled, const std::string& clipPath, f32 volume, bool loop, bool spatial3D, f32 maxDistance, bool playing) {
+    if (Entity* e = m_scene.FindEntity(id)) {
+        e->audio.enabled = enabled;
+        if (!clipPath.empty()) e->audio.clipPath = clipPath;
+        e->audio.volume = Clamp(volume, 0.0f, 1.0f);
+        e->audio.loop = loop;
+        e->audio.spatial3D = spatial3D;
+        e->audio.maxDistance = Clamp(maxDistance, 1.0f, 80.0f);
+        e->audio.playing = enabled && playing;
+    }
+}
+
+void Engine::SetEntityCharacterComponent(u32 id, bool enabled, f32 moveSpeed, f32 runMult, f32 jumpVel, bool followCam) {
+    if (Entity* e = m_scene.FindEntity(id)) {
+        e->character.enabled = enabled;
+        e->character.moveSpeed = Clamp(moveSpeed, 0.5f, 16.0f);
+        e->character.runMultiplier = Clamp(runMult, 1.0f, 3.5f);
+        e->character.jumpVelocity = Clamp(jumpVel, 1.0f, 18.0f);
+        e->character.followCameraEnabled = followCam;
+        if (enabled) {
+            e->anim.enabled = true;
+            e->anim.skeletonId = 1;
+            e->anim.useStateMachine = true;
+            e->anim.playing = true;
+        }
+    }
+}
+
+void Engine::SetEntityMovementComponent(u32 id, bool enabled, f32 linearSpeed, const Vec3& axis, f32 patrolAmp, const Vec3& rotDegPerSec) {
+    if (Entity* e = m_scene.FindEntity(id)) {
+        e->movement.enabled = enabled;
+        e->movement.linearSpeed = Clamp(linearSpeed, 0.0f, 20.0f);
+        e->movement.moveAxis = axis;
+        e->movement.patrolAmplitude = Clamp(patrolAmp, 0.0f, 15.0f);
+        e->movement.rotateSpeedDegPerSec = rotDegPerSec;
+    }
+}
+
+u32 Engine::CreatePlayableCharacter(const std::string& name, u32 parentId) {
+    const u32 id = m_scene.CreatePlayableCharacterActor(name, parentId);
+    m_animationSystem.Step(m_scene, 0.0f, false, nullptr);
+    m_scene.SetSelectedEntityId(id, false);
+    return id;
+}
+
+void Engine::SetCharacterTouchInput(f32 moveX, f32 moveY, bool sprint, bool jump) {
+    m_characterController.SetTouchInput(moveX, moveY, sprint, jump);
+}
+
+void Engine::SetCharacterKeyboardInput(bool forward, bool backward, bool left, bool right, bool sprint, bool jump) {
+    m_characterController.SetKeyboardInput(forward, backward, left, right, sprint, jump);
+}
+
+std::string Engine::RunCharacterSelfTests() {
+    std::string report;
+    CharacterController::RunCharacterSelfTests(report);
+    return report;
 }
 
 void Engine::SetEntityPhysics(
@@ -849,11 +1085,12 @@ static std::string SanitizePipe(const std::string& s) {
 }
 
 std::string Engine::GetSceneStateString() const {
-    // Compact newline-separated pipe-delimited records (58 fields).
+    // Compact newline-separated pipe-delimited records (78 fields).
     // [0..25]: id|parentId|name|type|visible|castShadow|recvShadow|matId|autoRot|px|py|pz|rx|ry|rz|sx|sy|sz|lr|lg|lb|lint|lrange|linner|louter|lshadow
     // [26..34]: physEnabled|mass|density|gravityEnabled|isStatic|isKinematic|collisionEnabled|collisionShape|isGrounded
     // [35..45]: vehEnabled|vehMass|engineForce|brakeForce|maxSteerDeg|maxSpeedKmh|gearCount|wheelRadius|suspStrength|suspDamping|vehGear
     // [46..57]: animEnabled|skeletonId|clipId|secondaryClipId|blendWeight|playbackSpeed|animTimeSec|animPlaying|animLoop|useStateMachine|smSpeedParam|bindToVehicle
+    // [58..77]: hasMesh|hasLight|lightKind|camEnabled|camFov|camPreview|audioEnabled|audioVol|audioLoop|audioSpatial|audioMaxDist|audioPlaying|charEnabled|charSpeed|charRunMult|charJump|charFollowCam|moveEnabled|moveSpeed|moveRotY
     std::ostringstream ss;
     ss << std::fixed << std::setprecision(3);
     for (const Entity& e : m_scene.GetEntities()) {
@@ -899,7 +1136,27 @@ std::string Engine::GetSceneStateString() const {
            << (e.anim.loop ? 1 : 0) << '|'
            << (e.anim.useStateMachine ? 1 : 0) << '|'
            << e.anim.stateSpeedParam << '|'
-           << (e.anim.bindToVehicle ? 1 : 0) << '\n';
+           << (e.anim.bindToVehicle ? 1 : 0) << '|'
+           << (e.hasStaticMeshComponent ? 1 : 0) << '|'
+           << (e.hasLightComponent ? 1 : 0) << '|'
+           << static_cast<i32>(e.lightKind) << '|'
+           << (e.camera.enabled ? 1 : 0) << '|'
+           << e.camera.fovDeg << '|'
+           << (e.camera.activePreview ? 1 : 0) << '|'
+           << (e.audio.enabled ? 1 : 0) << '|'
+           << e.audio.volume << '|'
+           << (e.audio.loop ? 1 : 0) << '|'
+           << (e.audio.spatial3D ? 1 : 0) << '|'
+           << e.audio.maxDistance << '|'
+           << (e.audio.playing ? 1 : 0) << '|'
+           << (e.character.enabled ? 1 : 0) << '|'
+           << e.character.moveSpeed << '|'
+           << e.character.runMultiplier << '|'
+           << e.character.jumpVelocity << '|'
+           << (e.character.followCameraEnabled ? 1 : 0) << '|'
+           << (e.movement.enabled ? 1 : 0) << '|'
+           << e.movement.linearSpeed << '|'
+           << e.movement.rotateSpeedDegPerSec.y << '\n';
     }
     return ss.str();
 }

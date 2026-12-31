@@ -218,7 +218,9 @@ void Mesh::Destroy() {
     m_instanceCapacityBytes = 0;
     m_instanceMemOwner = nullptr;
     if (m_wireVao != 0) {
-        glDeleteVertexArrays(1, &m_wireVao);
+        if (glIsVertexArray(m_wireVao)) {
+            glDeleteVertexArrays(1, &m_wireVao);
+        }
         m_wireVao = 0;
     }
     if (m_wireEbo != 0) {
@@ -226,7 +228,9 @@ void Mesh::Destroy() {
         m_wireEbo = 0;
     }
     if (m_vao != 0) {
-        glDeleteVertexArrays(1, &m_vao);
+        if (glIsVertexArray(m_vao)) {
+            glDeleteVertexArrays(1, &m_vao);
+        }
         m_vao = 0;
     }
     if (m_ebo != 0) {
@@ -1084,7 +1088,9 @@ bool LineMesh::UpdateDynamic(const std::vector<LineVertex>& vertices) {
 
 void LineMesh::Destroy() {
     if (m_vao != 0) {
-        glDeleteVertexArrays(1, &m_vao);
+        if (glIsVertexArray(m_vao)) {
+            glDeleteVertexArrays(1, &m_vao);
+        }
         m_vao = 0;
     }
     if (m_vbo != 0) {

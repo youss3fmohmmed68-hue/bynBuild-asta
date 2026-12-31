@@ -4,6 +4,7 @@
 #include "core/Types.h"
 #include "math/Vec.h"
 #include "physics/PhysicsTypes.h"
+#include "scene/ComponentTypes.h"
 #include "scene/Transform.h"
 #include "vehicle/VehicleTypes.h"
 #include <string>
@@ -27,10 +28,20 @@ struct Entity {
     Transform transform{};
     u32 materialId = 1;
     u32 customMeshId = 0;
+
+    // Dynamic Component Presence & Slots
+    bool hasStaticMeshComponent = true;
+    bool hasLightComponent = false;
+    LightKind lightKind = LightKind::Point;
     LightComponent light{};
     PhysicsComponent physics{};
     VehicleComponent vehicle{};
     AnimationComponent anim{};
+    CameraComponent camera{};
+    AudioComponent audio{};
+    CharacterComponent character{};
+    MovementComponent movement{};
+
     bool visible = true;
     bool castShadows = true;
     bool receiveShadows = true;
@@ -41,6 +52,17 @@ struct Entity {
     bool transformDirty = true;
     bool worldVisible = true;
     Mat4 cachedWorldMatrix = Mat4::Identity();
+
+    void SyncDefaultComponentFlags() {
+        const bool isLightType = (type == EntityType::DirectionalLight ||
+                                  type == EntityType::PointLight ||
+                                  type == EntityType::SpotLight);
+        hasStaticMeshComponent = (type != EntityType::Group && !isLightType);
+        hasLightComponent = isLightType;
+        if (type == EntityType::DirectionalLight) lightKind = LightKind::Directional;
+        else if (type == EntityType::SpotLight) lightKind = LightKind::Spot;
+        else if (type == EntityType::PointLight) lightKind = LightKind::Point;
+    }
 };
 
 } // namespace asta

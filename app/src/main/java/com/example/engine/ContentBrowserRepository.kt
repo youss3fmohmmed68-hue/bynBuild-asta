@@ -17,40 +17,169 @@ data class DecodedRgbaImage(
 )
 
 /**
- * Manages the on-device ASTA ENGINE project directory tree (`filesDir/asta_project/Assets/...`).
- * Supports real folder/file CRUD, `.asta` scene serialization, PNG/JPG texture decoding, and `.obj` import.
+ * Manages the Unreal-inspired ASTA ENGINE project directory tree (`filesDir/asta_project/...`),
+ * non-destructive migration of legacy `Assets/` into `Content/`, `AssetDatabase` (`Saved/AssetRegistry.json`),
+ * `.asta` SceneSerializer v7 (with v1..v6 compatibility), layout persistence, blueprints, and PNG/JPG/OBJ I/O.
  */
 class ContentBrowserRepository(private val context: Context) {
 
     private val projectRoot: File = File(context.filesDir, "asta_project")
-    private val assetsRoot: File = File(projectRoot, "Assets")
+    private val contentRoot: File = File(projectRoot, "Content")
+    private val configRoot: File = File(projectRoot, "Config")
+    private val savedRoot: File = File(projectRoot, "Saved")
+    private val assetsRoot: File = File(projectRoot, "Assets") // Legacy compatibility root
+
+    val assetDatabase: AssetDatabase = AssetDatabase(projectRoot)
+
+    private val contentSubfolders = listOf(
+        "Maps",
+        "Blueprints",
+        "Materials",
+        "Textures",
+        "Meshes",
+        "Models",
+        "Characters",
+        "Animations",
+        "Audio",
+        "Vehicles",
+        "UI",
+    )
+
+    private val savedSubfolders = listOf("Logs", "Reports", "Config", "AutoSaves")
+    private val topLevelFolders = listOf("Config", "Content", "Plugins", "Scripts", "Source", "Saved", "Builds")
 
     fun ensureDefaultDirectories() {
+        // 1. Provision UE-structured project tree
+        topLevelFolders.forEach { top ->
+            File(projectRoot, top).apply { if (!exists()) mkdirs() }
+        }
+        contentSubfolders.forEach { sub ->
+            File(contentRoot, sub).apply { if (!exists()) mkdirs() }
+        }
+        savedSubfolders.forEach { sub ->
+            File(savedRoot, sub).apply { if (!exists()) mkdirs() }
+        }
+
+        // 2. Preserve legacy Assets/ hierarchy so v0.2..v0.6 callers and projects remain 100% compatible
         AssetCategory.entries.forEach { cat ->
             val dir = if (cat == AssetCategory.ASSETS) assetsRoot else File(assetsRoot, cat.folderName)
             if (!dir.exists()) dir.mkdirs()
         }
-        // Seed starter descriptor files if empty so the Content Browser feels immediately productive
-        seedIfMissing("Materials/M_AstaSlate.amat", "material:M_AstaSlate")
-        seedIfMissing("Materials/M_BrushedSteel.amat", "material:M_BrushedSteel")
-        seedIfMissing("Materials/M_GoldAlloy.amat", "material:M_GoldAlloy")
-        seedIfMissing("Meshes/PR_Cube.amesh", "primitive:Cube")
-        seedIfMissing("Meshes/PR_Sphere.amesh", "primitive:Sphere")
-        seedIfMissing("Meshes/PR_Cylinder.amesh", "primitive:Cylinder")
-        seedIfMissing("Meshes/PR_Cone.amesh", "primitive:Cone")
-        seedIfMissing("Meshes/PR_Plane.amesh", "primitive:Plane")
-        seedIfMissing("Animations/Skel_Humanoid12.askel", "skeleton:Skel_Humanoid12:bones=12")
-        seedIfMissing("Animations/Clip_Idle.aanim", "clip:Clip_Idle:1")
-        seedIfMissing("Animations/Clip_Walk.aanim", "clip:Clip_Walk:2")
-        seedIfMissing("Animations/Clip_Run.aanim", "clip:Clip_Run:3")
-        seedIfMissing("Animations/Clip_ActionJump.aanim", "clip:Clip_ActionJump:4")
-        seedIfMissing("Animations/Anim_DoorSwing.aanim", "clip:Anim_DoorSwing:5")
-        seedIfMissing("Animations/Anim_WheelSpin.aanim", "clip:Anim_WheelSpin:6")
-        seedIfMissing("Animations/Anim_PatrolBob.aanim", "clip:Anim_PatrolBob:7")
-        seedIfMissing("Scenes/ShowcaseScene.asta", """{"sceneName":"ShowcaseScene","version":2}""")
+
+        // 3. Migrate any legacy user files from Assets/* -> Content/* non-destructively
+        migrateLegacyAssetsNonDestructively()
+
+        // 4. Seed starter project files across Content/, Config/, Scripts/, Plugins/
+        seedContentIfMissing("Materials/M_AstaSlate.amat", "material:M_AstaSlate")
+        seedContentIfMissing("Materials/M_BrushedSteel.amat", "material:M_BrushedSteel")
+        seedContentIfMissing("Materials/M_GoldAlloy.amat", "material:M_GoldAlloy")
+        seedContentIfMissing("Meshes/PR_Cube.amesh", "primitive:Cube")
+        seedContentIfMissing("Meshes/PR_Sphere.amesh", "primitive:Sphere")
+        seedContentIfMissing("Meshes/PR_Cylinder.amesh", "primitive:Cylinder")
+        seedContentIfMissing("Meshes/PR_Cone.amesh", "primitive:Cone")
+        seedContentIfMissing("Meshes/PR_Plane.amesh", "primitive:Plane")
+        seedContentIfMissing("Characters/Char_Humanoid12.achar", "character:Playable_Humanoid12:bones=12")
+        seedContentIfMissing("Characters/Skel_Humanoid12.askel", "skeleton:Skel_Humanoid12:bones=12")
+        seedContentIfMissing("Animations/Skel_Humanoid12.askel", "skeleton:Skel_Humanoid12:bones=12")
+        seedContentIfMissing("Animations/Clip_Idle.aanim", "clip:Clip_Idle:1")
+        seedContentIfMissing("Animations/Clip_Walk.aanim", "clip:Clip_Walk:2")
+        seedContentIfMissing("Animations/Clip_Run.aanim", "clip:Clip_Run:3")
+        seedContentIfMissing("Animations/Clip_ActionJump.aanim", "clip:Clip_ActionJump:4")
+        seedContentIfMissing("Animations/Anim_DoorSwing.aanim", "clip:Anim_DoorSwing:5")
+        seedContentIfMissing("Animations/Anim_WheelSpin.aanim", "clip:Anim_WheelSpin:6")
+        seedContentIfMissing("Animations/Anim_PatrolBob.aanim", "clip:Anim_PatrolBob:7")
+        seedContentIfMissing("Audio/Ambient_Wind.wav", "asta-audio-placeholder:ambient_wind:44100hz")
+        seedContentIfMissing("Audio/Footstep_Concrete.wav", "asta-audio-placeholder:footstep:44100hz")
+        seedContentIfMissing("Vehicles/VP_SportCoupe.aveh", "vehicle:ASTA_Vehicle:mass=1250:gears=5")
+        seedContentIfMissing("Maps/ShowcaseScene.asta", """{"sceneName":"ShowcaseScene","version":7}""")
+
+        // Mirror starter descriptors into legacy Assets/ so legacy path tests continue passing cleanly
+        seedLegacyIfMissing("Materials/M_AstaSlate.amat", "material:M_AstaSlate")
+        seedLegacyIfMissing("Materials/M_BrushedSteel.amat", "material:M_BrushedSteel")
+        seedLegacyIfMissing("Materials/M_GoldAlloy.amat", "material:M_GoldAlloy")
+        seedLegacyIfMissing("Meshes/PR_Cube.amesh", "primitive:Cube")
+        seedLegacyIfMissing("Meshes/PR_Sphere.amesh", "primitive:Sphere")
+        seedLegacyIfMissing("Meshes/PR_Cylinder.amesh", "primitive:Cylinder")
+        seedLegacyIfMissing("Meshes/PR_Cone.amesh", "primitive:Cone")
+        seedLegacyIfMissing("Meshes/PR_Plane.amesh", "primitive:Plane")
+        seedLegacyIfMissing("Animations/Skel_Humanoid12.askel", "skeleton:Skel_Humanoid12:bones=12")
+        seedLegacyIfMissing("Animations/Clip_Idle.aanim", "clip:Clip_Idle:1")
+        seedLegacyIfMissing("Animations/Clip_Walk.aanim", "clip:Clip_Walk:2")
+        seedLegacyIfMissing("Animations/Clip_Run.aanim", "clip:Clip_Run:3")
+        seedLegacyIfMissing("Animations/Clip_ActionJump.aanim", "clip:Clip_ActionJump:4")
+        seedLegacyIfMissing("Animations/Anim_DoorSwing.aanim", "clip:Anim_DoorSwing:5")
+        seedLegacyIfMissing("Animations/Anim_WheelSpin.aanim", "clip:Anim_WheelSpin:6")
+        seedLegacyIfMissing("Animations/Anim_PatrolBob.aanim", "clip:Anim_PatrolBob:7")
+        seedLegacyIfMissing("Scenes/ShowcaseScene.asta", """{"sceneName":"ShowcaseScene","version":7}""")
+
+        // Seed Config & Scripts & Blueprints
+        val engIni = File(configRoot, "Engine.ini")
+        if (!engIni.exists()) {
+            runCatching { engIni.writeText("[AstaEngine]\nRenderer=OpenGLES3.0\nVersion=0.6.5\nDefaultMap=Content/Maps/ShowcaseScene.asta\n") }
+        }
+        val starterScript = File(File(projectRoot, "Scripts"), "DefaultGameMode.kts")
+        if (!starterScript.exists()) {
+            runCatching { starterScript.writeText("// ASTA ENGINE GameMode Script Hook\nfun onBeginPlay() = println(\"ASTA Play Mode Active\")\n") }
+        }
+        val bpDir = File(contentRoot, "Blueprints")
+        BlueprintRuntime.starterBlueprints().forEach { bp ->
+            val target = File(bpDir, "${bp.id}.abp")
+            if (!target.exists()) {
+                runCatching { target.writeText(BlueprintSerializer.toJson(bp)) }
+            }
+        }
+
+        // Index everything in Saved/AssetRegistry.json
+        assetDatabase.rebuildIndex()
     }
 
-    private fun seedIfMissing(relativePath: String, content: String) {
+    /**
+     * Copies any legacy `Assets/` files non-destructively into the new UE `Content/` structure
+     * (`Assets/Scenes -> Content/Maps`, matching category folders otherwise).
+     * Never deletes legacy files so old scenes/projects remain readable.
+     */
+    fun migrateLegacyAssetsNonDestructively(): Int {
+        if (!assetsRoot.exists()) return 0
+        var migratedCount = 0
+        val mapping = mapOf(
+            "Scenes" to "Maps",
+            "Materials" to "Materials",
+            "Textures" to "Textures",
+            "Meshes" to "Meshes",
+            "Models" to "Models",
+            "Animations" to "Animations",
+            "Audio" to "Audio",
+            "Blueprints" to "Blueprints",
+            "Reports" to "../Saved/Reports",
+        )
+        mapping.forEach { (srcSub, dstSub) ->
+            val srcDir = File(assetsRoot, srcSub)
+            if (!srcDir.exists() || !srcDir.isDirectory) return@forEach
+            val dstDir = File(contentRoot, dstSub)
+            srcDir.walkTopDown().filter { it.isFile }.forEach { srcFile ->
+                val rel = srcFile.relativeTo(srcDir).path
+                val dstFile = File(dstDir, rel)
+                if (!dstFile.exists()) {
+                    dstFile.parentFile?.mkdirs()
+                    runCatching {
+                        srcFile.copyTo(dstFile, overwrite = false)
+                        migratedCount++
+                    }
+                }
+            }
+        }
+        return migratedCount
+    }
+
+    private fun seedContentIfMissing(relativePath: String, content: String) {
+        val f = File(contentRoot, relativePath)
+        if (!f.exists()) {
+            f.parentFile?.mkdirs()
+            runCatching { f.writeText(content) }
+        }
+    }
+
+    private fun seedLegacyIfMissing(relativePath: String, content: String) {
         val f = File(assetsRoot, relativePath)
         if (!f.exists()) {
             f.parentFile?.mkdirs()
@@ -59,18 +188,21 @@ class ContentBrowserRepository(private val context: Context) {
     }
 
     fun listFolders(): List<String> {
-        val result = mutableListOf("Assets")
+        val result = mutableListOf<String>()
         fun walk(dir: File, prefix: String) {
+            if (!dir.exists() || !dir.isDirectory) return
+            result.add(prefix)
             dir.listFiles()
                 ?.filter { it.isDirectory }
                 ?.sortedBy { it.name.lowercase() }
                 ?.forEach { sub ->
-                    val path = "$prefix/${sub.name}"
-                    result.add(path)
-                    walk(sub, path)
+                    walk(sub, "$prefix/${sub.name}")
                 }
         }
-        walk(assetsRoot, "Assets")
+        // UE Project Hierarchy first, then legacy Assets/ compatibility folders
+        listOf("Content", "Config", "Plugins", "Scripts", "Source", "Saved", "Builds", "Assets").forEach { rootName ->
+            walk(File(projectRoot, rootName), rootName)
+        }
         return result
     }
 
@@ -102,73 +234,223 @@ class ContentBrowserRepository(private val context: Context) {
         val clean = sanitizeName(newName)
         if (clean.isEmpty() || clean == "." || clean == "..") return false
         val src = File(projectRoot, relativePath)
-        if (!isWithinRoot(src) || !src.exists() || src.canonicalPath == assetsRoot.canonicalPath) return false
+        if (!isWithinRoot(src) || !src.exists() ||
+            src.canonicalPath == assetsRoot.canonicalPath ||
+            src.canonicalPath == contentRoot.canonicalPath
+        ) return false
         val targetName = if (!src.isDirectory && !clean.contains('.') && src.extension.isNotEmpty()) "$clean.${src.extension}" else clean
         val dst = File(src.parentFile, targetName)
-        if (!isWithinRoot(dst)) return false
-        return src.renameTo(dst)
+        if (!isWithinRoot(dst) || dst.exists()) return false
+        val ok = src.renameTo(dst)
+        if (ok) {
+            val newRel = dst.relativeTo(projectRoot).path.replace('\\', '/')
+            assetDatabase.updateReferencesOnRename(relativePath, newRel)
+        }
+        return ok
+    }
+
+    fun duplicateAsset(relativePath: String): AssetEntry? {
+        val src = File(projectRoot, relativePath)
+        if (!isWithinRoot(src) || !src.exists() || src.isDirectory) return null
+        val base = src.nameWithoutExtension
+        val ext = if (src.extension.isNotEmpty()) ".${src.extension}" else ""
+        var idx = 1
+        var dst = File(src.parentFile, "${base}_Copy$ext")
+        while (dst.exists() && idx < 100) {
+            idx++
+            dst = File(src.parentFile, "${base}_Copy$idx$ext")
+        }
+        if (!isWithinRoot(dst) || dst.exists()) return null
+        val copied = runCatching {
+            src.copyTo(dst, overwrite = false)
+            true
+        }.getOrDefault(false)
+        if (!copied) return null
+        assetDatabase.rebuildIndex()
+        val rel = dst.relativeTo(projectRoot).path.replace('\\', '/')
+        return AssetEntry(
+            path = rel,
+            name = dst.name,
+            isDirectory = false,
+            extension = dst.extension.lowercase(),
+            sizeBytes = dst.length(),
+        )
     }
 
     fun deleteAsset(relativePath: String): Boolean {
         val target = File(projectRoot, relativePath)
-        if (!isWithinRoot(target) || !target.exists() || target.canonicalPath == assetsRoot.canonicalPath) return false
-        return if (target.isDirectory) target.deleteRecursively() else target.delete()
+        if (!isWithinRoot(target) || !target.exists() ||
+            target.canonicalPath == assetsRoot.canonicalPath ||
+            target.canonicalPath == contentRoot.canonicalPath ||
+            target.canonicalPath == projectRoot.canonicalPath
+        ) return false
+        val ok = if (target.isDirectory) target.deleteRecursively() else target.delete()
+        if (ok) assetDatabase.rebuildIndex()
+        return ok
+    }
+
+    fun exportAssetToUri(relativePath: String, destinationUri: Uri): Boolean {
+        val src = resolveFile(relativePath)
+        if (!src.exists() || !src.isFile) return false
+        return runCatching {
+            context.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                src.inputStream().use { input -> input.copyTo(out) }
+            } ?: return false
+            true
+        }.getOrDefault(false)
     }
 
     fun saveSceneJson(sceneName: String, json: String): Boolean {
         val clean = sanitizeName(sceneName).removeSuffix(".asta")
         if (clean.isEmpty()) return false
-        val scenesDir = File(assetsRoot, "Scenes")
-        scenesDir.mkdirs()
-        return runCatching {
-            File(scenesDir, "$clean.asta").writeText(json)
+        val mapsDir = File(contentRoot, "Maps").apply { mkdirs() }
+        val legacyScenesDir = File(assetsRoot, "Scenes").apply { mkdirs() }
+        val ok = runCatching {
+            File(mapsDir, "$clean.asta").writeText(json)
+            File(legacyScenesDir, "$clean.asta").writeText(json)
             true
         }.getOrDefault(false)
+        if (ok) assetDatabase.rebuildIndex()
+        return ok
     }
 
     fun loadSceneJson(sceneFileName: String): String? {
         val name = if (sceneFileName.endsWith(".asta")) sceneFileName else "$sceneFileName.asta"
-        val f = File(File(assetsRoot, "Scenes"), name)
-        return if (f.exists()) runCatching { f.readText() }.getOrNull() else null
+        val mapFile = File(File(contentRoot, "Maps"), name)
+        if (mapFile.exists()) return runCatching { mapFile.readText() }.getOrNull()
+        val legacyFile = File(File(assetsRoot, "Scenes"), name)
+        return if (legacyFile.exists()) runCatching { legacyFile.readText() }.getOrNull() else null
     }
 
     fun listSavedScenes(): List<String> {
-        val scenesDir = File(assetsRoot, "Scenes")
-        return scenesDir.listFiles()
+        val fromMaps = File(contentRoot, "Maps").listFiles()
             ?.filter { it.isFile && it.extension.equals("asta", ignoreCase = true) }
             ?.map { it.nameWithoutExtension }
-            ?.sorted()
-            ?: emptyList()
+            .orEmpty()
+        val fromLegacy = File(assetsRoot, "Scenes").listFiles()
+            ?.filter { it.isFile && it.extension.equals("asta", ignoreCase = true) }
+            ?.map { it.nameWithoutExtension }
+            .orEmpty()
+        return (fromMaps + fromLegacy).distinct().sorted()
     }
 
     fun savePerformanceReport(fileName: String, content: String): File? {
         val cleanBase = sanitizeName(fileName).ifEmpty { "asta_perf_report" }
         val finalName = if (cleanBase.endsWith(".md") || cleanBase.endsWith(".txt")) cleanBase else "$cleanBase.md"
-        val reportsDir = File(assetsRoot, "Reports")
+        val savedReportsDir = File(savedRoot, "Reports")
+        val legacyReportsDir = File(assetsRoot, "Reports")
         return runCatching {
-            if (!reportsDir.exists()) reportsDir.mkdirs()
-            val out = File(reportsDir, finalName)
-            if (!isWithinRoot(out)) return null
-            out.writeText(content)
-            out
+            if (!savedReportsDir.exists()) savedReportsDir.mkdirs()
+            if (!legacyReportsDir.exists()) legacyReportsDir.mkdirs()
+            val savedOut = File(savedReportsDir, finalName)
+            val legacyOut = File(legacyReportsDir, finalName)
+            if (!isWithinRoot(savedOut) || !isWithinRoot(legacyOut)) return null
+            savedOut.writeText(content)
+            legacyOut.writeText(content)
+            legacyOut
         }.getOrNull()
     }
 
     fun writeMaterialDescriptor(materialName: String, material: MaterialUi) {
-        val dir = File(assetsRoot, "Materials").apply { mkdirs() }
         val clean = sanitizeName(materialName)
         if (clean.isEmpty()) return
+        val json = JSONObject()
+            .put("name", material.name)
+            .put("r", material.baseColor.x)
+            .put("g", material.baseColor.y)
+            .put("b", material.baseColor.z)
+            .put("metallic", material.metallic)
+            .put("roughness", material.roughness)
+            .toString()
         runCatching {
-            File(dir, "$clean.amat").writeText(
-                JSONObject()
-                    .put("name", material.name)
-                    .put("r", material.baseColor.x)
-                    .put("g", material.baseColor.y)
-                    .put("b", material.baseColor.z)
-                    .put("metallic", material.metallic)
-                    .put("roughness", material.roughness)
-                    .toString()
-            )
+            File(File(contentRoot, "Materials").apply { mkdirs() }, "$clean.amat").writeText(json)
+            File(File(assetsRoot, "Materials").apply { mkdirs() }, "$clean.amat").writeText(json)
+        }
+        assetDatabase.rebuildIndex()
+    }
+
+    fun loadBlueprints(): List<BlueprintAssetUi> {
+        val bpDir = File(contentRoot, "Blueprints")
+        if (!bpDir.exists()) return emptyList()
+        return bpDir.listFiles()
+            ?.filter { it.isFile && it.extension.equals("abp", ignoreCase = true) }
+            ?.sortedBy { it.name.lowercase() }
+            ?.mapNotNull { file ->
+                val rel = file.relativeTo(projectRoot).path.replace('\\', '/')
+                runCatching { BlueprintSerializer.fromJson(file.readText(), rel) }.getOrNull()
+            }
+            ?: emptyList()
+    }
+
+    fun saveBlueprint(bp: BlueprintAssetUi): Boolean {
+        val clean = sanitizeName(bp.id).ifEmpty { "BP_Custom" }
+        val file = File(File(contentRoot, "Blueprints").apply { mkdirs() }, "$clean.abp")
+        val ok = runCatching {
+            file.writeText(BlueprintSerializer.toJson(bp.copy(filePath = "Content/Blueprints/$clean.abp")))
+            true
+        }.getOrDefault(false)
+        if (ok) assetDatabase.rebuildIndex()
+        return ok
+    }
+
+    fun saveEditorLayout(windows: List<WindowConfigUi>, floatingWindow: EditorWindowId?): Boolean {
+        val layoutFile = File(configRoot.apply { mkdirs() }, "EditorLayout.json")
+        return runCatching {
+            val arr = JSONArray()
+            windows.forEach { w ->
+                arr.put(
+                    JSONObject()
+                        .put("windowId", w.windowId.name)
+                        .put("isOpen", w.isOpen)
+                        .put("dockSlot", w.dockSlot.name)
+                        .put("order", w.order)
+                )
+            }
+            val root = JSONObject()
+                .put("version", 1)
+                .put("floatingWindowId", floatingWindow?.name ?: "")
+                .put("windows", arr)
+            layoutFile.writeText(root.toString(2))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun loadEditorLayout(): Pair<List<WindowConfigUi>, EditorWindowId?>? {
+        val layoutFile = File(configRoot, "EditorLayout.json")
+        if (!layoutFile.exists()) return null
+        return runCatching {
+            val root = JSONObject(layoutFile.readText())
+            val floatName = root.optString("floatingWindowId", "")
+            val floating = EditorWindowId.entries.firstOrNull { it.name == floatName }
+            val arr = root.optJSONArray("windows") ?: return null
+            val loaded = mutableListOf<WindowConfigUi>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val wid = EditorWindowId.entries.firstOrNull { it.name == o.optString("windowId") } ?: continue
+                val dock = DockSlot.entries.firstOrNull { it.name == o.optString("dockSlot") } ?: wid.defaultDock
+                loaded.add(
+                    WindowConfigUi(
+                        windowId = wid,
+                        isOpen = o.optBoolean("isOpen", true),
+                        dockSlot = dock,
+                        order = o.optInt("order", wid.ordinal),
+                    )
+                )
+            }
+            // Ensure any new windows missing from an older layout file are included
+            EditorWindowId.entries.forEach { wid ->
+                if (loaded.none { it.windowId == wid }) {
+                    loaded.add(WindowConfigUi(wid))
+                }
+            }
+            loaded.sortedBy { it.order } to floating
+        }.getOrNull()
+    }
+
+    fun appendSavedLogLine(line: String) {
+        runCatching {
+            val logsDir = File(savedRoot, "Logs").apply { mkdirs() }
+            File(logsDir, "asta_editor.log").appendText(line + "\n")
         }
     }
 
@@ -176,12 +458,14 @@ class ContentBrowserRepository(private val context: Context) {
         val folder = resolveFolder(targetFolder).apply { mkdirs() }
         val safeName = sanitizeName(displayName).ifEmpty { "imported_asset_${System.currentTimeMillis()}" }
         val dst = File(folder, safeName)
-        return runCatching {
+        val result = runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 dst.outputStream().use { output -> input.copyTo(output) }
             } ?: return null
             dst
         }.getOrNull()
+        if (result != null) assetDatabase.rebuildIndex()
+        return result
     }
 
     fun decodeImageToRgba(file: File, maxDim: Int = 512): DecodedRgbaImage? {
@@ -222,15 +506,27 @@ class ContentBrowserRepository(private val context: Context) {
     }
 
     fun resolveFile(relativePath: String): File {
-        val candidate = File(projectRoot, relativePath)
-        return if (isWithinRoot(candidate)) candidate else assetsRoot
+        val norm = relativePath.trim('/').replace('\\', '/')
+        val candidate = File(projectRoot, norm)
+        if (isWithinRoot(candidate) && candidate.exists()) return candidate
+        // Legacy fallback resolution between Assets/ and Content/
+        if (norm.startsWith("Assets/")) {
+            val mapped = norm.removePrefix("Assets/").let { sub ->
+                if (sub.startsWith("Scenes/")) "Content/Maps/${sub.removePrefix("Scenes/")}" else "Content/$sub"
+            }
+            val contentCand = File(projectRoot, mapped)
+            if (isWithinRoot(contentCand) && contentCand.exists()) return contentCand
+        }
+        return if (isWithinRoot(candidate)) candidate else contentRoot
     }
 
     private fun resolveFolder(relativeFolder: String): File {
         val clean = relativeFolder.trim('/').replace('\\', '/')
-        if (clean.isEmpty() || clean == "Assets") return assetsRoot
+        if (clean.isEmpty()) return contentRoot
+        if (clean == "Assets") return assetsRoot
+        if (clean == "Content") return contentRoot
         val candidate = File(projectRoot, clean)
-        return if (isWithinRoot(candidate)) candidate else assetsRoot
+        return if (isWithinRoot(candidate)) candidate else contentRoot
     }
 
     private fun isWithinRoot(candidate: File): Boolean {
@@ -260,7 +556,7 @@ object SceneSerializer {
     ): String {
         val root = JSONObject()
         root.put("sceneName", sceneName)
-        root.put("version", 6)
+        root.put("version", 7)
         root.put("ambientColor", vecToJson(ambientColor))
         root.put("ambientIntensity", ambientIntensity.toDouble())
         root.put("shadowQuality", shadowQuality.resolution)
@@ -356,6 +652,28 @@ object SceneSerializer {
                 .put("animUseStateMachine", e.animUseStateMachine)
                 .put("animStateSpeedParam", e.animStateSpeedParam.toDouble())
                 .put("animBindToVehicle", e.animBindToVehicle)
+                // v7 Dynamic Components
+                .put("hasStaticMeshComponent", e.hasStaticMeshComponent)
+                .put("hasLightComponent", e.hasLightComponent)
+                .put("lightKind", e.lightKind.nativeValue)
+                .put("cameraEnabled", e.cameraEnabled)
+                .put("cameraFovDeg", e.cameraFovDeg.toDouble())
+                .put("cameraActivePreview", e.cameraActivePreview)
+                .put("audioEnabled", e.audioEnabled)
+                .put("audioClipPath", e.audioClipPath)
+                .put("audioVolume", e.audioVolume.toDouble())
+                .put("audioLoop", e.audioLoop)
+                .put("audioSpatial3D", e.audioSpatial3D)
+                .put("audioMaxDistance", e.audioMaxDistance.toDouble())
+                .put("audioPlaying", e.audioPlaying)
+                .put("characterEnabled", e.characterEnabled)
+                .put("characterMoveSpeed", e.characterMoveSpeed.toDouble())
+                .put("characterRunMult", e.characterRunMult.toDouble())
+                .put("characterJumpVel", e.characterJumpVel.toDouble())
+                .put("characterFollowCam", e.characterFollowCam)
+                .put("movementEnabled", e.movementEnabled)
+                .put("movementLinearSpeed", e.movementLinearSpeed.toDouble())
+                .put("movementRotateY", e.movementRotateY.toDouble())
             entityCustomClipNames[e.id]?.let { clipName ->
                 obj.put("animCustomClipName", clipName)
             }
@@ -374,11 +692,13 @@ object SceneSerializer {
         val shadowQuality: ShadowQuality,
         val customClips: List<CustomAnimClipData> = emptyList(),
         val entityCustomClipNames: Map<Int, String> = emptyMap(),
+        val schemaVersion: Int = 7,
     )
 
     fun fromJson(rawJson: String): LoadedScene? {
         return runCatching {
             val root = JSONObject(rawJson)
+            val version = root.optInt("version", 2)
             val sceneName = root.optString("sceneName", "LoadedScene")
             val ambientColor = jsonToVec(root.optJSONArray("ambientColor"), Vec3Data(0.58f, 0.68f, 0.84f))
             val ambientIntensity = root.optDouble("ambientIntensity", 0.28).toFloat()
@@ -445,16 +765,22 @@ object SceneSerializer {
                 for (i in 0 until entArr.length()) {
                     val o = entArr.getJSONObject(i)
                     val id = o.getInt("id")
+                    val type = EntityType.fromNative(o.optInt("type", 1))
                     val customClipName = o.optString("animCustomClipName", "")
                     if (customClipName.isNotBlank()) {
                         entityCustomClipNames[id] = customClipName
+                    }
+                    val defaultLightKind = when (type) {
+                        EntityType.DIRECTIONAL_LIGHT -> LightKindUi.DIRECTIONAL
+                        EntityType.SPOT_LIGHT -> LightKindUi.SPOT
+                        else -> LightKindUi.POINT
                     }
                     entities.add(
                         SceneEntityUi(
                             id = id,
                             parentId = o.optInt("parentId", 0),
                             name = o.getString("name"),
-                            type = EntityType.fromNative(o.optInt("type", 1)),
+                            type = type,
                             visible = o.optBoolean("visible", true),
                             castShadows = o.optBoolean("castShadows", true),
                             receiveShadows = o.optBoolean("receiveShadows", true),
@@ -499,6 +825,27 @@ object SceneSerializer {
                             animUseStateMachine = o.optBoolean("animUseStateMachine", false),
                             animStateSpeedParam = o.optDouble("animStateSpeedParam", 0.0).toFloat(),
                             animBindToVehicle = o.optBoolean("animBindToVehicle", false),
+                            hasStaticMeshComponent = o.optBoolean("hasStaticMeshComponent", type.isMesh),
+                            hasLightComponent = o.optBoolean("hasLightComponent", type.isLight),
+                            lightKind = LightKindUi.fromNative(o.optInt("lightKind", defaultLightKind.nativeValue)),
+                            cameraEnabled = o.optBoolean("cameraEnabled", false),
+                            cameraFovDeg = o.optDouble("cameraFovDeg", 60.0).toFloat(),
+                            cameraActivePreview = o.optBoolean("cameraActivePreview", false),
+                            audioEnabled = o.optBoolean("audioEnabled", false),
+                            audioClipPath = o.optString("audioClipPath", "Content/Audio/Ambient_Wind.wav"),
+                            audioVolume = o.optDouble("audioVolume", 1.0).toFloat(),
+                            audioLoop = o.optBoolean("audioLoop", true),
+                            audioSpatial3D = o.optBoolean("audioSpatial3D", true),
+                            audioMaxDistance = o.optDouble("audioMaxDistance", 18.0).toFloat(),
+                            audioPlaying = o.optBoolean("audioPlaying", false),
+                            characterEnabled = o.optBoolean("characterEnabled", false),
+                            characterMoveSpeed = o.optDouble("characterMoveSpeed", 4.4).toFloat(),
+                            characterRunMult = o.optDouble("characterRunMult", 1.65).toFloat(),
+                            characterJumpVel = o.optDouble("characterJumpVel", 5.8).toFloat(),
+                            characterFollowCam = o.optBoolean("characterFollowCam", true),
+                            movementEnabled = o.optBoolean("movementEnabled", false),
+                            movementLinearSpeed = o.optDouble("movementLinearSpeed", 2.0).toFloat(),
+                            movementRotateY = o.optDouble("movementRotateY", 25.0).toFloat(),
                         )
                     )
                 }
@@ -513,6 +860,7 @@ object SceneSerializer {
                 shadowQuality = shadowQuality,
                 customClips = customClips,
                 entityCustomClipNames = entityCustomClipNames,
+                schemaVersion = version,
             )
         }.getOrNull()
     }

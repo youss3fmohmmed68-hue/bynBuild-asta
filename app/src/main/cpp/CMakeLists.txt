@@ -28,6 +28,9 @@ add_library(
     animation/AnimationController.cpp
     animation/AnimationSystem.cpp
 
+    # Playable Character & Component subsystems (0.7 Prep)
+    character/CharacterController.cpp
+
     # Renderer subsystem (OpenGL ES 3.0)
     renderer/Shader.cpp
     renderer/Texture.cpp

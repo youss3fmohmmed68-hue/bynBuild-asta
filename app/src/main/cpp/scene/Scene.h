@@ -31,16 +31,27 @@ public:
     u32 CreateEntity(const std::string& name, EntityType type, u32 parentId = 0);
     u32 CreateVehicleActor(const std::string& name, u32 parentId = 0);
     u32 CreateSkinnedCharacterActor(const std::string& name, u32 parentId = 0);
+    u32 CreatePlayableCharacterActor(const std::string& name, u32 parentId = 0);
     bool DeleteEntity(u32 id);
     u32 DuplicateEntity(u32 id);
+    u32 DeleteSelectedEntities();
+    u32 DuplicateSelectedEntities();
     bool ReparentEntity(u32 id, u32 newParentId);
+
+    // Dynamic Component management
+    bool AddComponent(u32 id, ComponentType comp);
+    bool RemoveComponent(u32 id, ComponentType comp);
 
     Entity* FindEntity(u32 id);
     const Entity* FindEntity(u32 id) const;
     const std::vector<Entity>& GetEntities() const { return m_entities; }
     std::vector<Entity>& GetEntitiesMutable() { return m_entities; }
 
-    void SetSelectedEntityId(u32 id) { m_selectedEntityId = id; }
+    void SetSelectedEntityId(u32 id, bool additive = false);
+    void ToggleSelectEntity(u32 id);
+    void ClearSelection();
+    bool IsSelected(u32 id) const;
+    const std::vector<u32>& GetSelectedIds() const { return m_selectedIds; }
     u32 GetSelectedEntityId() const { return m_selectedEntityId; }
     Entity* GetSelectedEntity();
     const Entity* GetSelectedEntity() const;
@@ -76,12 +87,14 @@ public:
 
 private:
     void RebuildIndexMap();
+    void SanitizeSelection();
 
     std::vector<Entity> m_entities;
     std::unordered_map<u32, size_t> m_idToIndex;
     std::vector<Entity> m_playSnapshot;
     SpatialGrid m_spatialGrid;
     u32 m_selectedEntityId = 0;
+    std::vector<u32> m_selectedIds;
     u32 m_nextEntityId = 1;
     u32 m_lastDirtyUpdates = 0;
     bool m_hierarchyDirty = true;

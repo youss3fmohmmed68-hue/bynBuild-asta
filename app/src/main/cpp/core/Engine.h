@@ -1,12 +1,14 @@
 #pragma once
 
 #include "animation/AnimationSystem.h"
+#include "character/CharacterController.h"
 #include "core/Timer.h"
 #include "core/Types.h"
 #include "physics/PhysicsWorld.h"
 #include "renderer/Camera.h"
 #include "renderer/Material.h"
 #include "renderer/Renderer.h"
+#include "scene/ComponentTypes.h"
 #include "scene/Scene.h"
 #include "vehicle/VehicleCamera.h"
 #include "vehicle/VehicleController.h"
@@ -41,7 +43,7 @@ public:
     void OnTouchDrag(f32 deltaX, f32 deltaY);
     void OnTwoFingerPan(f32 deltaX, f32 deltaY);
     void OnPinchZoom(f32 scaleFactor);
-    u32 OnTapSelect(f32 screenX, f32 screenY);
+    u32 OnTapSelect(f32 screenX, f32 screenY, bool additive = false);
 
     // Editor tools & viewport settings
     void SetProjectionMode(ProjectionMode mode);
@@ -53,22 +55,28 @@ public:
     void SetGizmosVisible(bool visible);
     void SetFrustumCullingEnabled(bool enabled);
     void SetBatchingEnabled(bool enabled);
+    void SetSnapSettings(bool gridSnap, f32 gridSize, bool rotSnap, f32 rotDeg, bool scaleSnap, f32 scaleStep, bool localSpace);
     u32 ReleaseUnusedAssets();
     void FocusSelectedEntity();
     void ResetCamera();
     bool RecompileShaders();
 
-    // Play / Stop preview mode
+    // Play / Pause / Stop preview mode
     void SetPlaying(bool playing);
+    void SetSimPaused(bool paused);
     bool IsPlaying() const { return m_isPlaying; }
+    bool IsSimPaused() const { return m_simPaused; }
 
-    // Scene Entity CRUD
+    // Scene Entity CRUD & Multi-Selection
     u32 CreateEntity(const std::string& name, EntityType type, u32 parentId);
     bool DeleteEntity(u32 id);
     u32 DuplicateEntity(u32 id);
+    u32 DeleteSelected();
+    u32 DuplicateSelected();
     bool RenameEntity(u32 id, const std::string& name);
     bool ReparentEntity(u32 id, u32 newParentId);
-    void SelectEntity(u32 id);
+    void SelectEntity(u32 id, bool additive = false);
+    void ToggleSelectEntity(u32 id);
     void SetEntityVisible(u32 id, bool visible);
     void SetEntityTransform(u32 id, const Vec3& pos, const Vec3& rotDeg, const Vec3& scale);
     void SetEntityMaterial(u32 id, u32 materialId);
@@ -76,6 +84,20 @@ public:
     void SetEntityLight(u32 id, const Vec3& color, f32 intensity, f32 range, f32 innerCone, f32 outerCone, bool castShadows);
     void SetEntityAutoRotate(u32 id, bool autoRotate);
     void SetAmbientLighting(const Vec3& color, f32 intensity);
+
+    // Dynamic Component System (UE Workflow)
+    bool AddComponent(u32 id, ComponentType comp);
+    bool RemoveComponent(u32 id, ComponentType comp);
+    void SetEntityCameraComponent(u32 id, bool enabled, f32 fovDeg, bool activePreview);
+    void SetEntityAudioComponent(u32 id, bool enabled, const std::string& clipPath, f32 volume, bool loop, bool spatial3D, f32 maxDistance, bool playing);
+    void SetEntityCharacterComponent(u32 id, bool enabled, f32 moveSpeed, f32 runMult, f32 jumpVel, bool followCam);
+    void SetEntityMovementComponent(u32 id, bool enabled, f32 linearSpeed, const Vec3& axis, f32 patrolAmp, const Vec3& rotDegPerSec);
+
+    // Playable Character System
+    u32 CreatePlayableCharacter(const std::string& name, u32 parentId);
+    void SetCharacterTouchInput(f32 moveX, f32 moveY, bool sprint, bool jump);
+    void SetCharacterKeyboardInput(bool forward, bool backward, bool left, bool right, bool sprint, bool jump);
+    std::string RunCharacterSelfTests();
 
     // ASTA 0.4 Physics & World Controls
     void SetEntityPhysics(
@@ -191,6 +213,11 @@ private:
     TransformTool m_transformTool = TransformTool::Select;
     bool m_showGizmos = true;
     bool m_isPlaying = false;
+    bool m_simPaused = false;
+    SnapSettings m_snapSettings{};
+    Vec3 m_snapAccumPos{};
+    Vec3 m_snapAccumRot{};
+    f32 m_snapAccumScale = 0.0f;
     i32 m_viewportWidth = 1;
     i32 m_viewportHeight = 1;
 
@@ -205,6 +232,7 @@ private:
     VehiclePhysicsSystem m_vehiclePhysics;
     VehicleCamera m_vehicleCamera;
     AnimationSystem m_animationSystem;
+    CharacterController m_characterController;
 
     mutable std::mutex m_telemetryMutex;
     EngineTelemetry m_latestTelemetry{};

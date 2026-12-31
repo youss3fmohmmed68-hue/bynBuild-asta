@@ -86,60 +86,55 @@ fun BottomDockPanel(
         modifier = modifier
             .fillMaxWidth()
             .background(SurfacePanel)
-            .border(BorderStroke(1.dp, BorderSubtle))
     ) {
-        // Unified Dock Tab Bar: Content Browser | Animation Timeline | Skeleton Viewer
+        // UE5 Compact Document Tab Strip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(30.dp)
+                .height(26.dp)
                 .background(SurfaceHeader)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = 5.dp),
+            verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                DockTabChip(
-                    icon = Icons.Outlined.FolderOpen,
-                    label = "Content Browser",
-                    selected = uiState.bottomDockTab == 0,
-                    testTag = "dock_tab_content_browser",
-                    onClick = { viewModel.setBottomDockTab(0) },
-                )
-                DockTabChip(
-                    icon = Icons.Outlined.Animation,
-                    label = "Timeline",
-                    selected = uiState.bottomDockTab == 1,
-                    testTag = "dock_tab_timeline",
-                    onClick = { viewModel.setBottomDockTab(1) },
-                )
-                DockTabChip(
-                    icon = Icons.Outlined.AccessibilityNew,
-                    label = "Skeleton (${uiState.skeletonBones.size})",
-                    selected = uiState.bottomDockTab == 2,
-                    testTag = "dock_tab_skeleton",
-                    onClick = { viewModel.setBottomDockTab(2) },
-                )
+                UeDockTab(Icons.Outlined.FolderOpen, "Content Browser", uiState.bottomDockTab == 0, "dock_tab_content_browser") {
+                    viewModel.setBottomDockTab(0)
+                }
+                UeDockTab(Icons.Outlined.Animation, "Sequencer", uiState.bottomDockTab == 1, "dock_tab_timeline") {
+                    viewModel.setBottomDockTab(1)
+                }
+                UeDockTab(Icons.Outlined.AccessibilityNew, "Skeleton", uiState.bottomDockTab == 2, "dock_tab_skeleton") {
+                    viewModel.setBottomDockTab(2)
+                }
+                UeDockTab(Icons.Outlined.Add, "Materials", uiState.bottomDockTab == 3, "dock_tab_materials") {
+                    viewModel.setBottomDockTab(3)
+                }
+                UeDockTab(Icons.Outlined.PlayArrow, "Blueprints", uiState.bottomDockTab == 4, "dock_tab_blueprints") {
+                    viewModel.setBottomDockTab(4)
+                }
+                val errCount = uiState.outputLogs.count { it.level == "ERR" || it.level == "ERROR" }
+                val logLabel = if (errCount > 0) "Output Log ($errCount)" else "Output Log"
+                UeDockTab(Icons.Outlined.Repeat, logLabel, uiState.bottomDockTab == 5, "dock_tab_output_log") {
+                    viewModel.setBottomDockTab(5)
+                }
+                UeDockTab(Icons.Outlined.Stop, "Console", uiState.bottomDockTab == 6, "dock_tab_console") {
+                    viewModel.setBottomDockTab(6)
+                }
             }
 
-            if (uiState.recentAnimEvents.isNotBlank()) {
+            if (uiState.recentAnimEvents.isNotBlank() && uiState.bottomDockTab == 1) {
                 Text(
-                    text = "Events: ${uiState.recentAnimEvents}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                    text = uiState.recentAnimEvents,
+                    fontSize = 9.5.sp,
                     color = AmberTertiary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            } else {
-                Text(
-                    text = "Anim: ${uiState.telemetry.animatedEntities} active · ${uiState.animClips.size} clips",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                    color = TextMuted,
-                    maxLines = 1,
+                    modifier = Modifier.padding(end = 6.dp, bottom = 4.dp),
                 )
             }
         }
@@ -148,6 +143,10 @@ fun BottomDockPanel(
             when (uiState.bottomDockTab) {
                 1 -> AnimationTimelineDock(uiState = uiState, viewModel = viewModel)
                 2 -> SkeletonViewerDock(uiState = uiState, viewModel = viewModel)
+                3 -> MaterialEditorDock(uiState = uiState, viewModel = viewModel, onImportTexture = onImportFile)
+                4 -> BlueprintEditorDock(uiState = uiState, viewModel = viewModel)
+                5 -> OutputLogDock(uiState = uiState, viewModel = viewModel)
+                6 -> ConsoleDock(uiState = uiState, viewModel = viewModel)
                 else -> ContentBrowserPanel(
                     uiState = uiState,
                     viewModel = viewModel,
@@ -155,6 +154,41 @@ fun BottomDockPanel(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun UeDockTab(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .height(23.dp)
+            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+            .background(if (selected) Color(0xFF242424) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (selected) TextPrimary else TextMuted,
+            modifier = Modifier.size(13.dp),
+        )
+        Text(
+            text = label,
+            fontSize = 10.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) TextPrimary else TextSecondary,
+            maxLines = 1,
+        )
     }
 }
 

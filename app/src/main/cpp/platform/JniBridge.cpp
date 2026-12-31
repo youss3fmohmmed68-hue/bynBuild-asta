@@ -101,7 +101,13 @@ Java_com_example_engine_AstaNativeBridge_nativeOnPinchZoom(JNIEnv*, jobject, jfl
 
 JNIEXPORT jint JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeOnTapSelect(JNIEnv*, jobject, jfloat x, jfloat y) {
-    if (auto engine = AcquireEngine()) return static_cast<jint>(engine->OnTapSelect(x, y));
+    if (auto engine = AcquireEngine()) return static_cast<jint>(engine->OnTapSelect(x, y, false));
+    return 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeOnTapSelectEx(JNIEnv*, jobject, jfloat x, jfloat y, jboolean additive) {
+    if (auto engine = AcquireEngine()) return static_cast<jint>(engine->OnTapSelect(x, y, additive == JNI_TRUE));
     return 0;
 }
 
@@ -171,6 +177,21 @@ Java_com_example_engine_AstaNativeBridge_nativeSetBatchingEnabled(JNIEnv*, jobje
     if (auto engine = AcquireEngine()) engine->SetBatchingEnabled(enabled == JNI_TRUE);
 }
 
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetSnapSettings(
+    JNIEnv*, jobject, jboolean gridSnap, jfloat gridSize, jboolean rotSnap, jfloat rotDeg,
+    jboolean scaleSnap, jfloat scaleStep, jboolean localSpace
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetSnapSettings(
+            gridSnap == JNI_TRUE, gridSize,
+            rotSnap == JNI_TRUE, rotDeg,
+            scaleSnap == JNI_TRUE, scaleStep,
+            localSpace == JNI_TRUE
+        );
+    }
+}
+
 JNIEXPORT jint JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeReleaseUnusedAssets(JNIEnv*, jobject) {
     if (auto engine = AcquireEngine()) return static_cast<jint>(engine->ReleaseUnusedAssets());
@@ -196,6 +217,11 @@ Java_com_example_engine_AstaNativeBridge_nativeRecompileShaders(JNIEnv*, jobject
 JNIEXPORT void JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeSetPlaying(JNIEnv*, jobject, jboolean playing) {
     if (auto engine = AcquireEngine()) engine->SetPlaying(playing == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetSimPaused(JNIEnv*, jobject, jboolean paused) {
+    if (auto engine = AcquireEngine()) engine->SetSimPaused(paused == JNI_TRUE);
 }
 
 // ===================== Entity CRUD =====================
@@ -239,7 +265,29 @@ Java_com_example_engine_AstaNativeBridge_nativeReparentEntity(JNIEnv*, jobject, 
 
 JNIEXPORT void JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeSelectEntity(JNIEnv*, jobject, jint id) {
-    if (auto engine = AcquireEngine()) engine->SelectEntity(static_cast<asta::u32>(id));
+    if (auto engine = AcquireEngine()) engine->SelectEntity(static_cast<asta::u32>(id), false);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSelectEntityEx(JNIEnv*, jobject, jint id, jboolean additive) {
+    if (auto engine = AcquireEngine()) engine->SelectEntity(static_cast<asta::u32>(id), additive == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeToggleSelectEntity(JNIEnv*, jobject, jint id) {
+    if (auto engine = AcquireEngine()) engine->ToggleSelectEntity(static_cast<asta::u32>(id));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeDuplicateSelected(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) return static_cast<jint>(engine->DuplicateSelected());
+    return 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeDeleteSelected(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) return static_cast<jint>(engine->DeleteSelected());
+    return 0;
 }
 
 JNIEXPORT void JNICALL
@@ -287,6 +335,107 @@ Java_com_example_engine_AstaNativeBridge_nativeSetEntityAutoRotate(JNIEnv*, jobj
 JNIEXPORT void JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeSetAmbientLighting(JNIEnv*, jobject, jfloat r, jfloat g, jfloat b, jfloat intensity) {
     if (auto engine = AcquireEngine()) engine->SetAmbientLighting({r, g, b}, intensity);
+}
+
+// ===================== Dynamic Components & Playable Character (UE Overhaul) =====================
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeAddComponent(JNIEnv*, jobject, jint id, jint compType) {
+    if (auto engine = AcquireEngine()) {
+        return engine->AddComponent(static_cast<asta::u32>(id), static_cast<asta::ComponentType>(compType)) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeRemoveComponent(JNIEnv*, jobject, jint id, jint compType) {
+    if (auto engine = AcquireEngine()) {
+        return engine->RemoveComponent(static_cast<asta::u32>(id), static_cast<asta::ComponentType>(compType)) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetEntityCameraComponent(
+    JNIEnv*, jobject, jint id, jboolean enabled, jfloat fovDeg, jboolean activePreview
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetEntityCameraComponent(static_cast<asta::u32>(id), enabled == JNI_TRUE, fovDeg, activePreview == JNI_TRUE);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetEntityAudioComponent(
+    JNIEnv* env, jobject, jint id, jboolean enabled, jstring clipPath, jfloat volume,
+    jboolean loop, jboolean spatial3D, jfloat maxDistance, jboolean playing
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetEntityAudioComponent(
+            static_cast<asta::u32>(id), enabled == JNI_TRUE, JStringToStd(env, clipPath),
+            volume, loop == JNI_TRUE, spatial3D == JNI_TRUE, maxDistance, playing == JNI_TRUE
+        );
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetEntityCharacterComponent(
+    JNIEnv*, jobject, jint id, jboolean enabled, jfloat moveSpeed, jfloat runMult, jfloat jumpVel, jboolean followCam
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetEntityCharacterComponent(
+            static_cast<asta::u32>(id), enabled == JNI_TRUE, moveSpeed, runMult, jumpVel, followCam == JNI_TRUE
+        );
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetEntityMovementComponent(
+    JNIEnv*, jobject, jint id, jboolean enabled, jfloat linearSpeed,
+    jfloat ax, jfloat ay, jfloat az, jfloat patrolAmp,
+    jfloat rx, jfloat ry, jfloat rz
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetEntityMovementComponent(
+            static_cast<asta::u32>(id), enabled == JNI_TRUE, linearSpeed,
+            {ax, ay, az}, patrolAmp, {rx, ry, rz}
+        );
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeCreatePlayableCharacter(JNIEnv* env, jobject, jstring name, jint parentId) {
+    if (auto engine = AcquireEngine()) {
+        return static_cast<jint>(engine->CreatePlayableCharacter(JStringToStd(env, name), static_cast<asta::u32>(parentId)));
+    }
+    return 0;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetCharacterTouchInput(
+    JNIEnv*, jobject, jfloat moveX, jfloat moveY, jboolean sprint, jboolean jump
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetCharacterTouchInput(moveX, moveY, sprint == JNI_TRUE, jump == JNI_TRUE);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetCharacterKeyboardInput(
+    JNIEnv*, jobject, jboolean forward, jboolean backward, jboolean left, jboolean right, jboolean sprint, jboolean jump
+) {
+    if (auto engine = AcquireEngine()) {
+        engine->SetCharacterKeyboardInput(
+            forward == JNI_TRUE, backward == JNI_TRUE, left == JNI_TRUE, right == JNI_TRUE,
+            sprint == JNI_TRUE, jump == JNI_TRUE
+        );
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeRunCharacterSelfTests(JNIEnv* env, jobject) {
+    if (auto engine = AcquireEngine()) {
+        return env->NewStringUTF(engine->RunCharacterSelfTests().c_str());
+    }
+    return env->NewStringUTF("Engine not initialized.");
 }
 
 // ===================== Physics & World Systems (ASTA 0.4) =====================
@@ -717,9 +866,10 @@ Java_com_example_engine_AstaNativeBridge_nativeClearScene(JNIEnv*, jobject) {
 // [47]=vehicleRpm, [48]=vehicleSteerDeg, [49]=vehicleGroundedWheels, [50]=vehicleCameraMode, [51]=vehicleStepMs
 // ASTA 0.6: [52]=animatedEntities, [53]=skinnedMeshes, [54]=animClipCount, [55]=animSkeletonCount,
 // [56]=activeAnimBones, [57]=animPlayheadSec, [58]=animDurationSec, [59]=animStateId, [60]=animBlendWeight, [61]=animStepMs
+// UE Overhaul: [62]=simPaused, [63]=multiSelectCount, [64]=activeCharSpeed, [65]=activeCharGrounded, [66]=cameraComponentCount, [67]=audioComponentCount
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeGetTelemetry(JNIEnv* env, jobject) {
-    constexpr jsize kFields = 62;
+    constexpr jsize kFields = 68;
     jfloat buf[kFields]{};
 
     if (auto engine = AcquireEngine()) {
@@ -786,6 +936,12 @@ Java_com_example_engine_AstaNativeBridge_nativeGetTelemetry(JNIEnv* env, jobject
         buf[59] = static_cast<jfloat>(t.stats.animStateId);
         buf[60] = t.stats.animBlendWeight;
         buf[61] = t.stats.animStepMs;
+        buf[62] = t.stats.simPaused ? 1.0f : 0.0f;
+        buf[63] = static_cast<jfloat>(t.stats.multiSelectCount);
+        buf[64] = t.stats.activeCharSpeed;
+        buf[65] = t.stats.activeCharGrounded ? 1.0f : 0.0f;
+        buf[66] = static_cast<jfloat>(t.stats.cameraComponentCount);
+        buf[67] = static_cast<jfloat>(t.stats.audioComponentCount);
     }
 
     jfloatArray arr = env->NewFloatArray(kFields);

@@ -70,6 +70,71 @@ enum class AnimStateUi(val nativeValue: Int, val label: String) {
     }
 }
 
+enum class ComponentTypeUi(val nativeValue: Int, val label: String, val badge: String) {
+    STATIC_MESH(0, "Static Mesh", "Mesh"),
+    CAMERA(1, "Camera", "Cam"),
+    LIGHT(2, "Light", "Light"),
+    AUDIO(3, "Audio", "Audio"),
+    COLLISION(4, "Collision", "Col"),
+    PHYSICS(5, "Physics", "Phys"),
+    CHARACTER(6, "Character", "Char"),
+    MOVEMENT(7, "Movement", "Move");
+
+    companion object {
+        fun fromNative(value: Int): ComponentTypeUi =
+            entries.firstOrNull { it.nativeValue == value } ?: STATIC_MESH
+    }
+}
+
+enum class LightKindUi(val nativeValue: Int, val label: String) {
+    DIRECTIONAL(0, "Directional"),
+    POINT(1, "Point"),
+    SPOT(2, "Spot");
+
+    companion object {
+        fun fromNative(value: Int): LightKindUi =
+            entries.firstOrNull { it.nativeValue == value } ?: POINT
+    }
+}
+
+enum class EditorWindowId(val title: String, val defaultDock: DockSlot) {
+    VIEWPORT("Viewport", DockSlot.CENTER),
+    WORLD_OUTLINER("World Outliner", DockSlot.RIGHT_TOP),
+    DETAILS("Details", DockSlot.RIGHT_BOTTOM),
+    CONTENT_BROWSER("Content Browser", DockSlot.BOTTOM),
+    MATERIAL_EDITOR("Material Editor", DockSlot.BOTTOM),
+    BLUEPRINT_EDITOR("Blueprint Editor", DockSlot.BOTTOM),
+    ANIMATION_EDITOR("Animation", DockSlot.BOTTOM),
+    SKELETON_EDITOR("Skeleton", DockSlot.BOTTOM),
+    OUTPUT_LOG("Output Log", DockSlot.BOTTOM),
+    CONSOLE("Console", DockSlot.BOTTOM),
+}
+
+enum class DockSlot {
+    CENTER,
+    RIGHT_TOP,
+    RIGHT_BOTTOM,
+    BOTTOM,
+    FLOAT,
+}
+
+data class WindowConfigUi(
+    val windowId: EditorWindowId,
+    val isOpen: Boolean = true,
+    val dockSlot: DockSlot = windowId.defaultDock,
+    val order: Int = windowId.ordinal,
+)
+
+data class SnapSettingsUi(
+    val gridSnapEnabled: Boolean = false,
+    val gridSnapSize: Float = 0.5f,
+    val rotSnapEnabled: Boolean = false,
+    val rotSnapDeg: Float = 15f,
+    val scaleSnapEnabled: Boolean = false,
+    val scaleSnapStep: Float = 0.25f,
+    val localSpace: Boolean = false,
+)
+
 enum class EntityType(val nativeValue: Int, val label: String) {
     GROUP(0, "Folder"),
     CUBE(1, "Cube"),
@@ -196,7 +261,44 @@ data class SceneEntityUi(
     val animUseStateMachine: Boolean = false,
     val animStateSpeedParam: Float = 0f,
     val animBindToVehicle: Boolean = false,
-)
+    // UE Editor Overhaul Dynamic Components & Character Controller
+    val hasStaticMeshComponent: Boolean = type.isMesh,
+    val hasLightComponent: Boolean = type.isLight,
+    val lightKind: LightKindUi = when (type) {
+        EntityType.DIRECTIONAL_LIGHT -> LightKindUi.DIRECTIONAL
+        EntityType.SPOT_LIGHT -> LightKindUi.SPOT
+        else -> LightKindUi.POINT
+    },
+    val cameraEnabled: Boolean = false,
+    val cameraFovDeg: Float = 60f,
+    val cameraActivePreview: Boolean = false,
+    val audioEnabled: Boolean = false,
+    val audioClipPath: String = "Content/Audio/Ambient_Wind.wav",
+    val audioVolume: Float = 1f,
+    val audioLoop: Boolean = true,
+    val audioSpatial3D: Boolean = true,
+    val audioMaxDistance: Float = 18f,
+    val audioPlaying: Boolean = false,
+    val characterEnabled: Boolean = false,
+    val characterMoveSpeed: Float = 4.4f,
+    val characterRunMult: Float = 1.65f,
+    val characterJumpVel: Float = 5.8f,
+    val characterFollowCam: Boolean = true,
+    val movementEnabled: Boolean = false,
+    val movementLinearSpeed: Float = 2.0f,
+    val movementRotateY: Float = 25f,
+) {
+    fun attachedComponents(): List<ComponentTypeUi> = buildList {
+        if (hasStaticMeshComponent) add(ComponentTypeUi.STATIC_MESH)
+        if (cameraEnabled) add(ComponentTypeUi.CAMERA)
+        if (hasLightComponent) add(ComponentTypeUi.LIGHT)
+        if (audioEnabled) add(ComponentTypeUi.AUDIO)
+        if (collisionEnabled && (physicsEnabled || type.isMesh || characterEnabled)) add(ComponentTypeUi.COLLISION)
+        if (physicsEnabled) add(ComponentTypeUi.PHYSICS)
+        if (characterEnabled) add(ComponentTypeUi.CHARACTER)
+        if (movementEnabled) add(ComponentTypeUi.MOVEMENT)
+    }
+}
 
 data class MaterialUi(
     val id: Int,
@@ -272,6 +374,13 @@ data class EngineTelemetrySnapshot(
     val animStateId: AnimStateUi = AnimStateUi.IDLE,
     val animBlendWeight: Float = 0f,
     val animStepMs: Float = 0f,
+    // UE Overhaul Telemetry
+    val simPaused: Boolean = false,
+    val multiSelectCount: Int = 0,
+    val activeCharSpeed: Float = 0f,
+    val activeCharGrounded: Boolean = false,
+    val cameraComponentCount: Int = 0,
+    val audioComponentCount: Int = 0,
 )
 
 data class PerformanceStatsUi(
@@ -311,10 +420,19 @@ data class AssetEntry(
     val sizeBytes: Long,
 )
 
+data class OutputLogEntryUi(
+    val id: Long,
+    val timestamp: String,
+    val level: String, // INFO, WARN, ERR, CMD
+    val source: String,
+    val message: String,
+)
+
 data class SceneUndoSnapshot(
     val entities: List<SceneEntityUi>,
     val materials: List<MaterialUi>,
     val selectedEntityId: Int,
+    val multiSelectIds: Set<Int> = emptySet(),
     val customClips: List<CustomAnimClipData> = emptyList(),
     val entityCustomClipNames: Map<Int, String> = emptyMap(),
 )
@@ -335,16 +453,28 @@ enum class EditorDialogType {
     HELP,
 }
 
+enum class GameResolutionProfile(val label: String, val width: Int, val height: Int, val aspectDesc: String) {
+    PC_1080P("PC Desktop (1920x1080)", 1920, 1080, "16:9"),
+    PC_4K("PC High-End (3840x2160)", 3840, 2160, "16:9"),
+    TABLET_LANDSCAPE("Tablet Landscape (1280x800)", 1280, 800, "16:10"),
+    MOBILE_PORTRAIT("Mobile Portrait (1080x2340)", 1080, 2340, "19.5:9"),
+    RETRO_4_3("Retro Display (1024x768)", 1024, 768, "4:3"),
+    CUSTOM_HD("Custom HD (1280x720)", 1280, 720, "16:9");
+}
+
 data class EditorUiState(
     val telemetry: EngineTelemetrySnapshot = EngineTelemetrySnapshot(),
     val entities: List<SceneEntityUi> = emptyList(),
     val materials: List<MaterialUi> = emptyList(),
     val selectedEntityId: Int = 0,
+    val multiSelectIds: Set<Int> = emptySet(),
+    val multiSelectMode: Boolean = false,
     val outlinerSearch: String = "",
     val projectionMode: ProjectionMode = ProjectionMode.PERSPECTIVE,
     val transformTool: TransformTool = TransformTool.SELECT,
     val renderMode: RenderMode = RenderMode.LIT,
     val shadowQuality: ShadowQuality = ShadowQuality.MEDIUM,
+    val snapSettings: SnapSettingsUi = SnapSettingsUi(),
     val ambientColor: Vec3Data = Vec3Data(0.58f, 0.68f, 0.84f),
     val ambientIntensity: Float = 0.28f,
     val showGrid: Boolean = true,
@@ -365,22 +495,34 @@ data class EditorUiState(
     val lastRaycastInfo: String = "",
     val isViewportMaximized: Boolean = false,
     val isPlaying: Boolean = false,
+    val simPaused: Boolean = false,
     val currentSceneName: String = "ShowcaseScene",
     val rightPanelWidthDp: Float = 300f,
     val bottomPanelHeightDp: Float = 178f,
     val outlinerWeight: Float = 0.42f,
     val detailsTab: Int = 0, // 0=Object, 1=Material, 2=Lighting
-    val bottomDockTab: Int = 0, // 0=Content Browser, 1=Animation Timeline, 2=Skeleton Viewer
-    val currentFolder: String = "Assets",
+    val bottomDockTab: Int = 0, // 0=Content Browser, 1=Animation, 2=Skeleton, 3=Material Editor, 4=Blueprint Editor, 5=Output Log, 6=Console
+    val currentFolder: String = "Content",
     val assetFolders: List<String> = emptyList(),
     val assetEntries: List<AssetEntry> = emptyList(),
+    val assetSearchQuery: String = "",
+    val assetTypeFilter: String = "All",
     val selectedAssetPath: String? = null,
+    val selectedAssetMeta: AssetRecordUi? = null,
+    val assetRegistryRecords: List<AssetRecordUi> = emptyList(),
+    val draggingAssetPath: String? = null,
     val uploadedTextures: Map<Int, String> = emptyMap(),
     val animClips: List<AnimClipUi> = emptyList(),
     val skeletonBones: List<BoneUi> = emptyList(),
     val entityKeyframes: List<KeyframeUi> = emptyList(),
     val recentAnimEvents: String = "",
     val selectedInterpMode: AnimInterpModeUi = AnimInterpModeUi.LINEAR,
+    val blueprintAssets: List<BlueprintAssetUi> = emptyList(),
+    val selectedBlueprintId: String = "",
+    val outputLogs: List<OutputLogEntryUi> = emptyList(),
+    val consoleHistory: List<String> = emptyList(),
+    val windowConfigs: List<WindowConfigUi> = EditorWindowId.entries.map { WindowConfigUi(it) },
+    val floatingWindowId: EditorWindowId? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val statusMessage: String = "ASTA ENGINE 0.6 Ready",
@@ -390,6 +532,23 @@ data class EditorUiState(
     val perfStats: PerformanceStatsUi = PerformanceStatsUi(),
     val stressState: StressValidationState = StressValidationState(),
     val gles3Supported: Boolean = true,
+    val isInLauncher: Boolean = true,
+    val launcherTab: LauncherTab = LauncherTab.LIBRARY,
+    val projects: List<ProjectItem> = emptyList(),
+    val newsItems: List<NewsItemUi> = emptyList(),
+    val marketplaceItems: List<MarketplaceItemUi> = emptyList(),
+    val downloadsList: List<DownloadItemUi> = emptyList(),
+    val launcherSettings: LauncherSettingsUi = LauncherSettingsUi(),
+    val showNewProjectDialog: Boolean = false,
+    val showImportProjectDialog: Boolean = false,
+    val deletingProject: ProjectItem? = null,
+    val gameResolution: GameResolutionProfile = GameResolutionProfile.PC_1080P,
+    val showGameResolutionMenu: Boolean = false,
+    val isGamePreviewMode: Boolean = false,
+    val showOutlinerPanel: Boolean = true,
+    val showDetailsPanel: Boolean = true,
+    val showPlaceActorsPanel: Boolean = false,
+    val placeActorsCategory: String = "Basic",
 ) {
     val selectedEntity: SceneEntityUi?
         get() = entities.firstOrNull { it.id == selectedEntityId }
@@ -399,4 +558,7 @@ data class EditorUiState(
             val matId = selectedEntity?.materialId ?: return materials.firstOrNull()
             return materials.firstOrNull { it.id == matId } ?: materials.firstOrNull()
         }
+
+    fun isWindowOpen(id: EditorWindowId): Boolean =
+        windowConfigs.firstOrNull { it.windowId == id }?.isOpen ?: true
 }

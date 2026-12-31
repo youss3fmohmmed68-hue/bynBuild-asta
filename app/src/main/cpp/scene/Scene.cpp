@@ -693,6 +693,7 @@ void Scene::Clear() {
     m_playSnapshot.clear();
     m_spatialGrid.ClearWithLargeReset(3.0f);
     m_selectedEntityId = 0;
+    m_selectedIds.clear();
     m_nextEntityId = 1;
     m_lastDirtyUpdates = 0;
     m_hierarchyDirty = true;
@@ -783,6 +784,7 @@ u32 Scene::CreateEntity(const std::string& name, EntityType type, u32 parentId) 
         e.physics.collisionLayer = CollisionLayers::DynamicBody;
     }
 
+    e.SyncDefaultComponentFlags();
     e.transformDirty = true;
     m_entities.push_back(std::move(e));
     const size_t newIdx = m_entities.size() - 1;
@@ -866,6 +868,37 @@ u32 Scene::CreateSkinnedCharacterActor(const std::string& name, u32 parentId) {
     return charId;
 }
 
+u32 Scene::CreatePlayableCharacterActor(const std::string& name, u32 parentId) {
+    const u32 charId = CreateSkinnedCharacterActor(
+        name.empty() ? "Playable_Character" : name,
+        parentId
+    );
+    if (Entity* ch = FindEntity(charId)) {
+        ch->character.enabled = true;
+        ch->character.moveSpeed = 4.4f;
+        ch->character.runMultiplier = 1.65f;
+        ch->character.jumpVelocity = 5.8f;
+        ch->character.capsuleRadius = 0.38f;
+        ch->character.capsuleHeight = 1.78f;
+        ch->character.gravityScale = 1.0f;
+        ch->character.followCameraEnabled = true;
+
+        ch->physics.enabled = false; // CharacterController manages ground raycast & capsule height cleanly
+        ch->physics.collisionEnabled = true;
+        ch->physics.shape = CollisionShape::Box;
+
+        ch->anim.enabled = true;
+        ch->anim.skeletonId = 1;
+        ch->anim.clipId = 1;
+        ch->anim.useStateMachine = true;
+        ch->anim.playing = true;
+        ch->anim.loop = true;
+    }
+    MarkTransformDirty(charId);
+    UpdateWorldTransforms();
+    return charId;
+}
+
 bool Scene::DeleteEntity(u32 id) {
     if (!FindEntity(id)) return false;
 
@@ -892,10 +925,21 @@ bool Scene::DeleteEntity(u32 id) {
     );
     RebuildIndexMap();
     m_hierarchyDirty = true;
+    m_spatialDirty = true;
+
+    m_selectedIds.erase(
+        std::remove_if(m_selectedIds.begin(), m_selectedIds.end(), [&](u32 sel) {
+            return std::find(toRemove.begin(), toRemove.end(), sel) != toRemove.end();
+        }),
+        m_selectedIds.end()
+    );
 
     if (std::find(toRemove.begin(), toRemove.end(), m_selectedEntityId) != toRemove.end()) {
-        m_selectedEntityId = m_entities.empty() ? 0 : m_entities.front().id;
+        m_selectedEntityId = m_selectedIds.empty()
+            ? (m_entities.empty() ? 0 : m_entities.front().id)
+            : m_selectedIds.back();
     }
+    SanitizeSelection();
     return true;
 }
 
@@ -914,8 +958,55 @@ u32 Scene::DuplicateEntity(u32 id) {
     const size_t newIdx = m_entities.size() - 1;
     m_idToIndex[m_entities[newIdx].id] = newIdx;
     m_hierarchyDirty = true;
-    m_selectedEntityId = m_entities[newIdx].id;
+    m_spatialDirty = true;
+    SetSelectedEntityId(m_entities[newIdx].id, false);
     return m_selectedEntityId;
+}
+
+u32 Scene::DeleteSelectedEntities() {
+    std::vector<u32> ids = m_selectedIds;
+    if (ids.empty() && m_selectedEntityId != 0) {
+        ids.push_back(m_selectedEntityId);
+    }
+    u32 deleted = 0;
+    for (u32 id : ids) {
+        if (FindEntity(id) && DeleteEntity(id)) {
+            ++deleted;
+        }
+    }
+    return deleted;
+}
+
+u32 Scene::DuplicateSelectedEntities() {
+    std::vector<u32> ids = m_selectedIds;
+    if (ids.empty() && m_selectedEntityId != 0) {
+        ids.push_back(m_selectedEntityId);
+    }
+    if (ids.empty()) return 0;
+
+    std::vector<u32> created;
+    created.reserve(ids.size());
+    for (u32 id : ids) {
+        const Entity* src = FindEntity(id);
+        if (!src) continue;
+        Entity copy = *src;
+        copy.id = m_nextEntityId++;
+        copy.name = src->name + "_Copy";
+        if (copy.type != EntityType::Group) {
+            copy.transform.position.x += 1.2f;
+        }
+        copy.transformDirty = true;
+        m_entities.push_back(std::move(copy));
+        const size_t newIdx = m_entities.size() - 1;
+        m_idToIndex[m_entities[newIdx].id] = newIdx;
+        created.push_back(m_entities[newIdx].id);
+    }
+    if (created.empty()) return 0;
+    m_hierarchyDirty = true;
+    m_spatialDirty = true;
+    m_selectedIds = created;
+    m_selectedEntityId = created.back();
+    return created.back();
 }
 
 bool Scene::ReparentEntity(u32 id, u32 newParentId) {
@@ -936,6 +1027,93 @@ bool Scene::ReparentEntity(u32 id, u32 newParentId) {
     return true;
 }
 
+bool Scene::AddComponent(u32 id, ComponentType comp) {
+    Entity* e = FindEntity(id);
+    if (!e) return false;
+    switch (comp) {
+        case ComponentType::StaticMesh:
+            e->hasStaticMeshComponent = true;
+            if (e->type == EntityType::Group || e->type == EntityType::PointLight ||
+                e->type == EntityType::SpotLight || e->type == EntityType::DirectionalLight) {
+                e->materialId = std::max(1u, e->materialId);
+            }
+            break;
+        case ComponentType::Camera:
+            e->camera.enabled = true;
+            break;
+        case ComponentType::Light:
+            e->hasLightComponent = true;
+            if (e->type != EntityType::DirectionalLight && e->type != EntityType::SpotLight) {
+                e->lightKind = LightKind::Point;
+            }
+            if (e->light.intensity < 0.1f) e->light.intensity = 4.0f;
+            break;
+        case ComponentType::Audio:
+            e->audio.enabled = true;
+            break;
+        case ComponentType::Collision:
+            e->physics.collisionEnabled = true;
+            break;
+        case ComponentType::Physics:
+            e->physics.enabled = true;
+            e->physics.collisionEnabled = true;
+            e->physics.mass = std::max(1.0f, e->physics.mass);
+            break;
+        case ComponentType::Character:
+            e->character.enabled = true;
+            e->anim.enabled = true;
+            e->anim.skeletonId = 1;
+            e->anim.useStateMachine = true;
+            e->anim.playing = true;
+            e->anim.loop = true;
+            break;
+        case ComponentType::Movement:
+            e->movement.enabled = true;
+            break;
+    }
+    MarkTransformDirty(id);
+    return true;
+}
+
+bool Scene::RemoveComponent(u32 id, ComponentType comp) {
+    Entity* e = FindEntity(id);
+    if (!e) return false;
+    switch (comp) {
+        case ComponentType::StaticMesh:
+            e->hasStaticMeshComponent = false;
+            break;
+        case ComponentType::Camera:
+            e->camera.enabled = false;
+            e->camera.activePreview = false;
+            break;
+        case ComponentType::Light:
+            e->hasLightComponent = false;
+            break;
+        case ComponentType::Audio:
+            e->audio.enabled = false;
+            e->audio.playing = false;
+            break;
+        case ComponentType::Collision:
+            e->physics.collisionEnabled = false;
+            break;
+        case ComponentType::Physics:
+            e->physics.enabled = false;
+            e->physics.ResetDynamics();
+            break;
+        case ComponentType::Character:
+            e->character.enabled = false;
+            e->character.currentSpeed = 0.0f;
+            e->character.verticalVelocity = 0.0f;
+            break;
+        case ComponentType::Movement:
+            e->movement.enabled = false;
+            e->movement.elapsedSec = 0.0f;
+            break;
+    }
+    MarkTransformDirty(id);
+    return true;
+}
+
 Entity* Scene::FindEntity(u32 id) {
     const auto it = m_idToIndex.find(id);
     if (it == m_idToIndex.end() || it->second >= m_entities.size()) {
@@ -950,6 +1128,70 @@ const Entity* Scene::FindEntity(u32 id) const {
         return nullptr;
     }
     return &m_entities[it->second];
+}
+
+void Scene::SetSelectedEntityId(u32 id, bool additive) {
+    if (id == 0) {
+        if (!additive) {
+            ClearSelection();
+        }
+        return;
+    }
+    if (!additive) {
+        m_selectedIds.clear();
+        m_selectedIds.push_back(id);
+        m_selectedEntityId = id;
+    } else {
+        if (std::find(m_selectedIds.begin(), m_selectedIds.end(), id) == m_selectedIds.end()) {
+            m_selectedIds.push_back(id);
+        }
+        m_selectedEntityId = id;
+    }
+}
+
+void Scene::ToggleSelectEntity(u32 id) {
+    if (id == 0) return;
+    const auto it = std::find(m_selectedIds.begin(), m_selectedIds.end(), id);
+    if (it != m_selectedIds.end()) {
+        m_selectedIds.erase(it);
+        if (m_selectedEntityId == id) {
+            m_selectedEntityId = m_selectedIds.empty() ? 0 : m_selectedIds.back();
+        }
+    } else {
+        if (m_selectedEntityId != 0 &&
+            std::find(m_selectedIds.begin(), m_selectedIds.end(), m_selectedEntityId) == m_selectedIds.end()) {
+            m_selectedIds.push_back(m_selectedEntityId);
+        }
+        m_selectedIds.push_back(id);
+        m_selectedEntityId = id;
+    }
+}
+
+void Scene::ClearSelection() {
+    m_selectedEntityId = 0;
+    m_selectedIds.clear();
+}
+
+bool Scene::IsSelected(u32 id) const {
+    if (id == 0) return false;
+    if (id == m_selectedEntityId) return true;
+    return std::find(m_selectedIds.begin(), m_selectedIds.end(), id) != m_selectedIds.end();
+}
+
+void Scene::SanitizeSelection() {
+    m_selectedIds.erase(
+        std::remove_if(m_selectedIds.begin(), m_selectedIds.end(), [&](u32 id) {
+            return FindEntity(id) == nullptr;
+        }),
+        m_selectedIds.end()
+    );
+    if (m_selectedEntityId != 0 && !FindEntity(m_selectedEntityId)) {
+        m_selectedEntityId = m_selectedIds.empty() ? 0 : m_selectedIds.back();
+    }
+    if (m_selectedEntityId != 0 &&
+        std::find(m_selectedIds.begin(), m_selectedIds.end(), m_selectedEntityId) == m_selectedIds.end()) {
+        m_selectedIds.push_back(m_selectedEntityId);
+    }
 }
 
 Entity* Scene::GetSelectedEntity() {
@@ -1196,12 +1438,17 @@ void Scene::RestorePlaySnapshot() {
         m_playSnapshot.clear();
         RebuildIndexMap();
         MarkAllTransformsDirty();
+        SanitizeSelection();
     }
 }
 
 void Scene::ReplaceEntities(const std::vector<Entity>& entities, u32 selectedId, u32 nextId) {
     m_entities = entities;
     m_selectedEntityId = selectedId;
+    m_selectedIds.clear();
+    if (selectedId != 0) {
+        m_selectedIds.push_back(selectedId);
+    }
     m_nextEntityId = std::max(1u, nextId);
     for (auto& e : m_entities) {
         e.transformDirty = true;
@@ -1210,6 +1457,7 @@ void Scene::ReplaceEntities(const std::vector<Entity>& entities, u32 selectedId,
         }
     }
     RebuildIndexMap();
+    SanitizeSelection();
     m_hierarchyDirty = true;
     m_spatialDirty = true;
 }

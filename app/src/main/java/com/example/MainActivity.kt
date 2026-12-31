@@ -18,11 +18,16 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.engine.AstaGLTextureView
 import com.example.engine.AstaNativeBridge
 import com.example.engine.ContentBrowserRepository
 import com.example.ui.EditorViewModel
 import com.example.ui.editor.AstaEditorScreen
+import com.example.ui.launcher.AstaLauncherScreen
+import androidx.activity.compose.BackHandler
 import com.example.ui.theme.AstaEngineTheme
 import kotlinx.coroutines.delay
 
@@ -41,6 +46,10 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
 
         contentRepo = ContentBrowserRepository(applicationContext)
         supportsGles3 = detectOpenGlEs3Support()
@@ -87,14 +96,27 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                AstaEditorScreen(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    glViewportView = glViewportView,
-                    onImportFile = {
-                        fileImporter.launch(arrayOf("*/*"))
-                    },
-                )
+                if (uiState.isInLauncher) {
+                    AstaLauncherScreen(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        onImportClicked = {
+                            fileImporter.launch(arrayOf("*/*"))
+                        }
+                    )
+                } else {
+                    BackHandler {
+                        viewModel.returnToLauncher()
+                    }
+                    AstaEditorScreen(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        glViewportView = glViewportView,
+                        onImportFile = {
+                            fileImporter.launch(arrayOf("*/*"))
+                        },
+                    )
+                }
             }
         }
     }
@@ -108,6 +130,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
         glViewportView?.onResume()
     }
 

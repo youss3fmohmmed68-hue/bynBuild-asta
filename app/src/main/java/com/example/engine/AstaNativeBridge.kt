@@ -1,7 +1,7 @@
 package com.example.engine
 
 /**
- * Kotlin JNI bridge for the native C++ ASTA ENGINE Phase 2 shared library (`libasta_engine.so`).
+ * Kotlin JNI bridge for the native C++ ASTA ENGINE shared library (`libasta_engine.so`).
  */
 object AstaNativeBridge {
 
@@ -33,6 +33,7 @@ object AstaNativeBridge {
     external fun nativeOnTwoFingerPan(deltaX: Float, deltaY: Float)
     external fun nativeOnPinchZoom(scaleFactor: Float)
     external fun nativeOnTapSelect(screenX: Float, screenY: Float): Int
+    external fun nativeOnTapSelectEx(screenX: Float, screenY: Float, additive: Boolean): Int
 
     external fun nativeSetProjectionMode(mode: Int)
     external fun nativeSetTransformTool(tool: Int)
@@ -43,18 +44,32 @@ object AstaNativeBridge {
     external fun nativeSetGizmosVisible(visible: Boolean)
     external fun nativeSetFrustumCullingEnabled(enabled: Boolean)
     external fun nativeSetBatchingEnabled(enabled: Boolean)
+    external fun nativeSetSnapSettings(
+        gridSnap: Boolean,
+        gridSize: Float,
+        rotSnap: Boolean,
+        rotDeg: Float,
+        scaleSnap: Boolean,
+        scaleStep: Float,
+        localSpace: Boolean,
+    )
     external fun nativeReleaseUnusedAssets(): Int
     external fun nativeFocusSelected()
     external fun nativeResetCamera()
     external fun nativeRecompileShaders(): Boolean
     external fun nativeSetPlaying(playing: Boolean)
+    external fun nativeSetSimPaused(paused: Boolean)
 
     external fun nativeCreateEntity(name: String, type: Int, parentId: Int): Int
     external fun nativeDeleteEntity(id: Int): Boolean
     external fun nativeDuplicateEntity(id: Int): Int
+    external fun nativeDuplicateSelected(): Int
+    external fun nativeDeleteSelected(): Int
     external fun nativeRenameEntity(id: Int, name: String): Boolean
     external fun nativeReparentEntity(id: Int, parentId: Int): Boolean
     external fun nativeSelectEntity(id: Int)
+    external fun nativeSelectEntityEx(id: Int, additive: Boolean)
+    external fun nativeToggleSelectEntity(id: Int)
     external fun nativeSetEntityVisible(id: Int, visible: Boolean)
     external fun nativeSetEntityTransform(
         id: Int,
@@ -70,6 +85,29 @@ object AstaNativeBridge {
     )
     external fun nativeSetEntityAutoRotate(id: Int, autoRotate: Boolean)
     external fun nativeSetAmbientLighting(r: Float, g: Float, b: Float, intensity: Float)
+
+    // Dynamic Component System & Playable Character (UE Overhaul)
+    external fun nativeAddComponent(id: Int, compType: Int): Boolean
+    external fun nativeRemoveComponent(id: Int, compType: Int): Boolean
+    external fun nativeSetEntityCameraComponent(id: Int, enabled: Boolean, fovDeg: Float, activePreview: Boolean)
+    external fun nativeSetEntityAudioComponent(
+        id: Int, enabled: Boolean, clipPath: String, volume: Float,
+        loop: Boolean, spatial3D: Boolean, maxDistance: Float, playing: Boolean,
+    )
+    external fun nativeSetEntityCharacterComponent(
+        id: Int, enabled: Boolean, moveSpeed: Float, runMult: Float, jumpVel: Float, followCam: Boolean,
+    )
+    external fun nativeSetEntityMovementComponent(
+        id: Int, enabled: Boolean, linearSpeed: Float,
+        ax: Float, ay: Float, az: Float, patrolAmp: Float,
+        rx: Float, ry: Float, rz: Float,
+    )
+    external fun nativeCreatePlayableCharacter(name: String, parentId: Int): Int
+    external fun nativeSetCharacterTouchInput(moveX: Float, moveY: Float, sprint: Boolean, jump: Boolean)
+    external fun nativeSetCharacterKeyboardInput(
+        forward: Boolean, backward: Boolean, left: Boolean, right: Boolean, sprint: Boolean, jump: Boolean,
+    )
+    external fun nativeRunCharacterSelfTests(): String
 
     // ASTA 0.4 Physics & World Systems
     external fun nativeSetEntityPhysics(
@@ -234,6 +272,12 @@ object AstaNativeBridge {
             animStateId = if (raw.size >= 62) AnimStateUi.fromNative(raw[59].toInt()) else AnimStateUi.IDLE,
             animBlendWeight = if (raw.size >= 62) raw[60] else 0f,
             animStepMs = if (raw.size >= 62) raw[61] else 0f,
+            simPaused = if (raw.size >= 68) raw[62] > 0.5f else false,
+            multiSelectCount = if (raw.size >= 68) raw[63].toInt() else 0,
+            activeCharSpeed = if (raw.size >= 68) raw[64] else 0f,
+            activeCharGrounded = if (raw.size >= 68) raw[65] > 0.5f else false,
+            cameraComponentCount = if (raw.size >= 68) raw[66].toInt() else 0,
+            audioComponentCount = if (raw.size >= 68) raw[67].toInt() else 0,
         )
     }
 
@@ -243,14 +287,16 @@ object AstaNativeBridge {
             val p = line.split('|')
             if (p.size < 26) return@mapNotNull null
             runCatching {
+                val type = EntityType.fromNative(p[3].toInt())
                 val hasPhysics = p.size >= 35
                 val hasVehicle = p.size >= 46
                 val hasAnim = p.size >= 58
+                val hasComponents = p.size >= 78
                 SceneEntityUi(
                     id = p[0].toInt(),
                     parentId = p[1].toInt(),
                     name = p[2],
-                    type = EntityType.fromNative(p[3].toInt()),
+                    type = type,
                     visible = p[4] == "1",
                     castShadows = p[5] == "1",
                     receiveShadows = p[6] == "1",
@@ -297,6 +343,30 @@ object AstaNativeBridge {
                     animUseStateMachine = if (hasAnim) p[55] == "1" else false,
                     animStateSpeedParam = if (hasAnim) p[56].toFloat() else 0f,
                     animBindToVehicle = if (hasAnim) p[57] == "1" else false,
+                    hasStaticMeshComponent = if (hasComponents) p[58] == "1" else type.isMesh,
+                    hasLightComponent = if (hasComponents) p[59] == "1" else type.isLight,
+                    lightKind = if (hasComponents) LightKindUi.fromNative(p[60].toInt()) else when (type) {
+                        EntityType.DIRECTIONAL_LIGHT -> LightKindUi.DIRECTIONAL
+                        EntityType.SPOT_LIGHT -> LightKindUi.SPOT
+                        else -> LightKindUi.POINT
+                    },
+                    cameraEnabled = if (hasComponents) p[61] == "1" else false,
+                    cameraFovDeg = if (hasComponents) p[62].toFloat() else 60f,
+                    cameraActivePreview = if (hasComponents) p[63] == "1" else false,
+                    audioEnabled = if (hasComponents) p[64] == "1" else false,
+                    audioVolume = if (hasComponents) p[65].toFloat() else 1f,
+                    audioLoop = if (hasComponents) p[66] == "1" else true,
+                    audioSpatial3D = if (hasComponents) p[67] == "1" else true,
+                    audioMaxDistance = if (hasComponents) p[68].toFloat() else 18f,
+                    audioPlaying = if (hasComponents) p[69] == "1" else false,
+                    characterEnabled = if (hasComponents) p[70] == "1" else false,
+                    characterMoveSpeed = if (hasComponents) p[71].toFloat() else 4.4f,
+                    characterRunMult = if (hasComponents) p[72].toFloat() else 1.65f,
+                    characterJumpVel = if (hasComponents) p[73].toFloat() else 5.8f,
+                    characterFollowCam = if (hasComponents) p[74] == "1" else true,
+                    movementEnabled = if (hasComponents) p[75] == "1" else false,
+                    movementLinearSpeed = if (hasComponents) p[76].toFloat() else 2f,
+                    movementRotateY = if (hasComponents) p[77].toFloat() else 25f,
                 )
             }.getOrNull()
         }.toList()
