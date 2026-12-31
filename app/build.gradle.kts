@@ -83,18 +83,18 @@ android {
   testOptions {
     unitTests {
       isIncludeAndroidResources = true
-      // Robolectric downloads android-all from Maven Central at test runtime.
-      // Use the canonical Central endpoint to avoid repo1 redirect/connection failures in CI.
-      all {
-        systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
-        systemProperty("robolectric.dependency.repo.id", "central")
-      }
     }
   }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
   }
+}
+
+// Configure Robolectric's runtime artifact download on every unit-test task.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+  systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+  systemProperty("robolectric.dependency.repo.id", "central")
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
