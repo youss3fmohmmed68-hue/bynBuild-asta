@@ -147,13 +147,13 @@ fun EditorDialogHost(
                 "• Actor: Empty, Camera, Lights, Character, Vehicle, Primitives\n\n" +
                 "Console Commands\n" +
                 "• help · stat fps · stat unit · list actors · clear\n" +
-                "• spawn cube|sphere|light|camera|empty|character|vehicle\n" +
+                "• spawn cube|sphere|capsule|light|camera|empty|character|vehicle\n" +
                 "• select all|none|invert · copy · cut · paste · delete\n" +
                 "• lighting on|off · axes on|off · lit · unlit · wireframe · step\n" +
                 "• save · saveall · backup · recover\n\n" +
                 "Asset Pipeline\n" +
                 "• Full import storage: .obj, .fbx, .gltf, .glb, .png, .jpg, .wav, .mp3, .asta, .abp\n" +
-                "• Note: Real-time 3D mesh rendering natively supports primitives and .obj meshes; binary .fbx/.gltf/.glb parsers are planned for a future C++ NDK update.",
+                "• Note: Real-time 3D mesh rendering natively parses primitives, .obj, and .gltf/.glb meshes; binary .fbx assets are stored in Content Browser and should be converted to .glb or .obj for 3D rendering.",
             onDismiss = { viewModel.closeDialog() },
         )
 
@@ -174,10 +174,11 @@ fun EditorDialogHost(
 
         EditorDialogType.ABOUT_ENGINE -> InfoDialog(
             title = "About ASTA ENGINE",
-            body = "ASTA ENGINE 0.6 — Mobile & Tablet 3D Game Editor\n\n" +
+            body = "ASTA ENGINE 0.7 — Mobile & Tablet 3D Game Editor\n\n" +
                 "Core Stack\n" +
                 "• Native Runtime: C++17 · Android NDK · JNI\n" +
-                "• Graphics: OpenGL ES 3.0 · PBR Materials · Real-Time Shadow Mapping\n" +
+                "• Graphics: OpenGL ES 3.0 · PBR Materials (Color/Metallic/Roughness/Opacity) · Directional Shadow Mapping\n" +
+                "• Viewport: Perspective / Top / Front / Side Views · X/Y/Z Axis-Locked Transform Gizmo · Capsule Primitive\n" +
                 "• Subsystems: Scene Graph · Raycasting · Physics · Vehicles · Skeletal Animation · Procedural Terrain · Blueprint Scripting\n" +
                 "• UI Layer: Kotlin · Jetpack Compose · Material 3\n\n" +
                 "Active Session Renderer\n" +
@@ -187,15 +188,15 @@ fun EditorDialogHost(
         )
 
         EditorDialogType.HELP -> InfoDialog(
-            title = "ASTA ENGINE 0.6 · Controls, Physics, Vehicles & Animation",
+            title = "ASTA ENGINE 0.7 · Controls, Physics, Vehicles & Animation",
             body = "• Tap actor in viewport: Raycast Select\n" +
+                "• Viewport Cam Presets: Persp / Top / Front / Side + Reset Camera\n" +
                 "• 1-Finger / Stylus / Left Mouse Drag (Select tool): Orbit Camera\n" +
-                "• 1-Finger / Stylus / Left Mouse Drag (Move/Rotate/Scale): Transform Selected Actor\n" +
+                "• 1-Finger / Stylus / Left Mouse Drag (Move/Rotate/Scale + All/X/Y/Z Lock): Transform Selected Actor\n" +
                 "• 2-Finger Pinch + Drag: Zoom & Pan Camera\n" +
                 "• Build → Load Vehicle Driving Track & press Play: Drive with Touch HUD or WASD / Arrows, Space = Handbrake, C = Camera (Chase/Hood/Orbit), R = Reset\n" +
                 "• Build → Load Animation Showcase & Bottom Dock (Timeline / Skeleton): Scrub playhead, record Linear/Step/Cubic keyframes, inspect 12-bone Skeleton & toggle SkelDbg\n" +
-                "• Details → ANIMATION & RIG (0.6): Enable State Machine (Idle/Walk/Run/Action), Blend secondary clips, Trigger Action, or link speed to active vehicle\n" +
-                "• Viewport PhysDbg / VehDbg / SkelDbg / Cam / Terrain chips: Toggle Wireframe Debug, Camera Modes & Procedural Terrain",
+                "• Details → ANIMATION & RIG / Materials: Adjust Base Color, Metallic, Roughness, Opacity, or run Animation State Machine",
             onDismiss = { viewModel.closeDialog() },
         )
     }

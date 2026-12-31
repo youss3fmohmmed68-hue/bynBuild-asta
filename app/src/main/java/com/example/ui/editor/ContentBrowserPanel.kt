@@ -301,15 +301,16 @@ fun ContentBrowserPanel(
                                 anchor = addAnchor,
                                 items = listOf(
                                     InWindowMenuEntry.Action("New Folder...") { viewModel.openDialog(EditorDialogType.CREATE_FOLDER) },
+                                    InWindowMenuEntry.Action("New Third Person Character") { viewModel.createPlayableCharacter() },
                                     InWindowMenuEntry.Action("New PBR Material...") { viewModel.openDialog(EditorDialogType.CREATE_MATERIAL) },
                                     InWindowMenuEntry.Action("New Blueprint (.abp)") {
                                         viewModel.createNewBlueprint("BP_Asset_${uiState.blueprintAssets.size + 1}")
                                         viewModel.setBottomDockTab(4)
                                     },
                                     InWindowMenuEntry.Divider,
-                                    InWindowMenuEntry.Action("Import Asset File...") { onImportFile() },
+                                    InWindowMenuEntry.Action("Import 3D Asset (GLB / glTF / OBJ)...") { onImportFile() },
                                 ),
-                                minWidthDp = 180f,
+                                minWidthDp = 220f,
                             )
                         }
                         .padding(horizontal = 8.dp)
@@ -692,6 +693,15 @@ fun ContentBrowserPanel(
                         fontSize = 8.sp,
                         color = TextSecondary,
                         modifier = Modifier.clickable { viewModel.openDialog(EditorDialogType.RENAME_ASSET) }.testTag("cb_rename_button"),
+                    )
+                    Text(
+                        "Spawn",
+                        fontSize = 8.sp,
+                        color = CyanBright,
+                        modifier = Modifier.clickable {
+                            val entry = displayedEntries.firstOrNull { it.path == uiState.selectedAssetPath }
+                            if (entry != null) viewModel.activateAsset(entry)
+                        }.testTag("cb_spawn_button"),
                     )
                     Text(
                         "Dup",

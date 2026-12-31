@@ -237,7 +237,8 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_DPAD_RIGHT,
-            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_C -> true
+            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_C,
+            KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> true
             else -> false
         }
     }
@@ -247,8 +248,10 @@ class MainActivity : ComponentActivity() {
         val back = KeyEvent.KEYCODE_S in heldDrivingKeys || KeyEvent.KEYCODE_DPAD_DOWN in heldDrivingKeys
         val left = KeyEvent.KEYCODE_A in heldDrivingKeys || KeyEvent.KEYCODE_DPAD_LEFT in heldDrivingKeys
         val right = KeyEvent.KEYCODE_D in heldDrivingKeys || KeyEvent.KEYCODE_DPAD_RIGHT in heldDrivingKeys
-        val hb = KeyEvent.KEYCODE_SPACE in heldDrivingKeys
-        viewModel.setVehicleKeyboardInput(fwd, back, left, right, hb)
+        val space = KeyEvent.KEYCODE_SPACE in heldDrivingKeys
+        val sprint = KeyEvent.KEYCODE_SHIFT_LEFT in heldDrivingKeys || KeyEvent.KEYCODE_SHIFT_RIGHT in heldDrivingKeys
+        viewModel.setVehicleKeyboardInput(fwd, back, left, right, space)
+        viewModel.setCharacterKeyboardInput(fwd, back, left, right, sprint, space)
     }
 
     override fun onDestroy() {

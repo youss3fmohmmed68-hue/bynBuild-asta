@@ -22,6 +22,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.outlined.Close
@@ -260,6 +263,7 @@ fun TopToolbar(
                                 InWindowMenuEntry.Divider,
                                 InWindowMenuEntry.Action("Select by Type: Cubes") { viewModel.selectByType(EntityType.CUBE) },
                                 InWindowMenuEntry.Action("Select by Type: Spheres") { viewModel.selectByType(EntityType.SPHERE) },
+                                InWindowMenuEntry.Action("Select by Type: Capsules") { viewModel.selectByType(EntityType.CAPSULE) },
                                 InWindowMenuEntry.Action("Select by Type: Point Lights") { viewModel.selectByType(EntityType.POINT_LIGHT) },
                                 InWindowMenuEntry.Action("Select by Type: Characters") { viewModel.selectByType(EntityType.SKINNED_MESH) },
                                 InWindowMenuEntry.Action("Select by Type: Folders") { viewModel.selectByType(EntityType.GROUP) },
@@ -272,8 +276,16 @@ fun TopToolbar(
                         UeMenuButton("Actor") {
                             listOf(
                                 InWindowMenuEntry.Action("Add Actor (Cube)") { viewModel.createEntity(EntityType.CUBE) },
+                                InWindowMenuEntry.Action("Add Sphere") { viewModel.createEntity(EntityType.SPHERE) },
+                                InWindowMenuEntry.Action("Add Capsule") { viewModel.createEntity(EntityType.CAPSULE) },
                                 InWindowMenuEntry.Action("Add Camera") { viewModel.createCameraActor() },
                                 InWindowMenuEntry.Action("Add Light (Point Light)") { viewModel.createEntity(EntityType.POINT_LIGHT) },
+                                InWindowMenuEntry.Action("Add Directional Light") { viewModel.createEntity(EntityType.DIRECTIONAL_LIGHT) },
+                                InWindowMenuEntry.Action("Add Sky Light") { viewModel.createEntity(EntityType.SKY_LIGHT) },
+                                InWindowMenuEntry.Action("Add Sky Atmosphere") { viewModel.createEntity(EntityType.SKY_ATMOSPHERE) },
+                                InWindowMenuEntry.Action("Add Volumetric Cloud") { viewModel.createEntity(EntityType.VOLUMETRIC_CLOUD) },
+                                InWindowMenuEntry.Action("Add Height Fog") { viewModel.createEntity(EntityType.EXPONENTIAL_HEIGHT_FOG) },
+                                InWindowMenuEntry.Action("Add Player Start") { viewModel.createEntity(EntityType.PLAYER_START) },
                                 InWindowMenuEntry.Action("Add Character") { viewModel.createPlayableCharacter() },
                                 InWindowMenuEntry.Action("Add Vehicle") { viewModel.createVehicleActor() },
                                 InWindowMenuEntry.Action("Add Empty Actor") { viewModel.createEntity(EntityType.GROUP) },
@@ -409,6 +421,22 @@ fun TopToolbar(
                 UeFolderSearchIcon(modifier = Modifier.size(18.dp))
             }
 
+            // Undo & Redo buttons
+            UeToolbarIconAction(
+                icon = Icons.AutoMirrored.Filled.Undo,
+                desc = "Undo",
+                enabled = uiState.canUndo,
+                testTag = "toolbar_undo_button",
+                onClick = { viewModel.undo() },
+            )
+            UeToolbarIconAction(
+                icon = Icons.AutoMirrored.Filled.Redo,
+                desc = "Redo",
+                enabled = uiState.canRedo,
+                testTag = "toolbar_redo_button",
+                onClick = { viewModel.redo() },
+            )
+
             UeToolbarDivider()
 
             // 3. [Cube+Pointer] Selection Mode ⌄ (dark recessed pill)
@@ -449,11 +477,17 @@ fun TopToolbar(
                         add(InWindowMenuEntry.Action("Plane") { viewModel.createEntity(EntityType.PLANE) })
                         add(InWindowMenuEntry.Action("Cylinder") { viewModel.createEntity(EntityType.CYLINDER) })
                         add(InWindowMenuEntry.Action("Cone") { viewModel.createEntity(EntityType.CONE) })
+                        add(InWindowMenuEntry.Action("Capsule") { viewModel.createEntity(EntityType.CAPSULE) })
                         add(InWindowMenuEntry.Divider)
                         add(InWindowMenuEntry.Action("Directional Light") { viewModel.createEntity(EntityType.DIRECTIONAL_LIGHT) })
+                        add(InWindowMenuEntry.Action("Sky Light") { viewModel.createEntity(EntityType.SKY_LIGHT) })
                         add(InWindowMenuEntry.Action("Point Light") { viewModel.createEntity(EntityType.POINT_LIGHT) })
                         add(InWindowMenuEntry.Action("Spot Light") { viewModel.createEntity(EntityType.SPOT_LIGHT) })
+                        add(InWindowMenuEntry.Action("Sky Atmosphere") { viewModel.createEntity(EntityType.SKY_ATMOSPHERE) })
+                        add(InWindowMenuEntry.Action("Volumetric Cloud") { viewModel.createEntity(EntityType.VOLUMETRIC_CLOUD) })
+                        add(InWindowMenuEntry.Action("Exponential Height Fog") { viewModel.createEntity(EntityType.EXPONENTIAL_HEIGHT_FOG) })
                         add(InWindowMenuEntry.Divider)
+                        add(InWindowMenuEntry.Action("Player Start") { viewModel.createEntity(EntityType.PLAYER_START) })
                         add(InWindowMenuEntry.Action("Empty Actor / Folder") { viewModel.createEntity(EntityType.GROUP) })
                         add(InWindowMenuEntry.Action("Camera Actor") { viewModel.createCameraActor() })
                         add(InWindowMenuEntry.Action("Playable Character") { viewModel.createPlayableCharacter() })
@@ -655,6 +689,26 @@ fun TopToolbar(
 
             UeToolbarDivider()
 
+            // Build All button
+            Surface(
+                color = Color(0xFF1A1A1A),
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(1.dp, Color(0xFF2D2D2D)),
+                modifier = Modifier
+                    .height(27.dp)
+                    .clickable { viewModel.buildAllSystems() }
+                    .testTag("toolbar_build_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(Icons.Filled.Build, contentDescription = "Build All", tint = AmberTertiary, modifier = Modifier.size(13.dp))
+                    Text("Build", fontSize = 11.sp, color = Color(0xFFE0E0E0), maxLines = 1)
+                }
+            }
+
             // 8. [Screen+Controller] Platforms ⌄
             UeCustomDropdownChip(
                 menuKey = "tb_platforms",
@@ -681,6 +735,42 @@ fun TopToolbar(
             )
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
+    }
+}
+
+@Composable
+private fun UeToolbarIconAction(
+    icon: ImageVector,
+    desc: String,
+    enabled: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    Box(
+        modifier = Modifier
+            .size(26.dp, 26.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(if (pressed && enabled) Color(0xFF343434) else Color.Transparent)
+            .then(
+                if (pressed && enabled) Modifier.border(1.dp, Color(0xFF606060), RoundedCornerShape(3.dp))
+                else Modifier
+            )
+            .clickable(enabled = enabled, interactionSource = interactionSource, indication = null, onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = desc,
+            tint = when {
+                !enabled -> Color(0xFF565656)
+                pressed -> Color.White
+                else -> Color(0xFFC8C8C8)
+            },
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 

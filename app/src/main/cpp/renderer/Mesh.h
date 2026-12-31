@@ -70,6 +70,7 @@ public:
     static Mesh CreatePlane(f32 size = 12.0f, i32 subdivisions = 1);
     static Mesh CreateCylinder(f32 radius = 0.6f, f32 height = 1.5f, i32 segments = 24);
     static Mesh CreateCone(f32 radius = 0.7f, f32 height = 1.6f, i32 segments = 24);
+    static Mesh CreateCapsule(f32 radius = 0.55f, f32 cylinderHeight = 1.0f, i32 sectors = 24, i32 hemiStacks = 8);
 
     // Lightweight Wavefront .obj parser for real 3D model imports from the Content Browser
     static Mesh CreateFromObjSource(const std::string& objSource);

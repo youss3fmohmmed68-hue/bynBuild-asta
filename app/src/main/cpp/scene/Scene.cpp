@@ -6,96 +6,77 @@
 
 namespace asta {
 
+void Scene::ResetEnvironmentDefaults() {
+    m_ambientColor = {0.58f, 0.72f, 0.90f};
+    m_ambientIntensity = 0.62f;
+    m_skySettings = SkyAtmosphereSettings{};
+    m_cloudSettings = VolumetricCloudSettings{};
+    m_fogSettings = HeightFogSettings{};
+}
+
 void Scene::BuildDefaultEditorScene() {
     Clear();
+    ResetEnvironmentDefaults();
+    m_allowFallbackEnvironment = false;
 
-    // Root Group: Environment
-    const u32 envGroupId = CreateEntity("Environment", EntityType::Group, 0);
+    // UE5 Lighting & Atmosphere Folder matching the reference scene
+    const u32 lightGroupId = CreateEntity("Lighting", EntityType::Group, 0);
 
-    // Shadow-receiving ground plane
-    const u32 floorId = CreateEntity("Floor_Plane", EntityType::Plane, envGroupId);
+    // Primary Sun / Directional Light (ahead behind horizon-left casting warm sunlit sheen across floor)
+    const u32 dirLightId = CreateEntity("DirectionalLight", EntityType::DirectionalLight, lightGroupId);
+    if (Entity* dir = FindEntity(dirLightId)) {
+        dir->transform.position = {0.0f, 3.35f, -3.5f};
+        dir->transform.rotationDeg = {-26.0f, 166.0f, 0.0f};
+        dir->light.color = {1.0f, 0.97f, 0.92f};
+        dir->light.intensity = 4.5f;
+        dir->light.castShadows = true;
+    }
+
+    const u32 fogId = CreateEntity("ExponentialHeightFog", EntityType::ExponentialHeightFog, lightGroupId);
+    if (Entity* fog = FindEntity(fogId)) {
+        fog->transform.position = {0.0f, 2.25f, -2.5f};
+    }
+
+    const u32 skyAtmoId = CreateEntity("SkyAtmosphere", EntityType::SkyAtmosphere, lightGroupId);
+    if (Entity* atmo = FindEntity(skyAtmoId)) {
+        atmo->transform.position = {0.0f, 4.10f, -2.5f};
+    }
+
+    const u32 skyLightId = CreateEntity("SkyLight", EntityType::SkyLight, lightGroupId);
+    if (Entity* sl = FindEntity(skyLightId)) {
+        sl->transform.position = {0.0f, 3.65f, -2.5f};
+        sl->light.color = {0.62f, 0.77f, 0.96f};
+        sl->light.intensity = 0.68f;
+    }
+
+    const u32 cloudId = CreateEntity("VolumetricCloud", EntityType::VolumetricCloud, lightGroupId);
+    if (Entity* cloud = FindEntity(cloudId)) {
+        cloud->transform.position = {0.0f, 4.65f, -2.5f};
+    }
+
+    // Vast horizon-spanning prototype checkered Floor
+    const u32 floorId = CreateEntity("Floor", EntityType::Plane, 0);
     if (Entity* floor = FindEntity(floorId)) {
         floor->transform.position = {0.0f, 0.0f, 0.0f};
-        floor->transform.scale = {1.0f, 1.0f, 1.0f};
+        floor->transform.scale = {140.0f, 1.0f, 140.0f};
         floor->materialId = 3; // M_FloorGrid
         floor->castShadows = false;
         floor->receiveShadows = true;
     }
 
-    // Root Group: Actors
-    const u32 actorsGroupId = CreateEntity("Scene_Actors", EntityType::Group, 0);
-
-    // Hero PBR Cube
-    const u32 cubeId = CreateEntity("ASTA_HeroCube", EntityType::Cube, actorsGroupId);
-    if (Entity* cube = FindEntity(cubeId)) {
-        cube->transform.position = {0.0f, 0.95f, 0.0f};
-        cube->transform.rotationDeg = {0.0f, -28.0f, 0.0f};
-        cube->transform.scale = {1.0f, 1.0f, 1.0f};
-        cube->materialId = 1; // M_AstaSlate
-        cube->autoRotate = true;
-        cube->autoRotateSpeedDegPerSec = {0.0f, 20.0f, 0.0f};
+    // PlayerStart spawn marker in viewport center
+    const u32 startId = CreateEntity("PlayerStart", EntityType::PlayerStart, 0);
+    if (Entity* ps = FindEntity(startId)) {
+        ps->transform.position = {0.0f, 0.90f, 0.0f};
     }
 
-    // Metallic Sphere showcasing GGX specular reflections
-    const u32 sphereId = CreateEntity("PBR_ChromeSphere", EntityType::Sphere, actorsGroupId);
-    if (Entity* sphere = FindEntity(sphereId)) {
-        sphere->transform.position = {2.1f, 0.78f, -0.45f};
-        sphere->materialId = 2; // M_BrushedSteel
-    }
-
-    // Gold Alloy Cylinder
-    const u32 cylId = CreateEntity("Gold_Cylinder", EntityType::Cylinder, actorsGroupId);
-    if (Entity* cyl = FindEntity(cylId)) {
-        cyl->transform.position = {-2.05f, 0.75f, 0.4f};
-        cyl->materialId = 5; // M_GoldAlloy
-    }
-
-    // Matte Cone
-    const u32 coneId = CreateEntity("Clay_Cone", EntityType::Cone, actorsGroupId);
-    if (Entity* cone = FindEntity(coneId)) {
-        cone->transform.position = {-0.8f, 0.8f, -2.0f};
-        cone->materialId = 6; // M_MatteClay
-    }
-
-    // Root Group: Lighting
-    const u32 lightGroupId = CreateEntity("Lighting", EntityType::Group, 0);
-
-    // Primary Sun / Directional Light (Shadow Caster)
-    const u32 dirLightId = CreateEntity("Sun_DirectionalLight", EntityType::DirectionalLight, lightGroupId);
-    if (Entity* dir = FindEntity(dirLightId)) {
-        dir->transform.position = {4.0f, 6.0f, 4.0f};
-        dir->transform.rotationDeg = {-48.0f, 38.0f, 0.0f};
-        dir->light.color = {1.0f, 0.96f, 0.90f};
-        dir->light.intensity = 2.6f;
-        dir->light.castShadows = true;
-    }
-
-    // Warm Accent Point Light
-    const u32 pointId = CreateEntity("Warm_PointLight", EntityType::PointLight, lightGroupId);
-    if (Entity* pt = FindEntity(pointId)) {
-        pt->transform.position = {-2.4f, 2.3f, 2.1f};
-        pt->light.color = {1.0f, 0.68f, 0.38f};
-        pt->light.intensity = 6.5f;
-        pt->light.range = 10.0f;
-    }
-
-    // Cool Rim Spot Light
-    const u32 spotId = CreateEntity("Rim_SpotLight", EntityType::SpotLight, lightGroupId);
-    if (Entity* sp = FindEntity(spotId)) {
-        sp->transform.position = {2.8f, 3.0f, -2.6f};
-        sp->transform.rotationDeg = {-42.0f, -135.0f, 0.0f};
-        sp->light.color = {0.32f, 0.82f, 1.0f};
-        sp->light.intensity = 10.0f;
-        sp->light.range = 12.0f;
-        sp->light.innerConeDeg = 18.0f;
-        sp->light.outerConeDeg = 38.0f;
-    }
-
-    m_selectedEntityId = cubeId;
+    m_selectedEntityId = startId;
+    m_selectedIds = {startId};
 }
 
 void Scene::BuildGraphicsValidationScene() {
     Clear();
+    m_allowFallbackEnvironment = true;
 
     const u32 envGroup = CreateEntity("Validation_Env", EntityType::Group, 0);
     const u32 floorId = CreateEntity("Shadow_Floor", EntityType::Plane, envGroup);
@@ -202,6 +183,7 @@ void Scene::BuildGraphicsValidationScene() {
 
 void Scene::BuildPhysicsValidationScene() {
     Clear();
+    m_allowFallbackEnvironment = true;
 
     const u32 envGroup = CreateEntity("Physics_Environment", EntityType::Group, 0);
     const u32 floorId = CreateEntity("Physics_Ground", EntityType::Plane, envGroup);
@@ -326,6 +308,7 @@ void Scene::BuildPhysicsValidationScene() {
 
 void Scene::BuildVehicleValidationScene() {
     Clear();
+    m_allowFallbackEnvironment = true;
 
     const u32 envGroup = CreateEntity("Driving_Arena", EntityType::Group, 0);
     const u32 floorId = CreateEntity("Driving_Floor", EntityType::Plane, envGroup);
@@ -444,6 +427,7 @@ void Scene::BuildVehicleValidationScene() {
 
 void Scene::BuildAnimationValidationScene(AnimationSystem& animSys) {
     Clear();
+    m_allowFallbackEnvironment = true;
 
     const u32 envGroup = CreateEntity("Animation_Arena", EntityType::Group, 0);
     const u32 floorId = CreateEntity("Stage_Floor", EntityType::Plane, envGroup);
@@ -579,6 +563,7 @@ void Scene::BuildAnimationValidationScene(AnimationSystem& animSys) {
 
 void Scene::BuildStressTestScene(i32 targetMeshCount) {
     Clear();
+    m_allowFallbackEnvironment = true;
     const i32 count = Clamp(targetMeshCount, 1, 1500);
 
     const u32 envGroup = CreateEntity("Stress_Env", EntityType::Group, 0);
@@ -698,6 +683,8 @@ void Scene::Clear() {
     m_lastDirtyUpdates = 0;
     m_hierarchyDirty = true;
     m_spatialDirty = true;
+    m_allowFallbackEnvironment = false;
+    ResetEnvironmentDefaults();
 }
 
 void Scene::RebuildIndexMap() {
@@ -765,6 +752,15 @@ u32 Scene::CreateEntity(const std::string& name, EntityType type, u32 parentId) 
         e.light.color = {1.0f, 0.96f, 0.90f};
         e.light.intensity = 2.4f;
         e.castShadows = true;
+    } else if (type == EntityType::SkyLight) {
+        e.transform.position = {0.0f, 3.65f, -2.5f};
+        e.light.color = {0.60f, 0.75f, 0.94f};
+        e.light.intensity = 0.45f;
+        e.castShadows = false;
+    } else if (IsEnvironmentEntityType(type)) {
+        e.transform.position = {0.0f, 2.5f, 0.0f};
+        e.castShadows = false;
+        e.receiveShadows = false;
     } else if (type == EntityType::SkinnedMesh) {
         e.transform.position = {0.0f, 0.0f, 0.0f};
         e.materialId = 1;
@@ -778,7 +774,9 @@ u32 Scene::CreateEntity(const std::string& name, EntityType type, u32 parentId) 
         e.physics.shape = CollisionShape::Box;
         e.physics.collisionLayer = CollisionLayers::DynamicBody;
     } else if (type != EntityType::Group) {
-        e.transform.position = {0.0f, 0.9f, 0.0f};
+        e.transform.position = (type == EntityType::Capsule)
+            ? Vec3{0.0f, 1.05f, 0.0f}
+            : Vec3{0.0f, 0.9f, 0.0f};
         e.materialId = 1;
         e.physics.shape = (type == EntityType::Sphere) ? CollisionShape::Sphere : CollisionShape::Box;
         e.physics.collisionLayer = CollisionLayers::DynamicBody;
@@ -1348,9 +1346,11 @@ void Scene::RebuildSpatialIndex() {
                 std::fabs(e.transform.scale.y),
                 std::fabs(e.transform.scale.z)
             });
-            const f32 r = (e.type == EntityType::PointLight || e.type == EntityType::SpotLight || e.type == EntityType::DirectionalLight)
-                ? 0.5f
-                : (e.type == EntityType::SkinnedMesh ? 1.45f * maxScale : 0.95f * maxScale);
+            const f32 r = (e.type == EntityType::PointLight || e.type == EntityType::SpotLight ||
+                           e.type == EntityType::DirectionalLight || IsEnvironmentEntityType(e.type))
+                ? 0.55f
+                : (e.type == EntityType::SkinnedMesh ? 1.45f * maxScale
+                    : (e.type == EntityType::Capsule ? 1.05f * maxScale : 0.95f * maxScale));
             const Vec3 c = (e.type == EntityType::SkinnedMesh)
                 ? Vec3{center.x, center.y + 0.95f * std::fabs(e.transform.scale.y), center.z}
                 : center;
@@ -1394,12 +1394,13 @@ u32 Scene::PickEntity(const Ray& ray) const {
             std::fabs(e.transform.scale.y),
             std::fabs(e.transform.scale.z)
         });
-        f32 radius = 0.9f * maxScale;
+        f32 radius = (e.type == EntityType::Capsule) ? (1.05f * maxScale) : (0.9f * maxScale);
         if (e.type == EntityType::SkinnedMesh) {
             center.y += 0.95f * std::fabs(e.transform.scale.y);
             radius = 1.15f * maxScale;
-        } else if (e.type == EntityType::PointLight || e.type == EntityType::SpotLight || e.type == EntityType::DirectionalLight) {
-            radius = 0.45f;
+        } else if (e.type == EntityType::PointLight || e.type == EntityType::SpotLight ||
+                   e.type == EntityType::DirectionalLight || IsEnvironmentEntityType(e.type)) {
+            radius = 0.50f;
         }
 
         f32 dist = 0.0f;

@@ -40,11 +40,11 @@ void MaterialLibrary::BuildDefaults() {
         MaterialAsset m{};
         m.id = m_nextId++;
         m.name = "M_FloorGrid";
-        m.baseColor = {0.82f, 0.86f, 0.92f};
-        m.metallic = 0.08f;
-        m.roughness = 0.78f;
+        m.baseColor = {0.96f, 0.94f, 0.90f};
+        m.metallic = 0.04f;
+        m.roughness = 0.58f;
         m.useCheckerPattern = true;
-        m.uvTiling = 3.0f;
+        m.uvTiling = 1.0f;
         m_materials.push_back(std::move(m));
     }
 

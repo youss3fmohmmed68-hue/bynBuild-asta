@@ -27,6 +27,35 @@ void Camera::SetProjectionMode(ProjectionMode mode) {
     }
 }
 
+void Camera::SetViewPreset(CameraViewPreset preset) {
+    m_useDirectLookAt = false;
+    switch (preset) {
+        case CameraViewPreset::Top:
+            m_projectionMode = ProjectionMode::Orthographic;
+            m_yawDeg = 0.0f;
+            m_pitchDeg = 88.5f;
+            break;
+        case CameraViewPreset::Front:
+            m_projectionMode = ProjectionMode::Orthographic;
+            m_yawDeg = 0.0f;
+            m_pitchDeg = 0.0f;
+            break;
+        case CameraViewPreset::Side:
+            m_projectionMode = ProjectionMode::Orthographic;
+            m_yawDeg = 90.0f;
+            m_pitchDeg = 0.0f;
+            break;
+        case CameraViewPreset::Perspective:
+        default:
+            m_projectionMode = ProjectionMode::Perspective;
+            m_yawDeg = kDefaultYawDeg;
+            m_pitchDeg = kDefaultPitchDeg;
+            break;
+    }
+    RecalculateView();
+    RecalculateProjection();
+}
+
 void Camera::SetTarget(const Vec3& target) {
     m_target = target;
     RecalculateView();
@@ -41,7 +70,7 @@ void Camera::FocusOn(const Vec3& target, f32 distance) {
 
 void Camera::Reset() {
     m_useDirectLookAt = false;
-    m_target = {0.0f, 0.7f, 0.0f};
+    m_target = {0.0f, 0.85f, 0.0f};
     m_yawDeg = kDefaultYawDeg;
     m_pitchDeg = kDefaultPitchDeg;
     m_distance = kDefaultDistance;
@@ -111,7 +140,9 @@ Vec3 Camera::GetForward() const {
 }
 
 Vec3 Camera::GetRight() const {
-    return Vec3::Cross(GetForward(), Vec3{0.0f, 1.0f, 0.0f}).Normalized();
+    const Vec3 fwd = GetForward();
+    const Vec3 refUp = (std::fabs(fwd.y) > 0.985f) ? Vec3{0.0f, 0.0f, -1.0f} : Vec3{0.0f, 1.0f, 0.0f};
+    return Vec3::Cross(fwd, refUp).Normalized();
 }
 
 Vec3 Camera::GetUp() const {
@@ -137,7 +168,9 @@ Ray Camera::ScreenPointToRay(f32 ndcX, f32 ndcY) const {
 }
 
 void Camera::RecalculateView() {
-    m_viewMatrix = Mat4::LookAt(GetPosition(), m_target, Vec3{0.0f, 1.0f, 0.0f});
+    const Vec3 fwd = GetForward();
+    const Vec3 refUp = (std::fabs(fwd.y) > 0.985f) ? Vec3{0.0f, 0.0f, -1.0f} : Vec3{0.0f, 1.0f, 0.0f};
+    m_viewMatrix = Mat4::LookAt(GetPosition(), m_target, refUp);
 }
 
 void Camera::RecalculateProjection() {

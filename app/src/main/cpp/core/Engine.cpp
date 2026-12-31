@@ -145,7 +145,9 @@ void Engine::OnDrawFrame() {
         &m_physicsWorld,
         &m_terrain,
         &m_vehiclePhysics,
-        &m_animationSystem
+        &m_animationSystem,
+        dt,
+        m_gizmoAxisLock
     );
     stats.fps = m_timer.GetSmoothedFps();
     stats.frameTimeMs = m_timer.GetRawFrameTimeMs();
@@ -265,6 +267,19 @@ void Engine::OnTouchDrag(f32 deltaX, f32 deltaY) {
         return;
     }
 
+    std::vector<Entity*> unlockedTargets;
+    unlockedTargets.reserve(targets.size());
+    for (u32 id : targets) {
+        if (Entity* e = m_scene.FindEntity(id)) {
+            if (!e->locked) {
+                unlockedTargets.push_back(e);
+            }
+        }
+    }
+    if (unlockedTargets.empty()) {
+        return;
+    }
+
     auto quantize = [](f32& accum, f32 step) -> f32 {
         if (step <= 0.0001f) {
             const f32 out = accum;
@@ -282,14 +297,44 @@ void Engine::OnTouchDrag(f32 deltaX, f32 deltaY) {
 
     if (m_transformTool == TransformTool::Translate) {
         const f32 speed = m_camera.GetDistance() * 0.0018f;
-        Vec3 right = m_camera.GetRight();
-        Vec3 up = m_camera.GetUp();
-        if (m_snapSettings.localSpace) {
-            const f32 yawRad = Radians(primary->transform.rotationDeg.y);
-            right = {std::cos(yawRad), 0.0f, -std::sin(yawRad)};
-            up = {0.0f, 1.0f, 0.0f};
+        Vec3 moveDelta{};
+        if (m_gizmoAxisLock == GizmoAxisLock::Free) {
+            Vec3 right = m_camera.GetRight();
+            Vec3 up = m_camera.GetUp();
+            if (m_snapSettings.localSpace) {
+                const f32 yawRad = Radians(primary->transform.rotationDeg.y);
+                right = {std::cos(yawRad), 0.0f, -std::sin(yawRad)};
+                up = {0.0f, 1.0f, 0.0f};
+            }
+            moveDelta = right * (deltaX * speed) + up * (-deltaY * speed);
+        } else {
+            Vec3 axis{1.0f, 0.0f, 0.0f};
+            if (m_gizmoAxisLock == GizmoAxisLock::Y) axis = {0.0f, 1.0f, 0.0f};
+            else if (m_gizmoAxisLock == GizmoAxisLock::Z) axis = {0.0f, 0.0f, 1.0f};
+
+            if (m_snapSettings.localSpace && m_gizmoAxisLock != GizmoAxisLock::Y) {
+                const f32 yawRad = Radians(primary->transform.rotationDeg.y);
+                axis = (m_gizmoAxisLock == GizmoAxisLock::X)
+                    ? Vec3{std::cos(yawRad), 0.0f, -std::sin(yawRad)}
+                    : Vec3{std::sin(yawRad), 0.0f, std::cos(yawRad)};
+            }
+
+            f32 signedDrag = 0.0f;
+            if (m_gizmoAxisLock == GizmoAxisLock::Y) {
+                signedDrag = -deltaY;
+            } else {
+                const Vec3 camR = m_camera.GetRight();
+                const Vec3 camU = m_camera.GetUp();
+                const f32 projX = Vec3::Dot(axis, camR);
+                const f32 projY = Vec3::Dot(axis, camU);
+                if (std::fabs(projX) + std::fabs(projY) > 0.15f) {
+                    signedDrag = deltaX * projX + (-deltaY) * projY;
+                } else {
+                    signedDrag = deltaX - deltaY;
+                }
+            }
+            moveDelta = axis * (signedDrag * speed);
         }
-        Vec3 moveDelta = right * (deltaX * speed) + up * (-deltaY * speed);
         if (m_snapSettings.gridSnapEnabled) {
             m_snapAccumPos += moveDelta;
             const f32 gs = Clamp(m_snapSettings.gridSnapSize, 0.05f, 10.0f);
@@ -300,21 +345,28 @@ void Engine::OnTouchDrag(f32 deltaX, f32 deltaY) {
             };
         }
         if (moveDelta.LengthSq() > 0.0f) {
-            for (u32 id : targets) {
-                if (Entity* e = m_scene.FindEntity(id)) {
-                    e->transform.position += moveDelta;
-                    if (m_snapSettings.gridSnapEnabled) {
-                        const f32 gs = Clamp(m_snapSettings.gridSnapSize, 0.05f, 10.0f);
-                        e->transform.position.x = std::round(e->transform.position.x / gs) * gs;
-                        e->transform.position.y = std::round(e->transform.position.y / gs) * gs;
-                        e->transform.position.z = std::round(e->transform.position.z / gs) * gs;
-                    }
-                    m_scene.MarkTransformDirty(e->id);
+            for (Entity* e : unlockedTargets) {
+                e->transform.position += moveDelta;
+                if (m_snapSettings.gridSnapEnabled) {
+                    const f32 gs = Clamp(m_snapSettings.gridSnapSize, 0.05f, 10.0f);
+                    e->transform.position.x = std::round(e->transform.position.x / gs) * gs;
+                    e->transform.position.y = std::round(e->transform.position.y / gs) * gs;
+                    e->transform.position.z = std::round(e->transform.position.z / gs) * gs;
                 }
+                m_scene.MarkTransformDirty(e->id);
             }
         }
     } else if (m_transformTool == TransformTool::Rotate) {
-        Vec3 rotDelta{deltaY * 0.35f, deltaX * 0.35f, 0.0f};
+        Vec3 rotDelta{};
+        if (m_gizmoAxisLock == GizmoAxisLock::X) {
+            rotDelta = {(deltaX - deltaY) * 0.4f, 0.0f, 0.0f};
+        } else if (m_gizmoAxisLock == GizmoAxisLock::Y) {
+            rotDelta = {0.0f, deltaX * 0.4f, 0.0f};
+        } else if (m_gizmoAxisLock == GizmoAxisLock::Z) {
+            rotDelta = {0.0f, 0.0f, deltaX * 0.4f};
+        } else {
+            rotDelta = {deltaY * 0.35f, deltaX * 0.35f, 0.0f};
+        }
         if (m_snapSettings.rotSnapEnabled) {
             m_snapAccumRot += rotDelta;
             const f32 rs = Clamp(m_snapSettings.rotSnapDeg, 1.0f, 90.0f);
@@ -325,16 +377,15 @@ void Engine::OnTouchDrag(f32 deltaX, f32 deltaY) {
             };
         }
         if (rotDelta.LengthSq() > 0.0f) {
-            for (u32 id : targets) {
-                if (Entity* e = m_scene.FindEntity(id)) {
-                    e->transform.rotationDeg += rotDelta;
-                    if (m_snapSettings.rotSnapEnabled) {
-                        const f32 rs = Clamp(m_snapSettings.rotSnapDeg, 1.0f, 90.0f);
-                        e->transform.rotationDeg.x = std::round(e->transform.rotationDeg.x / rs) * rs;
-                        e->transform.rotationDeg.y = std::round(e->transform.rotationDeg.y / rs) * rs;
-                    }
-                    m_scene.MarkTransformDirty(e->id);
+            for (Entity* e : unlockedTargets) {
+                e->transform.rotationDeg += rotDelta;
+                if (m_snapSettings.rotSnapEnabled) {
+                    const f32 rs = Clamp(m_snapSettings.rotSnapDeg, 1.0f, 90.0f);
+                    e->transform.rotationDeg.x = std::round(e->transform.rotationDeg.x / rs) * rs;
+                    e->transform.rotationDeg.y = std::round(e->transform.rotationDeg.y / rs) * rs;
+                    e->transform.rotationDeg.z = std::round(e->transform.rotationDeg.z / rs) * rs;
                 }
+                m_scene.MarkTransformDirty(e->id);
             }
         }
     } else if (m_transformTool == TransformTool::Scale) {
@@ -345,13 +396,17 @@ void Engine::OnTouchDrag(f32 deltaX, f32 deltaY) {
             delta = quantize(m_snapAccumScale, ss);
         }
         if (std::fabs(delta) > 0.0f) {
-            for (u32 id : targets) {
-                if (Entity* e = m_scene.FindEntity(id)) {
-                    e->transform.scale.x = Clamp(e->transform.scale.x + delta, 0.1f, 8.0f);
-                    e->transform.scale.y = Clamp(e->transform.scale.y + delta, 0.1f, 8.0f);
-                    e->transform.scale.z = Clamp(e->transform.scale.z + delta, 0.1f, 8.0f);
-                    m_scene.MarkTransformDirty(e->id);
+            for (Entity* e : unlockedTargets) {
+                if (m_gizmoAxisLock == GizmoAxisLock::Free || m_gizmoAxisLock == GizmoAxisLock::X) {
+                    e->transform.scale.x = Clamp(e->transform.scale.x + delta, 0.05f, 200.0f);
                 }
+                if (m_gizmoAxisLock == GizmoAxisLock::Free || m_gizmoAxisLock == GizmoAxisLock::Y) {
+                    e->transform.scale.y = Clamp(e->transform.scale.y + delta, 0.05f, 200.0f);
+                }
+                if (m_gizmoAxisLock == GizmoAxisLock::Free || m_gizmoAxisLock == GizmoAxisLock::Z) {
+                    e->transform.scale.z = Clamp(e->transform.scale.z + delta, 0.05f, 200.0f);
+                }
+                m_scene.MarkTransformDirty(e->id);
             }
         }
     }
@@ -393,8 +448,15 @@ u32 Engine::OnTapSelect(f32 screenX, f32 screenY, bool additive) {
 }
 
 void Engine::SetProjectionMode(ProjectionMode mode) { m_camera.SetProjectionMode(mode); }
+void Engine::SetCameraViewPreset(CameraViewPreset preset) { m_camera.SetViewPreset(preset); }
 void Engine::SetTransformTool(TransformTool tool) {
     m_transformTool = tool;
+    m_snapAccumPos = {};
+    m_snapAccumRot = {};
+    m_snapAccumScale = 0.0f;
+}
+void Engine::SetGizmoAxisLock(GizmoAxisLock axis) {
+    m_gizmoAxisLock = axis;
     m_snapAccumPos = {};
     m_snapAccumRot = {};
     m_snapAccumScale = 0.0f;
@@ -511,11 +573,17 @@ void Engine::SetEntityVisible(u32 id, bool visible) {
     }
 }
 
+void Engine::SetEntityLocked(u32 id, bool locked) {
+    if (Entity* e = m_scene.FindEntity(id)) {
+        e->locked = locked;
+    }
+}
+
 void Engine::SetEntityTransform(u32 id, const Vec3& pos, const Vec3& rotDeg, const Vec3& scale) {
     if (Entity* e = m_scene.FindEntity(id)) {
         e->transform.position = pos;
         e->transform.rotationDeg = rotDeg;
-        e->transform.scale = {Clamp(scale.x, 0.05f, 20.0f), Clamp(scale.y, 0.05f, 20.0f), Clamp(scale.z, 0.05f, 20.0f)};
+        e->transform.scale = {Clamp(scale.x, 0.05f, 300.0f), Clamp(scale.y, 0.05f, 300.0f), Clamp(scale.z, 0.05f, 300.0f)};
         m_scene.MarkTransformDirty(id);
     }
 }
@@ -549,6 +617,42 @@ void Engine::SetEntityAutoRotate(u32 id, bool autoRotate) {
 void Engine::SetAmbientLighting(const Vec3& color, f32 intensity) {
     m_scene.SetAmbientColor(color);
     m_scene.SetAmbientIntensity(intensity);
+}
+
+void Engine::SetSkyAtmosphereSettings(const SkyAtmosphereSettings& settings) {
+    SkyAtmosphereSettings clamped = settings;
+    clamped.zenithR = Clamp(clamped.zenithR, 0.0f, 1.0f);
+    clamped.zenithG = Clamp(clamped.zenithG, 0.0f, 1.0f);
+    clamped.zenithB = Clamp(clamped.zenithB, 0.0f, 1.0f);
+    clamped.horizonR = Clamp(clamped.horizonR, 0.0f, 1.0f);
+    clamped.horizonG = Clamp(clamped.horizonG, 0.0f, 1.0f);
+    clamped.horizonB = Clamp(clamped.horizonB, 0.0f, 1.0f);
+    clamped.rayleighScatter = Clamp(clamped.rayleighScatter, 0.0f, 2.5f);
+    clamped.mieScatter = Clamp(clamped.mieScatter, 0.0f, 2.5f);
+    clamped.sunDiscSize = Clamp(clamped.sunDiscSize, 0.2f, 4.0f);
+    clamped.sunGlowIntensity = Clamp(clamped.sunGlowIntensity, 0.0f, 4.0f);
+    m_scene.SetSkyAtmosphereSettings(clamped);
+}
+
+void Engine::SetVolumetricCloudSettings(const VolumetricCloudSettings& settings) {
+    VolumetricCloudSettings clamped = settings;
+    clamped.coverage = Clamp(clamped.coverage, 0.0f, 1.0f);
+    clamped.density = Clamp(clamped.density, 0.0f, 2.0f);
+    clamped.altitude = Clamp(clamped.altitude, 0.4f, 5.0f);
+    clamped.cloudScale = Clamp(clamped.cloudScale, 0.25f, 3.0f);
+    clamped.windSpeed = Clamp(clamped.windSpeed, 0.0f, 0.25f);
+    m_scene.SetVolumetricCloudSettings(clamped);
+}
+
+void Engine::SetHeightFogSettings(const HeightFogSettings& settings) {
+    HeightFogSettings clamped = settings;
+    clamped.colorR = Clamp(clamped.colorR, 0.0f, 1.0f);
+    clamped.colorG = Clamp(clamped.colorG, 0.0f, 1.0f);
+    clamped.colorB = Clamp(clamped.colorB, 0.0f, 1.0f);
+    clamped.density = Clamp(clamped.density, 0.0f, 0.05f);
+    clamped.startDistance = Clamp(clamped.startDistance, 0.0f, 120.0f);
+    clamped.horizonFalloff = Clamp(clamped.horizonFalloff, 0.02f, 2.0f);
+    m_scene.SetHeightFogSettings(clamped);
 }
 
 bool Engine::AddComponent(u32 id, ComponentType comp) {
@@ -967,7 +1071,7 @@ u32 Engine::CreateMaterial(const std::string& name, const Vec3& baseColor, f32 m
 
 bool Engine::UpdateMaterial(
     u32 id, const Vec3& baseColor, f32 metallic, f32 roughness, f32 normalStrength,
-    const Vec3& emissive, f32 uvTiling, bool useChecker
+    const Vec3& emissive, f32 uvTiling, bool useChecker, f32 alpha
 ) {
     MaterialAsset* m = m_materials.Find(id);
     if (!m) return false;
@@ -978,6 +1082,7 @@ bool Engine::UpdateMaterial(
     m->emissive = emissive;
     m->uvTiling = Clamp(uvTiling, 0.25f, 16.0f);
     m->useCheckerPattern = useChecker;
+    m->alpha = Clamp(alpha, 0.05f, 1.0f);
     return true;
 }
 
@@ -1156,13 +1261,14 @@ std::string Engine::GetSceneStateString() const {
            << (e.character.followCameraEnabled ? 1 : 0) << '|'
            << (e.movement.enabled ? 1 : 0) << '|'
            << e.movement.linearSpeed << '|'
-           << e.movement.rotateSpeedDegPerSec.y << '\n';
+           << e.movement.rotateSpeedDegPerSec.y << '|'
+           << (e.locked ? 1 : 0) << '\n';
     }
     return ss.str();
 }
 
 std::string Engine::GetMaterialsStateString() const {
-    // id|name|r|g|b|metallic|roughness|normalStr|er|eg|eb|albedoTexId|normalTexId|checker|uvTiling
+    // id|name|r|g|b|metallic|roughness|normalStr|er|eg|eb|albedoTexId|normalTexId|checker|uvTiling|alpha
     std::ostringstream ss;
     ss << std::fixed << std::setprecision(3);
     for (const MaterialAsset& m : m_materials.GetAll()) {
@@ -1171,8 +1277,25 @@ std::string Engine::GetMaterialsStateString() const {
            << m.metallic << '|' << m.roughness << '|' << m.normalStrength << '|'
            << m.emissive.x << '|' << m.emissive.y << '|' << m.emissive.z << '|'
            << m.albedoTextureId << '|' << m.normalTextureId << '|'
-           << (m.useCheckerPattern ? 1 : 0) << '|' << m.uvTiling << '\n';
+           << (m.useCheckerPattern ? 1 : 0) << '|' << m.uvTiling << '|' << m.alpha << '\n';
     }
+    return ss.str();
+}
+
+std::string Engine::GetEnvironmentStateString() const {
+    const SkyAtmosphereSettings& sky = m_scene.GetSkyAtmosphereSettings();
+    const VolumetricCloudSettings& cloud = m_scene.GetVolumetricCloudSettings();
+    const HeightFogSettings& fog = m_scene.GetHeightFogSettings();
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(4);
+    ss << sky.zenithR << '|' << sky.zenithG << '|' << sky.zenithB << '|'
+       << sky.horizonR << '|' << sky.horizonG << '|' << sky.horizonB << '|'
+       << sky.rayleighScatter << '|' << sky.mieScatter << '|'
+       << sky.sunDiscSize << '|' << sky.sunGlowIntensity << '|'
+       << cloud.coverage << '|' << cloud.density << '|' << cloud.altitude << '|'
+       << cloud.cloudScale << '|' << cloud.windSpeed << '|'
+       << fog.colorR << '|' << fog.colorG << '|' << fog.colorB << '|'
+       << fog.density << '|' << fog.startDistance << '|' << fog.horizonFalloff;
     return ss.str();
 }
 

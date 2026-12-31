@@ -150,6 +150,7 @@ uniform float uUvTiling;
 uniform float uAlpha;
 uniform int uUseAlbedoMap;
 uniform int uUseNormalMap;
+uniform int uUseWorldChecker;
 uniform sampler2D uAlbedoMap;
 uniform sampler2D uNormalMap;
 
@@ -158,6 +159,14 @@ uniform int uShadowsEnabled;
 uniform int uReceiveShadows;
 uniform sampler2D uShadowMap;
 uniform float uShadowTexelSize;
+
+// Exponential Height Fog & Atmosphere Horizon Sync
+uniform int uFogEnabled;
+uniform vec3 uFogColor;
+uniform vec3 uHorizonColor;
+uniform float uFogDensity;
+uniform float uFogStartDist;
+uniform float uFogFalloff;
 
 // Ambient
 uniform vec3 uAmbientColor;
@@ -276,10 +285,34 @@ float ComputeShadow(vec4 lightSpacePos, vec3 N, vec3 L) {
     return shadow / 9.0;
 }
 
+float ComputeWorldChecker(vec2 worldXZ, float tiling, out float seamMask) {
+    vec2 coord = worldXZ * max(tiling, 0.1) * 0.78;
+    vec2 w = fwidth(coord) + vec2(0.001);
+    vec2 i = 2.0 * (
+        abs(fract((coord - 0.5 * w) * 0.5) - 0.5) -
+        abs(fract((coord + 0.5 * w) * 0.5) - 0.5)
+    ) / w;
+    float checker = 0.5 - 0.5 * i.x * i.y;
+
+    // Subtle crisp tile bevel near camera, fading out smoothly with distance
+    vec2 gridDist = abs(fract(coord - 0.5) - 0.5) / max(w, vec2(0.001));
+    float line = 1.0 - clamp(min(gridDist.x, gridDist.y), 0.0, 1.0);
+    float distFade = 1.0 - smoothstep(0.08, 0.38, max(w.x, w.y));
+    seamMask = line * distFade;
+    return checker;
+}
+
 void main() {
     vec2 uv = vUv * uUvTiling;
     vec3 albedo = uBaseColor * vColor;
-    if (uUseAlbedoMap != 0) {
+    if (uUseWorldChecker != 0) {
+        float seamMask = 0.0;
+        float checker = ComputeWorldChecker(vWorldPos.xz, uUvTiling, seamMask);
+        vec3 lightTile = albedo * vec3(0.95, 0.93, 0.89);
+        vec3 darkTile  = albedo * vec3(0.76, 0.74, 0.70);
+        albedo = mix(darkTile, lightTile, checker);
+        albedo = mix(albedo, albedo * 0.74, seamMask * 0.28);
+    } else if (uUseAlbedoMap != 0) {
         albedo *= texture(uAlbedoMap, uv).rgb;
     }
 
@@ -342,9 +375,9 @@ void main() {
         Lo += EvaluateBRDF(N, V, L, radiance, albedo, metallic, roughness, F0);
     }
 
-    // Hemisphere sky/ground ambient + subtle metallic IBL fake bounce
+    // Hemisphere sky/ground ambient + subtle metallic IBL bounce
     float hemi = N.y * 0.5 + 0.5;
-    vec3 skyBounce = mix(vec3(0.06, 0.08, 0.12), uAmbientColor, hemi);
+    vec3 skyBounce = mix(vec3(0.08, 0.10, 0.14), uAmbientColor, hemi);
     vec3 ambient = skyBounce * uAmbientIntensity * mix(albedo, vec3(1.0), metallic * 0.28);
 
     vec3 color = ambient + Lo + uEmissive;
@@ -358,7 +391,192 @@ void main() {
     // ACES-like filmic tone mapping + gamma correction
     color = color / (color + vec3(1.0));
     color = pow(clamp(color, 0.0001, 1.0), vec3(1.0 / 2.2));
+
+    // Exponential Height & Distance Atmospheric Fog synced with Sky Horizon
+    if (uFogEnabled != 0) {
+        vec3 rayVec = vWorldPos - uCameraPos;
+        float dist = length(rayVec);
+        float fogDist = max(dist - uFogStartDist, 0.0);
+        float heightAtten = exp(-max(vWorldPos.y, 0.0) * max(uFogFalloff, 0.05) * 0.16);
+        float fogFactor = 1.0 - exp(-fogDist * uFogDensity * heightAtten);
+        fogFactor = clamp(max(fogFactor, smoothstep(320.0, 860.0, dist)), 0.0, 1.0);
+        vec3 fogTarget = mix(uHorizonColor, uFogColor, 0.45);
+        if (uHasDirLight != 0) {
+            float scatter = pow(max(dot(normalize(rayVec), normalize(-uDirLightDir)), 0.0), 8.0);
+            fogTarget += uDirLightColor * scatter * 0.14;
+        }
+        color = mix(color, clamp(fogTarget, 0.0, 1.0), fogFactor);
+    }
+
     fragColor = vec4(color, uAlpha);
+}
+)";
+
+// Pass 0: Atmospheric Sky + Solar Corona + Procedural 3D Volumetric-Style Cumulus Clouds
+const char* kSkyVertexShaderSrc = R"(#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aPos;
+
+out vec2 vNdc;
+
+void main() {
+    vNdc = aPos;
+    gl_Position = vec4(aPos, 0.9999, 1.0);
+}
+)";
+
+const char* kSkyFragmentShaderSrc = R"(#version 300 es
+precision highp float;
+
+in vec2 vNdc;
+
+uniform mat4 uInvViewProj;
+uniform vec3 uCameraPos;
+
+// Sky Atmosphere
+uniform vec3 uZenithColor;
+uniform vec3 uHorizonColor;
+uniform float uRayleighScatter;
+uniform float uMieScatter;
+uniform float uSunDiscSize;
+uniform float uSunGlowIntensity;
+
+// Sun (DirectionalLight)
+uniform int uHasDirLight;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform float uSunIntensity;
+
+// Volumetric Clouds
+uniform int uCloudsEnabled;
+uniform float uCloudCoverage;
+uniform float uCloudDensity;
+uniform float uCloudAltitude;
+uniform float uCloudScale;
+uniform float uCloudWindSpeed;
+uniform float uTimeSec;
+
+// Fog Horizon Blend
+uniform int uFogEnabled;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform float uFogFalloff;
+
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbmClouds(vec2 p) {
+    float val = 0.0;
+    float amp = 0.52;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    for (int i = 0; i < 4; ++i) {
+        val += amp * valueNoise(p);
+        p = rot * p * 2.05 + vec2(13.7, 7.3);
+        amp *= 0.50;
+    }
+    return val;
+}
+
+void main() {
+    vec4 worldFar = uInvViewProj * vec4(vNdc, 1.0, 1.0);
+    vec3 worldPos = worldFar.xyz / max(abs(worldFar.w), 0.0001);
+    vec3 rayDir = normalize(worldPos - uCameraPos);
+
+    float elev = clamp(rayDir.y, 0.0, 1.0);
+    float scatterPow = mix(0.66, 0.36, clamp(uRayleighScatter * 0.5, 0.0, 1.0));
+    vec3 skyCol = mix(uHorizonColor, uZenithColor, pow(elev, scatterPow));
+
+    // Rayleigh horizon brightening band
+    float horizonGlow = exp(-elev * 10.0) * 0.14 * clamp(uRayleighScatter, 0.0, 2.0);
+    skyCol += mix(uHorizonColor, vec3(0.85, 0.92, 1.0), 0.55) * horizonGlow;
+
+    if (rayDir.y < 0.0) {
+        skyCol = mix(uHorizonColor, uHorizonColor * 0.68, clamp(-rayDir.y * 3.0, 0.0, 1.0));
+    }
+
+    // Sun Disc & Atmospheric Mie Scattering Halo
+    float sunCos = 0.0;
+    if (uHasDirLight != 0) {
+        vec3 sunDir = normalize(uSunDir);
+        sunCos = max(dot(rayDir, sunDir), 0.0);
+        float energy = clamp(uSunIntensity * 0.34, 0.15, 2.2);
+        float mieWide = pow(sunCos, 6.0) * 0.22 * uMieScatter;
+        float mieTight = pow(sunCos, 48.0) * 0.48 * uSunGlowIntensity;
+        float discEdge = 1.0 - 0.00048 * max(uSunDiscSize, 0.2);
+        float sunDisc = smoothstep(discEdge - 0.00028, discEdge, sunCos) * 2.1 * uSunGlowIntensity;
+        skyCol += uSunColor * energy * (mieWide + mieTight + sunDisc);
+    }
+
+    // Volumetric-style 3D layered cumulus clouds sweeping across sky
+    if (uCloudsEnabled != 0 && rayDir.y > 0.012) {
+        float alt = max(uCloudAltitude, 0.35) * 145.0;
+        float t = alt / (rayDir.y + 0.092);
+        vec2 hitXZ = uCameraPos.xz + rayDir.xz * t;
+
+        // Slight diagonal bank alignment matching sunlit cumulus sweep
+        float ca = 0.87;
+        float sa = 0.49;
+        vec2 rotXZ = vec2(hitXZ.x * ca - hitXZ.y * sa, hitXZ.x * sa + hitXZ.y * ca);
+        vec2 wind = vec2(uTimeSec * uCloudWindSpeed * 18.0, uTimeSec * uCloudWindSpeed * 6.5);
+        vec2 cloudUv = rotXZ * (0.0032 * max(uCloudScale, 0.25)) + wind;
+
+        float baseFbm = fbmClouds(cloudUv);
+        float detailFbm = fbmClouds(cloudUv * 2.35 + vec2(4.2, -2.9));
+        float shape = baseFbm * 0.78 + detailFbm * 0.22;
+
+        // Subtle macro diagonal sweep bias (clear blue upper-left, denser cumulus mid/right sweep)
+        float diagBias = clamp((rayDir.x * 0.45 + 0.55) * 0.14 - pow(max(rayDir.y - 0.35, 0.0), 1.4) * 0.22, -0.18, 0.16);
+        float threshold = clamp(1.0 - uCloudCoverage - diagBias, 0.10, 0.90);
+        float cloudAlpha = smoothstep(threshold, threshold + 0.24, shape);
+        cloudAlpha *= clamp(uCloudDensity, 0.0, 1.5);
+
+        // Directional self-shadowing along sun vector for 3D puff volume
+        vec2 sunStep = normalize(vec2(uSunDir.x + 0.001, uSunDir.z + 0.001)) * 0.28;
+        float shadowSample = fbmClouds(cloudUv + sunStep);
+        float lit = clamp((baseFbm - shadowSample) * 2.4 + 0.62, 0.0, 1.0);
+        lit = mix(lit, 1.0, smoothstep(0.08, 0.45, rayDir.y) * 0.25);
+
+        vec3 shadowCol = mix(uHorizonColor * 0.82, vec3(0.46, 0.58, 0.75), 0.55);
+        vec3 litCol = vec3(0.96, 0.97, 0.99) + (uHasDirLight != 0 ? uSunColor * 0.12 : vec3(0.0));
+        vec3 cloudCol = mix(shadowCol, litCol, lit);
+
+        // Forward silver-lining rim glow around sunlit fringes
+        if (uHasDirLight != 0) {
+            float silverLining = pow(sunCos, 8.0) * (1.0 - cloudAlpha * 0.65) * 0.35;
+            cloudCol += uSunColor * silverLining;
+        }
+
+        // Fade smoothly into distant horizon mist
+        float horizonFade = smoothstep(0.014, 0.17, rayDir.y);
+        skyCol = mix(skyCol, cloudCol, clamp(cloudAlpha * horizonFade, 0.0, 0.96));
+    }
+
+    // Horizon atmospheric veil matching ExponentialHeightFog seamlessly
+    if (uFogEnabled != 0) {
+        float fogBand = exp(-max(rayDir.y, 0.0) * mix(22.0, 7.0, clamp(uFogFalloff, 0.0, 1.0))) *
+                        clamp(uFogDensity * 180.0, 0.0, 0.75);
+        vec3 horizonAtmos = mix(uHorizonColor, uFogColor, 0.45);
+        skyCol = mix(skyCol, horizonAtmos, fogBand);
+    }
+
+    fragColor = vec4(clamp(skyCol, 0.0, 1.0), 1.0);
 }
 )";
 
@@ -437,7 +655,7 @@ bool Renderer::Initialize() {
     m_gpuMemTracker.SetShadowMap(m_shadowMap.GetGpuBytes(), m_shadowMap.IsValid() ? 2u : 0u);
     m_profiler.Initialize();
 
-    if (!BuildBuiltinMeshes()) {
+    if (!BuildBuiltinMeshes() || !BuildSkyQuad()) {
         ASTA_LOGE("Renderer failed to build built-in procedural meshes.");
         return false;
     }
@@ -458,6 +676,7 @@ void Renderer::Shutdown() {
     m_planeMesh.Destroy();
     m_cylinderMesh.Destroy();
     m_coneMesh.Destroy();
+    m_capsuleMesh.Destroy();
     m_skinnedHumanoidMesh.Destroy();
     if (m_terrainMesh.IsValid()) {
         m_gpuMemTracker.RemoveMeshBuffer(m_terrainMesh.GetStaticGpuBytes(), 4u);
@@ -472,7 +691,9 @@ void Renderer::Shutdown() {
     m_gizmoRotate.Destroy();
     m_gizmoScale.Destroy();
     m_lightDiamond.Destroy();
+    m_envMarkersMesh.Destroy();
     m_physicsDebugMesh.Destroy();
+    DestroySkyQuad();
 
     m_shadowMap.Destroy();
     m_textures.ShutdownGpu();
@@ -480,6 +701,7 @@ void Renderer::Shutdown() {
     m_gpuMemTracker.Reset();
 
     m_pbrShader.Destroy();
+    m_skyShader.Destroy();
     m_shadowShader.Destroy();
     m_lineShader.Destroy();
     m_initialized = false;
@@ -615,11 +837,45 @@ u64 Renderer::GetTotalGpuMemoryBytes() const {
 bool Renderer::BuildShaders() {
     const bool pbrOk = m_pbrShader.CompileFromSource(
         kPbrVertexShaderSrc, kPbrFragmentShaderSrc, "ASTA_PBRStandard");
+    const bool skyOk = m_skyShader.CompileFromSource(
+        kSkyVertexShaderSrc, kSkyFragmentShaderSrc, "ASTA_SkyAtmosphere");
     const bool shadowOk = m_shadowShader.CompileFromSource(
         kShadowVertexShaderSrc, kShadowFragmentShaderSrc, "ASTA_ShadowDepth");
     const bool lineOk = m_lineShader.CompileFromSource(
         kLineVertexShaderSrc, kLineFragmentShaderSrc, "ASTA_DebugLine");
-    return pbrOk && shadowOk && lineOk;
+    return pbrOk && skyOk && shadowOk && lineOk;
+}
+
+bool Renderer::BuildSkyQuad() {
+    DestroySkyQuad();
+    const f32 quadVerts[12] = {
+        -1.0f, -1.0f,
+         1.0f, -1.0f,
+         1.0f,  1.0f,
+        -1.0f, -1.0f,
+         1.0f,  1.0f,
+        -1.0f,  1.0f
+    };
+    glGenVertexArrays(1, &m_skyQuadVao);
+    glGenBuffers(1, &m_skyQuadVbo);
+    glBindVertexArray(m_skyQuadVao);
+    glBindBuffer(GL_ARRAY_BUFFER, m_skyQuadVbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quadVerts), quadVerts, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(f32), nullptr);
+    glBindVertexArray(0);
+    return m_skyQuadVao != 0;
+}
+
+void Renderer::DestroySkyQuad() {
+    if (m_skyQuadVbo != 0) {
+        glDeleteBuffers(1, &m_skyQuadVbo);
+        m_skyQuadVbo = 0;
+    }
+    if (m_skyQuadVao != 0) {
+        glDeleteVertexArrays(1, &m_skyQuadVao);
+        m_skyQuadVao = 0;
+    }
 }
 
 bool Renderer::BuildBuiltinMeshes() {
@@ -628,24 +884,27 @@ bool Renderer::BuildBuiltinMeshes() {
     m_planeMesh = Mesh::CreatePlane(14.0f, 1);
     m_cylinderMesh = Mesh::CreateCylinder(0.6f, 1.5f, 24);
     m_coneMesh = Mesh::CreateCone(0.68f, 1.6f, 24);
+    m_capsuleMesh = Mesh::CreateCapsule(0.55f, 1.0f, 24, 8);
     m_skinnedHumanoidMesh = Mesh::CreateSkinnedHumanoid();
 
     m_gpuMemTracker.AddMeshBuffer(
         m_cubeMesh.GetStaticGpuBytes() + m_sphereMesh.GetStaticGpuBytes() +
         m_planeMesh.GetStaticGpuBytes() + m_cylinderMesh.GetStaticGpuBytes() +
-        m_coneMesh.GetStaticGpuBytes() + m_skinnedHumanoidMesh.GetStaticGpuBytes(),
-        30u
+        m_coneMesh.GetStaticGpuBytes() + m_capsuleMesh.GetStaticGpuBytes() +
+        m_skinnedHumanoidMesh.GetStaticGpuBytes(),
+        32u
     );
 
-    m_gridMesh = LineMesh::CreateGrid(16, 0.5f);
-    m_axesMesh = LineMesh::CreateAxes(2.2f);
+    m_gridMesh = LineMesh::CreateGrid(36, 1.0f);
+    m_axesMesh = LineMesh::CreateAxes(2.4f);
     m_gizmoTranslate = LineMesh::CreateGizmoTranslate(1.45f);
     m_gizmoRotate = LineMesh::CreateGizmoRotate(1.18f, 36);
     m_gizmoScale = LineMesh::CreateGizmoScale(1.35f);
     m_lightDiamond = LineMesh::CreateLightDiamond(0.28f);
 
     return m_cubeMesh.IsValid() && m_sphereMesh.IsValid() && m_planeMesh.IsValid() &&
-           m_cylinderMesh.IsValid() && m_coneMesh.IsValid() && m_skinnedHumanoidMesh.IsValid();
+           m_cylinderMesh.IsValid() && m_coneMesh.IsValid() && m_capsuleMesh.IsValid() &&
+           m_skinnedHumanoidMesh.IsValid();
 }
 
 void Renderer::QueryGlCapabilities() {
@@ -670,6 +929,7 @@ const Mesh* Renderer::ResolveMesh(const Entity& entity) const {
         case EntityType::Plane:    return &m_planeMesh;
         case EntityType::Cylinder: return &m_cylinderMesh;
         case EntityType::Cone:     return &m_coneMesh;
+        case EntityType::Capsule:  return &m_capsuleMesh;
         case EntityType::CustomMesh: {
             const auto it = m_customMeshes.find(entity.customMeshId);
             if (it != m_customMeshes.end() && it->second.IsValid()) {
@@ -711,7 +971,9 @@ void Renderer::RenderFrame(
     const PhysicsWorld* physicsWorld,
     const TerrainSystem* terrain,
     const VehiclePhysicsSystem* vehicleSystem,
-    const AnimationSystem* animationSystem
+    const AnimationSystem* animationSystem,
+    f32 deltaTimeSec,
+    GizmoAxisLock axisLock
 ) {
     outStats.drawCalls = 0;
     outStats.triangleCount = 0;
@@ -730,6 +992,7 @@ void Renderer::RenderFrame(
 
     if (!m_initialized) return;
 
+    m_skyTimeSec += Clamp(deltaTimeSec, 0.0f, 0.1f);
     m_profiler.BeginFrame();
 
     const bool terrainActive = (terrain != nullptr && terrain->IsEnabled());
@@ -749,12 +1012,19 @@ void Renderer::RenderFrame(
     const u32 selectedId = scene.GetSelectedEntityId();
     const Frustum frustum = Frustum::FromViewProjection(viewProj);
 
-    // Gather active lights & cull/bucket mesh entities in a single pass
+    // Gather active lights, environment actors & cull/bucket mesh entities in a single pass
     const Entity* dirLight = nullptr;
     std::array<const Entity*, 4> pointLights{};
     size_t pointLightCount = 0;
     std::array<const Entity*, 2> spotLights{};
     size_t spotLightCount = 0;
+
+    bool foundSky = false, skyVisible = false;
+    bool foundClouds = false, cloudsVisible = false;
+    bool foundFog = false, fogVisible = false;
+    bool foundSkyLight = false, skyLightVisible = false;
+    Vec3 skyLightColor = scene.GetAmbientColor();
+    f32 skyLightIntensity = scene.GetAmbientIntensity();
 
     m_shadowBatcher.Clear();
     m_pbrBatcher.Clear();
@@ -769,7 +1039,26 @@ void Renderer::RenderFrame(
 
     bool hasComponentGizmos = (scene.GetSelectedIds().size() > 1);
     for (const Entity& e : scene.GetEntities()) {
-        if (!scene.IsEffectivelyVisible(e.id)) continue;
+        const bool isVis = scene.IsEffectivelyVisible(e.id);
+        if (e.type == EntityType::SkyAtmosphere) {
+            foundSky = true;
+            if (isVis) skyVisible = true;
+        } else if (e.type == EntityType::VolumetricCloud) {
+            foundClouds = true;
+            if (isVis) cloudsVisible = true;
+        } else if (e.type == EntityType::ExponentialHeightFog) {
+            foundFog = true;
+            if (isVis) fogVisible = true;
+        } else if (e.type == EntityType::SkyLight) {
+            foundSkyLight = true;
+            if (isVis) {
+                skyLightVisible = true;
+                skyLightColor = e.light.color;
+                skyLightIntensity = e.light.intensity;
+            }
+        }
+
+        if (!isVis) continue;
 
         if (e.camera.enabled || e.audio.enabled || e.character.enabled) {
             hasComponentGizmos = true;
@@ -882,19 +1171,33 @@ void Renderer::RenderFrame(
         m_pbrBatcher.Finalize();
     }
 
+    const bool fallbackEnv = scene.AllowFallbackEnvironment();
+    const bool skyActive = (foundSky ? skyVisible : fallbackEnv) && (m_renderMode != RenderMode::Wireframe);
+    const bool cloudsActive = (foundClouds ? cloudsVisible : fallbackEnv) && skyActive;
+    const bool fogActive = (foundFog ? fogVisible : fallbackEnv) && (m_renderMode != RenderMode::Wireframe);
+
+    const Vec3 effectiveAmbientColor = (foundSkyLight && skyLightVisible)
+        ? skyLightColor
+        : scene.GetAmbientColor();
+    const f32 effectiveAmbientIntensity = (scene.GetAmbientIntensity() <= 0.001f)
+        ? 0.0f
+        : ((foundSkyLight && !skyLightVisible)
+            ? 0.0f
+            : (foundSkyLight ? skyLightIntensity : scene.GetAmbientIntensity()));
+
     const bool shadowsActive = (dirLight != nullptr && dirLight->light.castShadows && m_shadowMap.IsValid() &&
                                 m_renderMode != RenderMode::Unlit && m_renderMode != RenderMode::Wireframe);
 
     // ================= PASS 1: REAL-TIME SHADOW DEPTH MAP =================
-    Vec3 dirLightDir{-0.45f, -0.78f, -0.42f};
+    Vec3 dirLightDir{-0.22f, -0.44f, 0.87f};
     if (dirLight) {
         dirLightDir = ComputeLightDirection(*dirLight);
     }
 
     if (shadowsActive && m_shadowShader.IsValid()) {
-        const Vec3 lightPos = -dirLightDir * 14.0f;
+        const Vec3 lightPos = -dirLightDir * 16.0f;
         const Mat4 lightView = Mat4::LookAt(lightPos, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
-        const Mat4 lightProj = Mat4::Ortho(-8.5f, 8.5f, -8.5f, 8.5f, 1.0f, 34.0f);
+        const Mat4 lightProj = Mat4::Ortho(-11.0f, 11.0f, -11.0f, 11.0f, 1.0f, 40.0f);
         m_shadowMap.SetLightSpaceMatrix(lightProj * lightView);
 
         m_shadowMap.BeginPass();
@@ -960,8 +1263,61 @@ void Renderer::RenderFrame(
         m_shadowMap.EndPass(m_viewportWidth, m_viewportHeight);
     }
 
-    // ================= PASS 2: MAIN FORWARD PBR PASS =================
+    // ================= PASS 0 & PASS 2: SKY ATMOSPHERE + MAIN FORWARD PBR PASS =================
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    if (skyActive && m_skyShader.IsValid() && m_skyQuadVao != 0) {
+        Mat4 invViewProj = Mat4::Identity();
+        viewProj.Inverse(invViewProj);
+        const auto& skyCfg = scene.GetSkyAtmosphereSettings();
+        const auto& cloudCfg = scene.GetVolumetricCloudSettings();
+        const auto& fogCfg = scene.GetHeightFogSettings();
+
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        m_skyShader.Bind();
+        m_skyShader.SetMat4("uInvViewProj", invViewProj);
+        m_skyShader.SetVec3("uCameraPos", cameraPos);
+        m_skyShader.SetVec3("uZenithColor", {skyCfg.zenithR, skyCfg.zenithG, skyCfg.zenithB});
+        m_skyShader.SetVec3("uHorizonColor", {skyCfg.horizonR, skyCfg.horizonG, skyCfg.horizonB});
+        m_skyShader.SetFloat("uRayleighScatter", skyCfg.rayleighScatter);
+        m_skyShader.SetFloat("uMieScatter", skyCfg.mieScatter);
+        m_skyShader.SetFloat("uSunDiscSize", skyCfg.sunDiscSize);
+        m_skyShader.SetFloat("uSunGlowIntensity", skyCfg.sunGlowIntensity);
+
+        m_skyShader.SetInt("uHasDirLight", dirLight ? 1 : 0);
+        if (dirLight) {
+            m_skyShader.SetVec3("uSunDir", (-dirLightDir).Normalized());
+            m_skyShader.SetVec3("uSunColor", dirLight->light.color);
+            m_skyShader.SetFloat("uSunIntensity", dirLight->light.intensity);
+        } else {
+            m_skyShader.SetVec3("uSunDir", Vec3{0.22f, 0.44f, -0.87f}.Normalized());
+            m_skyShader.SetVec3("uSunColor", Vec3{1.0f, 0.97f, 0.92f});
+            m_skyShader.SetFloat("uSunIntensity", 0.0f);
+        }
+
+        m_skyShader.SetInt("uCloudsEnabled", cloudsActive ? 1 : 0);
+        m_skyShader.SetFloat("uCloudCoverage", cloudCfg.coverage);
+        m_skyShader.SetFloat("uCloudDensity", cloudCfg.density);
+        m_skyShader.SetFloat("uCloudAltitude", cloudCfg.altitude);
+        m_skyShader.SetFloat("uCloudScale", cloudCfg.cloudScale);
+        m_skyShader.SetFloat("uCloudWindSpeed", cloudCfg.windSpeed);
+        m_skyShader.SetFloat("uTimeSec", m_skyTimeSec);
+
+        m_skyShader.SetInt("uFogEnabled", fogActive ? 1 : 0);
+        m_skyShader.SetVec3("uFogColor", {fogCfg.colorR, fogCfg.colorG, fogCfg.colorB});
+        m_skyShader.SetFloat("uFogDensity", fogCfg.density);
+        m_skyShader.SetFloat("uFogFalloff", fogCfg.horizonFalloff);
+
+        glBindVertexArray(m_skyQuadVao);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindVertexArray(0);
+        Shader::Unbind();
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+        ++outStats.drawCalls;
+        outStats.triangleCount += 2;
+    }
 
     const bool drawSolid = (m_renderMode != RenderMode::Wireframe);
     const bool drawWire = (m_renderMode == RenderMode::Wireframe || m_renderMode == RenderMode::LitWire);
@@ -981,14 +1337,17 @@ void Renderer::RenderFrame(
             albedoTex->Bind(0);
             m_pbrShader.SetInt("uAlbedoMap", 0);
             m_pbrShader.SetInt("uUseAlbedoMap", 1);
+            m_pbrShader.SetInt("uUseWorldChecker", 0);
         } else if (mat->useCheckerPattern) {
             m_textures.GetChecker().Bind(0);
             m_pbrShader.SetInt("uAlbedoMap", 0);
-            m_pbrShader.SetInt("uUseAlbedoMap", 1);
+            m_pbrShader.SetInt("uUseAlbedoMap", 0);
+            m_pbrShader.SetInt("uUseWorldChecker", 1);
         } else {
             m_textures.GetDefaultWhite().Bind(0);
             m_pbrShader.SetInt("uAlbedoMap", 0);
             m_pbrShader.SetInt("uUseAlbedoMap", 0);
+            m_pbrShader.SetInt("uUseWorldChecker", 0);
         }
 
         const Texture* normalTex = m_textures.GetTexture(mat->normalTextureId);
@@ -1015,8 +1374,17 @@ void Renderer::RenderFrame(
         m_pbrShader.SetVec3("uCameraPos", cameraPos);
         m_pbrShader.SetInt("uShadingMode", m_renderMode == RenderMode::Unlit ? 1 : 0);
 
-        m_pbrShader.SetVec3("uAmbientColor", scene.GetAmbientColor());
-        m_pbrShader.SetFloat("uAmbientIntensity", scene.GetAmbientIntensity());
+        m_pbrShader.SetVec3("uAmbientColor", effectiveAmbientColor);
+        m_pbrShader.SetFloat("uAmbientIntensity", effectiveAmbientIntensity);
+
+        const auto& skyCfg = scene.GetSkyAtmosphereSettings();
+        const auto& fogCfg = scene.GetHeightFogSettings();
+        m_pbrShader.SetInt("uFogEnabled", fogActive ? 1 : 0);
+        m_pbrShader.SetVec3("uFogColor", {fogCfg.colorR, fogCfg.colorG, fogCfg.colorB});
+        m_pbrShader.SetVec3("uHorizonColor", {skyCfg.horizonR, skyCfg.horizonG, skyCfg.horizonB});
+        m_pbrShader.SetFloat("uFogDensity", fogCfg.density);
+        m_pbrShader.SetFloat("uFogStartDist", fogCfg.startDistance);
+        m_pbrShader.SetFloat("uFogFalloff", fogCfg.horizonFalloff);
 
         m_pbrShader.SetInt("uShadowsEnabled", shadowsActive ? 1 : 0);
         if (shadowsActive) {
@@ -1179,9 +1547,14 @@ void Renderer::RenderFrame(
 
         if (m_showGrid && m_gridMesh.IsValid() && !isPlaying) {
             m_lineShader.SetInt("uEnableDistanceFade", 1);
-            m_lineShader.SetFloat("uFadeStart", 3.5f);
-            m_lineShader.SetFloat("uFadeEnd", 8.2f);
+            m_lineShader.SetFloat("uFadeStart", 14.0f);
+            m_lineShader.SetFloat("uFadeEnd", 36.0f);
+            if (skyActive) {
+                m_lineShader.SetInt("uUseOverrideColor", 1);
+                m_lineShader.SetVec4("uOverrideColor", {0.42f, 0.46f, 0.52f, 0.14f});
+            }
             m_gridMesh.Draw();
+            m_lineShader.SetInt("uUseOverrideColor", 0);
             ++outStats.drawCalls;
             outStats.lineCount += m_gridMesh.GetLineCount();
         }
@@ -1220,23 +1593,106 @@ void Renderer::RenderFrame(
             }
         }
 
-        // Light markers in Editor mode
-        if (!isPlaying && m_lightDiamond.IsValid()) {
+        // Light & UE5 Environment Actor viewport icons in Editor mode
+        if (!isPlaying) {
+            m_envMarkerVertsScratch.clear();
+            auto pushSeg = [&](const Vec3& a, const Vec3& b, const Vec4& col) {
+                m_envMarkerVertsScratch.push_back({a, col});
+                m_envMarkerVertsScratch.push_back({b, col});
+            };
+            auto pushCircleXY = [&](const Vec3& c, f32 r, i32 segs, const Vec4& col, f32 startAngle = 0.0f, f32 arcSpan = 6.2831853f) {
+                for (i32 s = 0; s < segs; ++s) {
+                    const f32 a0 = startAngle + arcSpan * (static_cast<f32>(s) / static_cast<f32>(segs));
+                    const f32 a1 = startAngle + arcSpan * (static_cast<f32>(s + 1) / static_cast<f32>(segs));
+                    pushSeg(
+                        {c.x + std::cos(a0) * r, c.y + std::sin(a0) * r, c.z},
+                        {c.x + std::cos(a1) * r, c.y + std::sin(a1) * r, c.z},
+                        col
+                    );
+                }
+            };
+
             m_lineShader.SetInt("uEnableDistanceFade", 0);
             m_lineShader.SetInt("uUseOverrideColor", 1);
             for (const Entity& e : scene.GetEntities()) {
                 if (!scene.IsEffectivelyVisible(e.id)) continue;
-                if (!e.hasLightComponent) {
-                    continue;
+                const Vec3 p = scene.GetWorldMatrix(e.id).GetTranslation();
+                const bool isSel = scene.IsSelected(e.id);
+                const Vec4 selAmber{1.0f, 0.78f, 0.22f, 1.0f};
+
+                if (e.type == EntityType::DirectionalLight) {
+                    const Vec4 col = isSel ? selAmber : Vec4{0.96f, 0.96f, 0.92f, 0.95f};
+                    pushCircleXY(p, 0.14f, 12, col);
+                    for (i32 k = 0; k < 8; ++k) {
+                        const f32 ang = static_cast<f32>(k) * (6.2831853f / 8.0f);
+                        pushSeg(
+                            {p.x + std::cos(ang) * 0.19f, p.y + std::sin(ang) * 0.19f, p.z},
+                            {p.x + std::cos(ang) * 0.29f, p.y + std::sin(ang) * 0.29f, p.z},
+                            col
+                        );
+                    }
+                    const Vec3 fwd = ComputeLightDirection(e) * 0.55f;
+                    pushSeg(p, p + fwd, {0.98f, 0.86f, 0.45f, 0.95f});
+                } else if (e.type == EntityType::SkyLight) {
+                    const Vec4 col = isSel ? selAmber : Vec4{0.92f, 0.96f, 1.0f, 0.95f};
+                    pushCircleXY(p, 0.22f, 12, col, 0.0f, 3.1415926f);
+                    pushSeg({p.x - 0.22f, p.y, p.z}, {p.x + 0.22f, p.y, p.z}, col);
+                    pushSeg({p.x - 0.12f, p.y - 0.05f, p.z}, {p.x - 0.14f, p.y - 0.22f, p.z}, col);
+                    pushSeg({p.x, p.y - 0.05f, p.z}, {p.x, p.y - 0.25f, p.z}, col);
+                    pushSeg({p.x + 0.12f, p.y - 0.05f, p.z}, {p.x + 0.14f, p.y - 0.22f, p.z}, col);
+                } else if (e.type == EntityType::VolumetricCloud) {
+                    const Vec4 col = isSel ? selAmber : Vec4{0.94f, 0.97f, 1.0f, 0.95f};
+                    pushSeg({p.x - 0.22f, p.y - 0.06f, p.z}, {p.x + 0.22f, p.y - 0.06f, p.z}, col);
+                    pushCircleXY({p.x - 0.10f, p.y - 0.02f, p.z}, 0.11f, 8, col, 0.2f, 2.9f);
+                    pushCircleXY({p.x + 0.04f, p.y + 0.03f, p.z}, 0.13f, 8, col, -0.2f, 3.2f);
+                    pushCircleXY({p.x + 0.15f, p.y - 0.01f, p.z}, 0.09f, 6, col, -0.5f, 2.8f);
+                } else if (e.type == EntityType::SkyAtmosphere) {
+                    const Vec4 col = isSel ? selAmber : Vec4{0.84f, 0.92f, 1.0f, 0.95f};
+                    pushCircleXY({p.x, p.y - 0.06f, p.z}, 0.16f, 10, col, 0.0f, 3.1415926f);
+                    pushSeg({p.x - 0.24f, p.y - 0.06f, p.z}, {p.x + 0.24f, p.y - 0.06f, p.z}, col);
+                    pushSeg({p.x, p.y + 0.14f, p.z}, {p.x, p.y + 0.24f, p.z}, col);
+                    pushSeg({p.x - 0.17f, p.y + 0.08f, p.z}, {p.x - 0.24f, p.y + 0.15f, p.z}, col);
+                    pushSeg({p.x + 0.17f, p.y + 0.08f, p.z}, {p.x + 0.24f, p.y + 0.15f, p.z}, col);
+                } else if (e.type == EntityType::ExponentialHeightFog) {
+                    const Vec4 col = isSel ? selAmber : Vec4{0.86f, 0.93f, 1.0f, 0.92f};
+                    pushSeg({p.x - 0.22f, p.y + 0.06f, p.z}, {p.x + 0.22f, p.y + 0.06f, p.z}, col);
+                    pushSeg({p.x - 0.18f, p.y - 0.02f, p.z}, {p.x + 0.20f, p.y - 0.02f, p.z}, col);
+                    pushSeg({p.x - 0.24f, p.y - 0.10f, p.z}, {p.x + 0.16f, p.y - 0.10f, p.z}, col);
+                } else if (e.type == EntityType::PlayerStart) {
+                    const Vec4 col = isSel ? selAmber : Vec4{0.92f, 0.94f, 0.98f, 0.95f};
+                    const Vec3 base{p.x, p.y - 0.25f, p.z};
+                    // Vertical flag pole & banner
+                    pushSeg(base, {p.x, p.y + 0.26f, p.z}, col);
+                    pushSeg({p.x, p.y + 0.26f, p.z}, {p.x + 0.24f, p.y + 0.18f, p.z}, col);
+                    pushSeg({p.x + 0.24f, p.y + 0.18f, p.z}, {p.x, p.y + 0.08f, p.z}, col);
+                    // Spawn ring pad
+                    for (i32 s = 0; s < 12; ++s) {
+                        const f32 a0 = 6.2831853f * (static_cast<f32>(s) / 12.0f);
+                        const f32 a1 = 6.2831853f * (static_cast<f32>(s + 1) / 12.0f);
+                        pushSeg(
+                            {base.x + std::cos(a0) * 0.22f, base.y, base.z + std::sin(a0) * 0.22f},
+                            {base.x + std::cos(a1) * 0.22f, base.y, base.z + std::sin(a1) * 0.22f},
+                            col
+                        );
+                    }
+                } else if (e.hasLightComponent && m_lightDiamond.IsValid()) {
+                    const Vec4 markerColor = isSel
+                        ? Vec4{1.0f, 0.92f, 0.45f, 1.0f}
+                        : Vec4{e.light.color.x, e.light.color.y, e.light.color.z, 0.95f};
+                    m_lineShader.SetVec4("uOverrideColor", markerColor);
+                    m_lineShader.SetMat4("uModel", Mat4::Translate(p));
+                    m_lightDiamond.Draw();
+                    ++outStats.drawCalls;
+                    outStats.lineCount += m_lightDiamond.GetLineCount();
                 }
-                const Vec4 markerColor = scene.IsSelected(e.id)
-                    ? Vec4{1.0f, 0.92f, 0.45f, 1.0f}
-                    : Vec4{e.light.color.x, e.light.color.y, e.light.color.z, 0.95f};
-                m_lineShader.SetVec4("uOverrideColor", markerColor);
-                m_lineShader.SetMat4("uModel", Mat4::Translate(scene.GetWorldMatrix(e.id).GetTranslation()));
-                m_lightDiamond.Draw();
+            }
+
+            if (!m_envMarkerVertsScratch.empty() && m_envMarkersMesh.UpdateDynamic(m_envMarkerVertsScratch)) {
+                m_lineShader.SetInt("uUseOverrideColor", 0);
+                m_lineShader.SetMat4("uModel", identity);
+                m_envMarkersMesh.Draw();
                 ++outStats.drawCalls;
-                outStats.lineCount += m_lightDiamond.GetLineCount();
+                outStats.lineCount += m_envMarkersMesh.GetLineCount();
             }
         }
 
@@ -1262,6 +1718,24 @@ void Renderer::RenderFrame(
                     m_gizmoTranslate.Draw();
                     ++outStats.drawCalls;
                     outStats.lineCount += m_gizmoTranslate.GetLineCount();
+                }
+
+                if (axisLock != GizmoAxisLock::Free) {
+                    const Vec4 lockGold{1.0f, 0.86f, 0.20f, 1.0f};
+                    Vec3 axisDir{1.0f, 0.0f, 0.0f};
+                    if (axisLock == GizmoAxisLock::Y) axisDir = {0.0f, 1.0f, 0.0f};
+                    else if (axisLock == GizmoAxisLock::Z) axisDir = {0.0f, 0.0f, 1.0f};
+                    const std::vector<LineVertex> lockGuide = {
+                        {pos - axisDir * 3.5f, lockGold},
+                        {pos + axisDir * 3.5f, lockGold}
+                    };
+                    if (m_physicsDebugMesh.UpdateDynamic(lockGuide)) {
+                        m_lineShader.SetMat4("uModel", identity);
+                        m_lineShader.SetInt("uUseOverrideColor", 0);
+                        m_physicsDebugMesh.Draw();
+                        ++outStats.drawCalls;
+                        outStats.lineCount += m_physicsDebugMesh.GetLineCount();
+                    }
                 }
                 glEnable(GL_DEPTH_TEST);
             }

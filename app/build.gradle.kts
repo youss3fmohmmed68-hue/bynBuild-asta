@@ -80,21 +80,11 @@ android {
       version = "3.22.1"
     }
   }
-  testOptions {
-    unitTests {
-      isIncludeAndroidResources = true
-    }
-  }
+  testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
   }
-}
-
-// Configure Robolectric's runtime artifact download on every unit-test task.
-tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-  systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
-  systemProperty("robolectric.dependency.repo.id", "central")
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files

@@ -105,6 +105,10 @@ void PhysicsWorld::BuildBaseLocalHalfExtents(const Entity& entity, Vec3& outHalf
             outHalf = {0.68f, 0.80f, 0.68f};
             outRadius = 0.68f;
             break;
+        case EntityType::Capsule:
+            outHalf = {0.55f, 1.05f, 0.55f};
+            outRadius = 0.55f;
+            break;
         case EntityType::CustomMesh:
             outHalf = {0.7f, 0.7f, 0.7f};
             outRadius = 0.7f;
@@ -238,7 +242,8 @@ void PhysicsWorld::Step(Scene& scene, const TerrainSystem* terrain, f32 frameDel
     // Keep mass/density synchronized and count bodies regardless of Play state
     for (Entity& e : scene.GetEntitiesMutable()) {
         if (e.type == EntityType::Group || e.type == EntityType::DirectionalLight ||
-            e.type == EntityType::PointLight || e.type == EntityType::SpotLight) {
+            e.type == EntityType::PointLight || e.type == EntityType::SpotLight ||
+            IsEnvironmentEntityType(e.type)) {
             continue;
         }
         if (e.physics.enabled) {

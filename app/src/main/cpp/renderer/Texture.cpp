@@ -114,17 +114,17 @@ Texture Texture::CreateCheckerboard(i32 size, i32 cells) {
             const bool isBorder = (x % cellSize == 0) || (y % cellSize == 0);
             const size_t idx = static_cast<size_t>((y * size + x) * 4);
             if (isBorder) {
-                pixels[idx + 0] = 64;
-                pixels[idx + 1] = 82;
-                pixels[idx + 2] = 104;
+                pixels[idx + 0] = 166;
+                pixels[idx + 1] = 160;
+                pixels[idx + 2] = 152;
             } else if (isLight) {
-                pixels[idx + 0] = 52;
-                pixels[idx + 1] = 63;
-                pixels[idx + 2] = 79;
+                pixels[idx + 0] = 218;
+                pixels[idx + 1] = 212;
+                pixels[idx + 2] = 204;
             } else {
-                pixels[idx + 0] = 36;
-                pixels[idx + 1] = 44;
-                pixels[idx + 2] = 56;
+                pixels[idx + 0] = 184;
+                pixels[idx + 1] = 178;
+                pixels[idx + 2] = 170;
             }
             pixels[idx + 3] = 255;
         }

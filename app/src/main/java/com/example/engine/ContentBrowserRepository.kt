@@ -77,6 +77,7 @@ class ContentBrowserRepository(private val context: Context) {
         seedContentIfMissing("Meshes/PR_Sphere.amesh", "primitive:Sphere")
         seedContentIfMissing("Meshes/PR_Cylinder.amesh", "primitive:Cylinder")
         seedContentIfMissing("Meshes/PR_Cone.amesh", "primitive:Cone")
+        seedContentIfMissing("Meshes/PR_Capsule.amesh", "primitive:Capsule")
         seedContentIfMissing("Meshes/PR_Plane.amesh", "primitive:Plane")
         seedContentIfMissing("Characters/Char_Humanoid12.achar", "character:Playable_Humanoid12:bones=12")
         seedContentIfMissing("Characters/Skel_Humanoid12.askel", "skeleton:Skel_Humanoid12:bones=12")
@@ -101,6 +102,7 @@ class ContentBrowserRepository(private val context: Context) {
         seedLegacyIfMissing("Meshes/PR_Sphere.amesh", "primitive:Sphere")
         seedLegacyIfMissing("Meshes/PR_Cylinder.amesh", "primitive:Cylinder")
         seedLegacyIfMissing("Meshes/PR_Cone.amesh", "primitive:Cone")
+        seedLegacyIfMissing("Meshes/PR_Capsule.amesh", "primitive:Capsule")
         seedLegacyIfMissing("Meshes/PR_Plane.amesh", "primitive:Plane")
         seedLegacyIfMissing("Animations/Skel_Humanoid12.askel", "skeleton:Skel_Humanoid12:bones=12")
         seedLegacyIfMissing("Animations/Clip_Idle.aanim", "clip:Clip_Idle:1")
@@ -524,6 +526,7 @@ class ContentBrowserRepository(private val context: Context) {
             .put("b", material.baseColor.z)
             .put("metallic", material.metallic)
             .put("roughness", material.roughness)
+            .put("alpha", material.alpha.toDouble())
             .toString()
         runCatching {
             File(File(contentRoot, "Materials").apply { mkdirs() }, "$clean.amat").writeText(json)
@@ -716,6 +719,7 @@ object SceneSerializer {
         shadowQuality: ShadowQuality,
         customClips: List<CustomAnimClipData> = emptyList(),
         entityCustomClipNames: Map<Int, String> = emptyMap(),
+        environment: EnvironmentStateUi = EnvironmentStateUi(),
     ): String {
         val root = JSONObject()
         root.put("sceneName", sceneName)
@@ -723,6 +727,33 @@ object SceneSerializer {
         root.put("ambientColor", vecToJson(ambientColor))
         root.put("ambientIntensity", ambientIntensity.toDouble())
         root.put("shadowQuality", shadowQuality.resolution)
+        root.put(
+            "skyAtmosphere",
+            JSONObject()
+                .put("zenithColor", vecToJson(environment.sky.zenithColor))
+                .put("horizonColor", vecToJson(environment.sky.horizonColor))
+                .put("rayleighScatter", environment.sky.rayleighScatter.toDouble())
+                .put("mieScatter", environment.sky.mieScatter.toDouble())
+                .put("sunDiscSize", environment.sky.sunDiscSize.toDouble())
+                .put("sunGlowIntensity", environment.sky.sunGlowIntensity.toDouble())
+        )
+        root.put(
+            "volumetricCloud",
+            JSONObject()
+                .put("coverage", environment.clouds.coverage.toDouble())
+                .put("density", environment.clouds.density.toDouble())
+                .put("altitude", environment.clouds.altitude.toDouble())
+                .put("cloudScale", environment.clouds.cloudScale.toDouble())
+                .put("windSpeed", environment.clouds.windSpeed.toDouble())
+        )
+        root.put(
+            "exponentialHeightFog",
+            JSONObject()
+                .put("fogColor", vecToJson(environment.fog.fogColor))
+                .put("density", environment.fog.density.toDouble())
+                .put("startDistance", environment.fog.startDistance.toDouble())
+                .put("horizonFalloff", environment.fog.horizonFalloff.toDouble())
+        )
 
         val clipArr = JSONArray()
         customClips.forEach { c ->
@@ -760,6 +791,7 @@ object SceneSerializer {
                     .put("emissive", vecToJson(m.emissive))
                     .put("useCheckerPattern", m.useCheckerPattern)
                     .put("uvTiling", m.uvTiling.toDouble())
+                    .put("alpha", m.alpha.toDouble())
             )
         }
         root.put("materials", matArr)
@@ -858,6 +890,7 @@ object SceneSerializer {
         val customClips: List<CustomAnimClipData> = emptyList(),
         val entityCustomClipNames: Map<Int, String> = emptyMap(),
         val schemaVersion: Int = 7,
+        val environment: EnvironmentStateUi = EnvironmentStateUi(),
     )
 
     fun fromJson(rawJson: String): LoadedScene? {
@@ -865,10 +898,41 @@ object SceneSerializer {
             val root = JSONObject(rawJson)
             val version = root.optInt("version", 2)
             val sceneName = root.optString("sceneName", "LoadedScene")
-            val ambientColor = jsonToVec(root.optJSONArray("ambientColor"), Vec3Data(0.58f, 0.68f, 0.84f))
-            val ambientIntensity = root.optDouble("ambientIntensity", 0.28).toFloat()
+            val ambientColor = jsonToVec(root.optJSONArray("ambientColor"), Vec3Data(0.58f, 0.72f, 0.90f))
+            val ambientIntensity = root.optDouble("ambientIntensity", 0.62).toFloat()
             val sqRes = root.optInt("shadowQuality", 1024)
             val shadowQuality = ShadowQuality.entries.firstOrNull { it.resolution == sqRes } ?: ShadowQuality.MEDIUM
+            val skyObj = root.optJSONObject("skyAtmosphere")
+            val sky = if (skyObj != null) {
+                SkyAtmosphereUi(
+                    zenithColor = jsonToVec(skyObj.optJSONArray("zenithColor"), Vec3Data(0.13f, 0.35f, 0.74f)),
+                    horizonColor = jsonToVec(skyObj.optJSONArray("horizonColor"), Vec3Data(0.48f, 0.67f, 0.89f)),
+                    rayleighScatter = skyObj.optDouble("rayleighScatter", 1.0).toFloat(),
+                    mieScatter = skyObj.optDouble("mieScatter", 0.95).toFloat(),
+                    sunDiscSize = skyObj.optDouble("sunDiscSize", 1.0).toFloat(),
+                    sunGlowIntensity = skyObj.optDouble("sunGlowIntensity", 1.35).toFloat(),
+                )
+            } else SkyAtmosphereUi()
+            val cloudObj = root.optJSONObject("volumetricCloud")
+            val clouds = if (cloudObj != null) {
+                VolumetricCloudUi(
+                    coverage = cloudObj.optDouble("coverage", 0.52).toFloat(),
+                    density = cloudObj.optDouble("density", 0.92).toFloat(),
+                    altitude = cloudObj.optDouble("altitude", 1.80).toFloat(),
+                    cloudScale = cloudObj.optDouble("cloudScale", 1.0).toFloat(),
+                    windSpeed = cloudObj.optDouble("windSpeed", 0.016).toFloat(),
+                )
+            } else VolumetricCloudUi()
+            val fogObj = root.optJSONObject("exponentialHeightFog")
+            val fog = if (fogObj != null) {
+                ExponentialHeightFogUi(
+                    fogColor = jsonToVec(fogObj.optJSONArray("fogColor"), Vec3Data(0.54f, 0.71f, 0.90f)),
+                    density = fogObj.optDouble("density", 0.0022).toFloat(),
+                    startDistance = fogObj.optDouble("startDistance", 16.0).toFloat(),
+                    horizonFalloff = fogObj.optDouble("horizonFalloff", 0.42).toFloat(),
+                )
+            } else ExponentialHeightFogUi()
+            val environment = EnvironmentStateUi(sky = sky, clouds = clouds, fog = fog)
 
             val customClips = mutableListOf<CustomAnimClipData>()
             val clipArr = root.optJSONArray("customClips")
@@ -918,6 +982,7 @@ object SceneSerializer {
                             emissive = jsonToVec(o.optJSONArray("emissive"), Vec3Data()),
                             useCheckerPattern = o.optBoolean("useCheckerPattern", false),
                             uvTiling = o.optDouble("uvTiling", 1.0).toFloat(),
+                            alpha = o.optDouble("alpha", 1.0).toFloat().coerceIn(0.05f, 1f),
                         )
                     )
                 }
@@ -1036,6 +1101,7 @@ object SceneSerializer {
                 customClips = customClips,
                 entityCustomClipNames = entityCustomClipNames,
                 schemaVersion = version,
+                environment = environment,
             )
         }.getOrNull()
     }

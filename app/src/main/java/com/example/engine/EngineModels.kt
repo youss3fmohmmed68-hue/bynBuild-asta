@@ -5,6 +5,20 @@ enum class ProjectionMode(val nativeValue: Int, val label: String) {
     ORTHOGRAPHIC(1, "Ortho"),
 }
 
+enum class CameraViewPreset(val nativeValue: Int, val label: String) {
+    PERSPECTIVE(0, "Persp"),
+    TOP(1, "Top"),
+    FRONT(2, "Front"),
+    SIDE(3, "Side"),
+}
+
+enum class GizmoAxisLock(val nativeValue: Int, val label: String) {
+    FREE(0, "All"),
+    X(1, "X"),
+    Y(2, "Y"),
+    Z(3, "Z"),
+}
+
 enum class TransformTool(val nativeValue: Int, val label: String) {
     SELECT(0, "Select"),
     TRANSLATE(1, "Move"),
@@ -157,14 +171,25 @@ enum class EntityType(val nativeValue: Int, val label: String) {
     DIRECTIONAL_LIGHT(7, "Directional"),
     POINT_LIGHT(8, "Point Light"),
     SPOT_LIGHT(9, "Spot Light"),
-    SKINNED_MESH(10, "Character");
+    SKINNED_MESH(10, "Character"),
+    SKY_ATMOSPHERE(11, "SkyAtmosphere"),
+    VOLUMETRIC_CLOUD(12, "VolumetricCloud"),
+    EXPONENTIAL_HEIGHT_FOG(13, "ExponentialHeightFog"),
+    SKY_LIGHT(14, "SkyLight"),
+    PLAYER_START(15, "PlayerStart"),
+    CAPSULE(16, "Capsule");
 
     val isLight: Boolean
         get() = this == DIRECTIONAL_LIGHT || this == POINT_LIGHT || this == SPOT_LIGHT
 
     val isMesh: Boolean
         get() = this == CUBE || this == SPHERE || this == PLANE ||
-            this == CYLINDER || this == CONE || this == CUSTOM_MESH || this == SKINNED_MESH
+            this == CYLINDER || this == CONE || this == CAPSULE ||
+            this == CUSTOM_MESH || this == SKINNED_MESH
+
+    val isEnvironment: Boolean
+        get() = this == SKY_ATMOSPHERE || this == VOLUMETRIC_CLOUD ||
+            this == EXPONENTIAL_HEIGHT_FOG || this == SKY_LIGHT || this == PLAYER_START
 
     companion object {
         fun fromNative(value: Int): EntityType = entries.firstOrNull { it.nativeValue == value } ?: CUBE
@@ -184,6 +209,36 @@ enum class EngineLifecycleState(val nativeValue: Int) {
 }
 
 data class Vec3Data(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f)
+
+data class SkyAtmosphereUi(
+    val zenithColor: Vec3Data = Vec3Data(0.13f, 0.35f, 0.74f),
+    val horizonColor: Vec3Data = Vec3Data(0.48f, 0.67f, 0.89f),
+    val rayleighScatter: Float = 1.0f,
+    val mieScatter: Float = 0.95f,
+    val sunDiscSize: Float = 1.0f,
+    val sunGlowIntensity: Float = 1.35f,
+)
+
+data class VolumetricCloudUi(
+    val coverage: Float = 0.52f,
+    val density: Float = 0.92f,
+    val altitude: Float = 1.80f,
+    val cloudScale: Float = 1.0f,
+    val windSpeed: Float = 0.016f,
+)
+
+data class ExponentialHeightFogUi(
+    val fogColor: Vec3Data = Vec3Data(0.54f, 0.71f, 0.90f),
+    val density: Float = 0.0022f,
+    val startDistance: Float = 16.0f,
+    val horizonFalloff: Float = 0.42f,
+)
+
+data class EnvironmentStateUi(
+    val sky: SkyAtmosphereUi = SkyAtmosphereUi(),
+    val clouds: VolumetricCloudUi = VolumetricCloudUi(),
+    val fog: ExponentialHeightFogUi = ExponentialHeightFogUi(),
+)
 
 data class AnimClipUi(
     val id: Int,
@@ -332,6 +387,7 @@ data class MaterialUi(
     val normalTextureId: Int = 0,
     val useCheckerPattern: Boolean = false,
     val uvTiling: Float = 1f,
+    val alpha: Float = 1f,
 )
 
 data class EngineTelemetrySnapshot(
@@ -455,6 +511,7 @@ data class SceneUndoSnapshot(
     val multiSelectIds: Set<Int> = emptySet(),
     val customClips: List<CustomAnimClipData> = emptyList(),
     val entityCustomClipNames: Map<Int, String> = emptyMap(),
+    val environment: EnvironmentStateUi = EnvironmentStateUi(),
 )
 
 enum class EditorDialogType {
@@ -499,12 +556,15 @@ data class EditorUiState(
     val multiSelectMode: Boolean = false,
     val outlinerSearch: String = "",
     val projectionMode: ProjectionMode = ProjectionMode.PERSPECTIVE,
+    val cameraPreset: CameraViewPreset = CameraViewPreset.PERSPECTIVE,
     val transformTool: TransformTool = TransformTool.SELECT,
+    val gizmoAxisLock: GizmoAxisLock = GizmoAxisLock.FREE,
     val renderMode: RenderMode = RenderMode.LIT,
     val shadowQuality: ShadowQuality = ShadowQuality.MEDIUM,
     val snapSettings: SnapSettingsUi = SnapSettingsUi(),
-    val ambientColor: Vec3Data = Vec3Data(0.58f, 0.68f, 0.84f),
-    val ambientIntensity: Float = 0.28f,
+    val ambientColor: Vec3Data = Vec3Data(0.58f, 0.72f, 0.90f),
+    val ambientIntensity: Float = 0.62f,
+    val environment: EnvironmentStateUi = EnvironmentStateUi(),
     val showGrid: Boolean = true,
     val showAxes: Boolean = true,
     val showGizmos: Boolean = true,
@@ -524,7 +584,7 @@ data class EditorUiState(
     val isViewportMaximized: Boolean = false,
     val isPlaying: Boolean = false,
     val simPaused: Boolean = false,
-    val currentSceneName: String = "ShowcaseScene",
+    val currentSceneName: String = "Untitled",
     val rightPanelWidthDp: Float = 300f,
     val bottomPanelHeightDp: Float = 178f,
     val outlinerWeight: Float = 0.42f,
@@ -553,7 +613,7 @@ data class EditorUiState(
     val floatingWindowId: EditorWindowId? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
-    val statusMessage: String = "ASTA ENGINE 0.6 Ready",
+    val statusMessage: String = "ASTA ENGINE 0.7 Ready",
     val activeDialog: EditorDialogType = EditorDialogType.NONE,
     val buildReportText: String = "",
     val diagnosticsText: String = "",
@@ -605,7 +665,7 @@ data class EditorUiState(
     val clipboardAssetPath: String? = null,
     val clipboardAssetIsCut: Boolean = false,
     val lightingEnabled: Boolean = true,
-    val savedAmbientIntensityBeforeMute: Float = 0.28f,
+    val savedAmbientIntensityBeforeMute: Float = 0.62f,
     val autoSaveEnabled: Boolean = true,
     val lastAutoSaveTimeMs: Long = 0L,
     val isDirty: Boolean = false,

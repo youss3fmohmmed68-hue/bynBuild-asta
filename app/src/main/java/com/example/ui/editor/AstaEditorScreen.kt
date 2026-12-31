@@ -113,9 +113,14 @@ fun AstaEditorScreen(
     ) {
         val realWidthPx = with(realDensity) { maxWidth.toPx() }.coerceAtLeast(1f)
         val realHeightPx = with(realDensity) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val desktopScale = minOf(realWidthPx / 1280f, realHeightPx / 720f).coerceAtLeast(0.5f)
-        val desktopDensity = remember(desktopScale) {
-            Density(density = desktopScale, fontScale = 1f)
+        val isTabletLandscape = maxWidth >= 840.dp && maxHeight >= 500.dp
+        val desktopDensity = remember(realDensity, isTabletLandscape, realWidthPx, realHeightPx) {
+            if (isTabletLandscape) {
+                realDensity
+            } else {
+                val desktopScale = minOf(realWidthPx / 1280f, realHeightPx / 720f).coerceAtLeast(0.5f)
+                Density(density = desktopScale, fontScale = 1f)
+            }
         }
         val density = desktopDensity
 

@@ -14,6 +14,7 @@ public:
     void SetAspectRatio(f32 aspect);
     void SetFovDegrees(f32 fovDeg);
     void SetProjectionMode(ProjectionMode mode);
+    void SetViewPreset(CameraViewPreset preset);
     ProjectionMode GetProjectionMode() const { return m_projectionMode; }
 
     void SetTarget(const Vec3& target);
@@ -51,24 +52,24 @@ private:
     void RecalculateView();
     void RecalculateProjection();
 
-    static constexpr f32 kDefaultYawDeg   = 38.0f;
-    static constexpr f32 kDefaultPitchDeg = 26.0f;
-    static constexpr f32 kDefaultDistance = 8.4f;
-    static constexpr f32 kDefaultFovDeg   = 48.0f;
-    static constexpr f32 kMinPitchDeg     = -84.0f;
-    static constexpr f32 kMaxPitchDeg     = 84.0f;
+    static constexpr f32 kDefaultYawDeg   = 8.0f;
+    static constexpr f32 kDefaultPitchDeg = 8.5f;
+    static constexpr f32 kDefaultDistance = 8.5f;
+    static constexpr f32 kDefaultFovDeg   = 54.0f;
+    static constexpr f32 kMinPitchDeg     = -89.0f;
+    static constexpr f32 kMaxPitchDeg     = 89.0f;
     static constexpr f32 kMinDistance     = 1.8f;
-    static constexpr f32 kMaxDistance     = 32.0f;
+    static constexpr f32 kMaxDistance     = 64.0f;
 
     ProjectionMode m_projectionMode = ProjectionMode::Perspective;
-    Vec3 m_target{0.0f, 0.7f, 0.0f};
+    Vec3 m_target{0.0f, 0.85f, 0.0f};
     f32 m_yawDeg = kDefaultYawDeg;
     f32 m_pitchDeg = kDefaultPitchDeg;
     f32 m_distance = kDefaultDistance;
     f32 m_fovDeg = kDefaultFovDeg;
     f32 m_aspect = 16.0f / 9.0f;
     f32 m_nearPlane = 0.1f;
-    f32 m_farPlane = 150.0f;
+    f32 m_farPlane = 1600.0f;
 
     bool m_useDirectLookAt = false;
     Vec3 m_directEye{0.0f, 2.5f, 6.0f};

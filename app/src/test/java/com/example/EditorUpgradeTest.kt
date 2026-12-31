@@ -6,11 +6,15 @@ import com.example.engine.ActorMobility
 import com.example.engine.ContentBrowserRepository
 import com.example.engine.EditorDialogType
 import com.example.engine.EntityType
+import com.example.engine.EnvironmentStateUi
+import com.example.engine.ExponentialHeightFogUi
 import com.example.engine.MaterialUi
 import com.example.engine.SceneEntityUi
 import com.example.engine.SceneSerializer
 import com.example.engine.ShadowQuality
+import com.example.engine.SkyAtmosphereUi
 import com.example.engine.Vec3Data
+import com.example.engine.VolumetricCloudUi
 import com.example.ui.EditorViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -302,5 +306,51 @@ class EditorUpgradeTest {
         assertTrue(viewModel.uiState.value.isDirty)
         viewModel.saveAllProjectAssets()
         assertFalse(viewModel.uiState.value.isDirty)
+    }
+
+    @Test
+    fun `default level provides unreal environment actors and persists sky clouds fog`() {
+        viewModel.newEmptyScene()
+        val entities = viewModel.uiState.value.entities
+        assertEquals("Untitled", viewModel.uiState.value.currentSceneName)
+        assertTrue(entities.any { it.name == "Lighting" && it.type == EntityType.GROUP })
+        assertTrue(entities.any { it.name == "DirectionalLight" && it.type == EntityType.DIRECTIONAL_LIGHT })
+        assertTrue(entities.any { it.name == "ExponentialHeightFog" && it.type == EntityType.EXPONENTIAL_HEIGHT_FOG })
+        assertTrue(entities.any { it.name == "SkyAtmosphere" && it.type == EntityType.SKY_ATMOSPHERE })
+        assertTrue(entities.any { it.name == "SkyLight" && it.type == EntityType.SKY_LIGHT })
+        assertTrue(entities.any { it.name == "VolumetricCloud" && it.type == EntityType.VOLUMETRIC_CLOUD })
+        assertTrue(entities.any { it.name == "Floor" && it.type == EntityType.PLANE && it.scale.x >= 100f })
+        assertTrue(entities.any { it.name == "PlayerStart" && it.type == EntityType.PLAYER_START })
+
+        val sunsetSky = SkyAtmosphereUi(
+            zenithColor = Vec3Data(0.14f, 0.22f, 0.48f),
+            horizonColor = Vec3Data(0.92f, 0.56f, 0.36f),
+            rayleighScatter = 1.25f,
+            mieScatter = 1.4f,
+            sunDiscSize = 1.3f,
+            sunGlowIntensity = 1.9f,
+        )
+        viewModel.updateSkyAtmosphere(sunsetSky, recordUndo = true)
+        viewModel.updateVolumetricCloud(VolumetricCloudUi(coverage = 0.72f, density = 1.3f, altitude = 2.1f, cloudScale = 1.2f, windSpeed = 0.03f))
+        viewModel.updateExponentialHeightFog(ExponentialHeightFogUi(fogColor = Vec3Data(0.7f, 0.6f, 0.5f), density = 0.0045f, startDistance = 24f, horizonFalloff = 0.6f))
+
+        val envBeforeSave = viewModel.uiState.value.environment
+        val json = SceneSerializer.toJson(
+            sceneName = "EnvTest",
+            entities = entities,
+            materials = listOf(MaterialUi(id = 1, name = "M_Default")),
+            ambientColor = Vec3Data(0.58f, 0.72f, 0.90f),
+            ambientIntensity = 0.62f,
+            shadowQuality = ShadowQuality.MEDIUM,
+            environment = envBeforeSave,
+        )
+        val loaded = SceneSerializer.fromJson(json)
+        assertNotNull(loaded)
+        assertEquals(0.92f, loaded!!.environment.sky.horizonColor.x, 0.001f)
+        assertEquals(0.72f, loaded.environment.clouds.coverage, 0.001f)
+        assertEquals(0.0045f, loaded.environment.fog.density, 0.0001f)
+
+        viewModel.undo()
+        assertEquals(EnvironmentStateUi().sky.horizonColor.x, viewModel.uiState.value.environment.sky.horizonColor.x, 0.001f)
     }
 }

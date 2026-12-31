@@ -120,6 +120,17 @@ Java_com_example_engine_AstaNativeBridge_nativeSetProjectionMode(JNIEnv*, jobjec
 }
 
 JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetCameraViewPreset(JNIEnv*, jobject, jint preset) {
+    if (auto engine = AcquireEngine()) {
+        asta::CameraViewPreset p = asta::CameraViewPreset::Perspective;
+        if (preset == 1) p = asta::CameraViewPreset::Top;
+        else if (preset == 2) p = asta::CameraViewPreset::Front;
+        else if (preset == 3) p = asta::CameraViewPreset::Side;
+        engine->SetCameraViewPreset(p);
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeSetTransformTool(JNIEnv*, jobject, jint tool) {
     if (auto engine = AcquireEngine()) {
         asta::TransformTool t = asta::TransformTool::Select;
@@ -127,6 +138,17 @@ Java_com_example_engine_AstaNativeBridge_nativeSetTransformTool(JNIEnv*, jobject
         else if (tool == 2) t = asta::TransformTool::Rotate;
         else if (tool == 3) t = asta::TransformTool::Scale;
         engine->SetTransformTool(t);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetGizmoAxisLock(JNIEnv*, jobject, jint axis) {
+    if (auto engine = AcquireEngine()) {
+        asta::GizmoAxisLock a = asta::GizmoAxisLock::Free;
+        if (axis == 1) a = asta::GizmoAxisLock::X;
+        else if (axis == 2) a = asta::GizmoAxisLock::Y;
+        else if (axis == 3) a = asta::GizmoAxisLock::Z;
+        engine->SetGizmoAxisLock(a);
     }
 }
 
@@ -296,6 +318,11 @@ Java_com_example_engine_AstaNativeBridge_nativeSetEntityVisible(JNIEnv*, jobject
 }
 
 JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetEntityLocked(JNIEnv*, jobject, jint id, jboolean locked) {
+    if (auto engine = AcquireEngine()) engine->SetEntityLocked(static_cast<asta::u32>(id), locked == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeSetEntityTransform(
     JNIEnv*, jobject, jint id,
     jfloat px, jfloat py, jfloat pz,
@@ -335,6 +362,57 @@ Java_com_example_engine_AstaNativeBridge_nativeSetEntityAutoRotate(JNIEnv*, jobj
 JNIEXPORT void JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeSetAmbientLighting(JNIEnv*, jobject, jfloat r, jfloat g, jfloat b, jfloat intensity) {
     if (auto engine = AcquireEngine()) engine->SetAmbientLighting({r, g, b}, intensity);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetAtmosphereSettings(
+    JNIEnv*, jobject,
+    jfloat zr, jfloat zg, jfloat zb,
+    jfloat hr, jfloat hg, jfloat hb,
+    jfloat rayleigh, jfloat mie, jfloat sunSize, jfloat sunGlow
+) {
+    if (auto engine = AcquireEngine()) {
+        asta::SkyAtmosphereSettings s{};
+        s.zenithR = zr; s.zenithG = zg; s.zenithB = zb;
+        s.horizonR = hr; s.horizonG = hg; s.horizonB = hb;
+        s.rayleighScatter = rayleigh;
+        s.mieScatter = mie;
+        s.sunDiscSize = sunSize;
+        s.sunGlowIntensity = sunGlow;
+        engine->SetSkyAtmosphereSettings(s);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetCloudSettings(
+    JNIEnv*, jobject,
+    jfloat coverage, jfloat density, jfloat altitude, jfloat scale, jfloat windSpeed
+) {
+    if (auto engine = AcquireEngine()) {
+        asta::VolumetricCloudSettings c{};
+        c.coverage = coverage;
+        c.density = density;
+        c.altitude = altitude;
+        c.cloudScale = scale;
+        c.windSpeed = windSpeed;
+        engine->SetVolumetricCloudSettings(c);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetFogSettings(
+    JNIEnv*, jobject,
+    jfloat r, jfloat g, jfloat b,
+    jfloat density, jfloat startDist, jfloat falloff
+) {
+    if (auto engine = AcquireEngine()) {
+        asta::HeightFogSettings f{};
+        f.colorR = r; f.colorG = g; f.colorB = b;
+        f.density = density;
+        f.startDistance = startDist;
+        f.horizonFalloff = falloff;
+        engine->SetHeightFogSettings(f);
+    }
 }
 
 // ===================== Dynamic Components & Playable Character (UE Overhaul) =====================
@@ -772,12 +850,12 @@ JNIEXPORT jboolean JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeUpdateMaterial(
     JNIEnv*, jobject, jint id, jfloat r, jfloat g, jfloat b,
     jfloat metallic, jfloat roughness, jfloat normalStrength,
-    jfloat er, jfloat eg, jfloat eb, jfloat uvTiling, jboolean useChecker
+    jfloat er, jfloat eg, jfloat eb, jfloat uvTiling, jboolean useChecker, jfloat alpha
 ) {
     if (auto engine = AcquireEngine()) {
         return engine->UpdateMaterial(
             static_cast<asta::u32>(id), {r, g, b}, metallic, roughness, normalStrength,
-            {er, eg, eb}, uvTiling, useChecker == JNI_TRUE
+            {er, eg, eb}, uvTiling, useChecker == JNI_TRUE, alpha
         ) ? JNI_TRUE : JNI_FALSE;
     }
     return JNI_FALSE;
@@ -977,6 +1055,12 @@ JNIEXPORT jstring JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeGetGpuInfo(JNIEnv* env, jobject) {
     if (auto engine = AcquireEngine()) return env->NewStringUTF(engine->GetGpuRenderer().c_str());
     return env->NewStringUTF("Unknown GPU");
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeGetEnvironmentState(JNIEnv* env, jobject) {
+    if (auto engine = AcquireEngine()) return env->NewStringUTF(engine->GetEnvironmentStateString().c_str());
+    return env->NewStringUTF("");
 }
 
 JNIEXPORT jstring JNICALL

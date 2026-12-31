@@ -27,6 +27,7 @@ class AstaGLTextureView(context: Context) : TextureView(context), TextureView.Su
 
     var onSceneSync: ((entities: List<SceneEntityUi>, materials: List<MaterialUi>, selectedId: Int) -> Unit)? = null
     var onAnimationStateSync: ((clips: List<AnimClipUi>, bones: List<BoneUi>, keyframes: List<KeyframeUi>, events: String) -> Unit)? = null
+    var onEnvironmentSync: ((env: EnvironmentStateUi) -> Unit)? = null
     var onEntityPicked: ((entityId: Int) -> Unit)? = null
     var onTransformEditBegin: (() -> Unit)? = null
     var onTransformEdited: (() -> Unit)? = null
@@ -343,9 +344,13 @@ class AstaGLTextureView(context: Context) : TextureView(context), TextureView.Su
             emptyList()
         }
         val events = AstaNativeBridge.nativeGetAnimEvents()
+        val envState = AstaNativeBridge.parseEnvironmentState(AstaNativeBridge.nativeGetEnvironmentState())
         post {
             onSceneSync?.invoke(entities, materials, selected)
             onAnimationStateSync?.invoke(clips, bones, keyframes, events)
+            if (envState != null) {
+                onEnvironmentSync?.invoke(envState)
+            }
         }
     }
 

@@ -438,6 +438,66 @@ Mesh Mesh::CreateSphere(f32 radius, i32 sectors, i32 stacks) {
     return mesh;
 }
 
+Mesh Mesh::CreateCapsule(f32 radius, f32 cylinderHeight, i32 sectors, i32 hemiStacks) {
+    std::vector<Vertex> vertices;
+    std::vector<u16> indices;
+    const Vec3 white{1.0f, 1.0f, 1.0f};
+    const f32 halfCyl = cylinderHeight * 0.5f;
+    const i32 totalRings = hemiStacks * 2 + 1;
+
+    // Build smooth rings from top pole (+Y) down to bottom pole (-Y), splitting equator for cylinder belt
+    for (i32 r = 0; r <= totalRings; ++r) {
+        f32 yOffset = 0.0f;
+        f32 phi = 0.0f; // 0 = +Y pole, PI = -Y pole
+        if (r <= hemiStacks) {
+            phi = (static_cast<f32>(r) / static_cast<f32>(hemiStacks)) * (kPi * 0.5f);
+            yOffset = halfCyl;
+        } else {
+            const i32 botStep = r - (hemiStacks + 1);
+            phi = kPi * 0.5f + (static_cast<f32>(botStep) / static_cast<f32>(hemiStacks)) * (kPi * 0.5f);
+            yOffset = -halfCyl;
+        }
+
+        const f32 sinPhi = std::sin(phi);
+        const f32 cosPhi = std::cos(phi);
+        const f32 vCoord = static_cast<f32>(r) / static_cast<f32>(totalRings);
+
+        for (i32 s = 0; s <= sectors; ++s) {
+            const f32 theta = static_cast<f32>(s) * (2.0f * kPi / static_cast<f32>(sectors));
+            const Vec3 normal{sinPhi * std::cos(theta), cosPhi, sinPhi * std::sin(theta)};
+            const Vec3 pos{
+                normal.x * radius,
+                yOffset + normal.y * radius,
+                normal.z * radius
+            };
+            const Vec2 uv{static_cast<f32>(s) / static_cast<f32>(sectors), vCoord};
+            vertices.push_back({pos, normal.Normalized(), white, uv});
+        }
+    }
+
+    const i32 ringStride = sectors + 1;
+    for (i32 r = 0; r < totalRings; ++r) {
+        i32 k1 = r * ringStride;
+        i32 k2 = k1 + ringStride;
+        for (i32 s = 0; s < sectors; ++s, ++k1, ++k2) {
+            if (r != 0) {
+                indices.push_back(static_cast<u16>(k1));
+                indices.push_back(static_cast<u16>(k1 + 1));
+                indices.push_back(static_cast<u16>(k2));
+            }
+            if (r != (totalRings - 1)) {
+                indices.push_back(static_cast<u16>(k1 + 1));
+                indices.push_back(static_cast<u16>(k2 + 1));
+                indices.push_back(static_cast<u16>(k2));
+            }
+        }
+    }
+
+    Mesh mesh;
+    mesh.Upload(vertices, indices);
+    return mesh;
+}
+
 Mesh Mesh::CreatePlane(f32 size, i32 subdivisions) {
     const i32 div = std::max(1, subdivisions);
     const f32 half = size * 0.5f;

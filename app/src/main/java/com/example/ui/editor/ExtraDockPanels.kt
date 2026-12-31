@@ -298,6 +298,7 @@ fun ConsoleDock(
                 "help",
                 "stat fps",
                 "spawn cube",
+                "spawn capsule",
                 "spawn light",
                 "spawn character",
                 "spawn vehicle",
@@ -766,6 +767,7 @@ fun MaterialEditorDock(
                 }
                 MatSlider("Metallic", mat.metallic, 0f..1f) { viewModel.updateMaterial(mat.copy(metallic = it)) }
                 MatSlider("Roughness", mat.roughness, 0.04f..1f) { viewModel.updateMaterial(mat.copy(roughness = it)) }
+                MatSlider("Opacity", mat.alpha, 0.05f..1f) { viewModel.updateMaterial(mat.copy(alpha = it)) }
                 MatSlider("Normal", mat.normalStrength, 0f..2f) { viewModel.updateMaterial(mat.copy(normalStrength = it)) }
                 MatSlider("UV Tiling", mat.uvTiling, 0.5f..8f) { viewModel.updateMaterial(mat.copy(uvTiling = it)) }
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -47,7 +47,9 @@ public:
 
     // Editor tools & viewport settings
     void SetProjectionMode(ProjectionMode mode);
+    void SetCameraViewPreset(CameraViewPreset preset);
     void SetTransformTool(TransformTool tool);
+    void SetGizmoAxisLock(GizmoAxisLock axis);
     void SetRenderMode(RenderMode mode);
     void SetShadowQuality(ShadowQuality quality);
     void SetGridVisible(bool visible);
@@ -78,12 +80,16 @@ public:
     void SelectEntity(u32 id, bool additive = false);
     void ToggleSelectEntity(u32 id);
     void SetEntityVisible(u32 id, bool visible);
+    void SetEntityLocked(u32 id, bool locked);
     void SetEntityTransform(u32 id, const Vec3& pos, const Vec3& rotDeg, const Vec3& scale);
     void SetEntityMaterial(u32 id, u32 materialId);
     void SetEntityShadows(u32 id, bool castShadows, bool receiveShadows);
     void SetEntityLight(u32 id, const Vec3& color, f32 intensity, f32 range, f32 innerCone, f32 outerCone, bool castShadows);
     void SetEntityAutoRotate(u32 id, bool autoRotate);
     void SetAmbientLighting(const Vec3& color, f32 intensity);
+    void SetSkyAtmosphereSettings(const SkyAtmosphereSettings& settings);
+    void SetVolumetricCloudSettings(const VolumetricCloudSettings& settings);
+    void SetHeightFogSettings(const HeightFogSettings& settings);
 
     // Dynamic Component System (UE Workflow)
     bool AddComponent(u32 id, ComponentType comp);
@@ -182,7 +188,8 @@ public:
         f32 normalStrength,
         const Vec3& emissive,
         f32 uvTiling,
-        bool useChecker
+        bool useChecker,
+        f32 alpha = 1.0f
     );
     bool AssignMaterialTexture(u32 materialId, u32 textureId, bool isNormalMap);
     bool DeleteMaterial(u32 id);
@@ -200,6 +207,7 @@ public:
     EngineTelemetry GetTelemetry() const;
     std::string GetSceneStateString() const;
     std::string GetMaterialsStateString() const;
+    std::string GetEnvironmentStateString() const;
     std::string GetDiagnosticsReport() const;
     std::string GetGpuRenderer() const;
     std::string GetGlVersion() const;
@@ -211,6 +219,7 @@ public:
 private:
     std::atomic<EngineState> m_state{EngineState::Uninitialized};
     TransformTool m_transformTool = TransformTool::Select;
+    GizmoAxisLock m_gizmoAxisLock = GizmoAxisLock::Free;
     bool m_showGizmos = true;
     bool m_isPlaying = false;
     bool m_simPaused = false;

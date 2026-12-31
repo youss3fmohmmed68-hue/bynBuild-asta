@@ -70,15 +70,21 @@ fun PlaceActorsPanel(
 
     val allItems = listOf(
         PlaceItemDef("Empty Actor", EntityType.GROUP, "Basic"),
+        PlaceItemDef("Player Start", EntityType.PLAYER_START, "Basic"),
         PlaceItemDef("Static Mesh", EntityType.CUSTOM_MESH, "Basic"),
         PlaceItemDef("Cube", EntityType.CUBE, "Shapes"),
         PlaceItemDef("Sphere", EntityType.SPHERE, "Shapes"),
         PlaceItemDef("Plane", EntityType.PLANE, "Shapes"),
         PlaceItemDef("Cylinder", EntityType.CYLINDER, "Shapes"),
         PlaceItemDef("Cone", EntityType.CONE, "Shapes"),
+        PlaceItemDef("Capsule", EntityType.CAPSULE, "Shapes"),
         PlaceItemDef("Directional", EntityType.DIRECTIONAL_LIGHT, "Lights"),
+        PlaceItemDef("Sky Light", EntityType.SKY_LIGHT, "Lights"),
         PlaceItemDef("Point Light", EntityType.POINT_LIGHT, "Lights"),
         PlaceItemDef("Spot Light", EntityType.SPOT_LIGHT, "Lights"),
+        PlaceItemDef("Sky Atmosphere", EntityType.SKY_ATMOSPHERE, "Visual"),
+        PlaceItemDef("Volumetric Cloud", EntityType.VOLUMETRIC_CLOUD, "Visual"),
+        PlaceItemDef("Height Fog", EntityType.EXPONENTIAL_HEIGHT_FOG, "Visual"),
         PlaceItemDef("Character", EntityType.SKINNED_MESH, "Visual"),
     )
 

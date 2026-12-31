@@ -46,7 +46,9 @@ public:
         const PhysicsWorld* physicsWorld = nullptr,
         const TerrainSystem* terrain = nullptr,
         const VehiclePhysicsSystem* vehicleSystem = nullptr,
-        const AnimationSystem* animationSystem = nullptr
+        const AnimationSystem* animationSystem = nullptr,
+        f32 deltaTimeSec = 0.016f,
+        GizmoAxisLock axisLock = GizmoAxisLock::Free
     );
 
     bool RecompileShaders();
@@ -103,6 +105,8 @@ public:
 private:
     bool BuildShaders();
     bool BuildBuiltinMeshes();
+    bool BuildSkyQuad();
+    void DestroySkyQuad();
     void QueryGlCapabilities();
     const Mesh* ResolveMesh(const Entity& entity) const;
     Vec3 ComputeLightDirection(const Entity& lightEntity) const;
@@ -123,8 +127,13 @@ private:
     bool m_terrainMeshBuilt = false;
 
     Shader m_pbrShader;
+    Shader m_skyShader;
     Shader m_shadowShader;
     Shader m_lineShader;
+
+    GLuint m_skyQuadVao = 0;
+    GLuint m_skyQuadVbo = 0;
+    f32 m_skyTimeSec = 0.0f;
 
     ShadowMap m_shadowMap;
     TextureManager m_textures;
@@ -141,6 +150,7 @@ private:
     Mesh m_planeMesh;
     Mesh m_cylinderMesh;
     Mesh m_coneMesh;
+    Mesh m_capsuleMesh;
     Mesh m_terrainMesh;
     Mesh m_skinnedHumanoidMesh;
 
@@ -150,6 +160,8 @@ private:
     LineMesh m_gizmoRotate;
     LineMesh m_gizmoScale;
     LineMesh m_lightDiamond;
+    LineMesh m_envMarkersMesh;
+    std::vector<LineVertex> m_envMarkerVertsScratch;
     LineMesh m_physicsDebugMesh;
     std::vector<PhysicsDebugLine> m_physicsDebugLinesScratch;
     std::vector<LineVertex> m_physicsDebugVertsScratch;

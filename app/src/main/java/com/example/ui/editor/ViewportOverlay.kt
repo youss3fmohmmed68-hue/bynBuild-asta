@@ -69,8 +69,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.CameraViewPreset
 import com.example.engine.EditorDialogType
 import com.example.engine.EditorUiState
+import com.example.engine.GizmoAxisLock
 import com.example.engine.ProjectionMode
 import com.example.engine.RenderMode
 import com.example.engine.TransformTool
@@ -183,6 +185,42 @@ fun ViewportHeaderBar(
                         testTag = "tool_scale",
                         onClick = { viewModel.setTransformTool(TransformTool.SCALE) },
                     ) { tint -> UeScaleBoxIcon(tint = tint, modifier = Modifier.size(14.dp)) }
+
+                    // Gizmo Axis Lock pills (All / X / Y / Z) when Move/Rotate/Scale is active
+                    if (uiState.transformTool != TransformTool.SELECT) {
+                        VpDivider()
+                        GizmoAxisLock.entries.forEach { axis ->
+                            val axisActive = uiState.gizmoAxisLock == axis
+                            val axisColor = when (axis) {
+                                GizmoAxisLock.FREE -> UeActiveBlue
+                                GizmoAxisLock.X -> AxisRed
+                                GizmoAxisLock.Y -> AxisGreen
+                                GizmoAxisLock.Z -> AxisBlue
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .height(21.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (axisActive) axisColor.copy(alpha = 0.28f) else Color(0xFF151515))
+                                    .border(
+                                        1.dp,
+                                        if (axisActive) axisColor else Color(0xFF2C2C2C),
+                                        RoundedCornerShape(3.dp),
+                                    )
+                                    .clickable { viewModel.setGizmoAxisLock(axis) }
+                                    .padding(horizontal = 6.dp)
+                                    .testTag("axis_lock_${axis.name.lowercase()}"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = axis.label,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = if (axisActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (axisActive) Color.White else axisColor.copy(alpha = 0.85f),
+                                )
+                            }
+                        }
+                    }
 
                     VpDivider()
 
@@ -325,18 +363,58 @@ fun ViewportHeaderBar(
                     VpDropdownButton(
                         menuKey = "vp_projection",
                         icon = Icons.Outlined.Videocam,
-                        label = uiState.projectionMode.label,
-                        active = uiState.projectionMode != ProjectionMode.PERSPECTIVE,
+                        label = uiState.cameraPreset.label,
+                        active = uiState.projectionMode != ProjectionMode.PERSPECTIVE || uiState.cameraPreset != CameraViewPreset.PERSPECTIVE,
                         recessed = true,
                         testTag = "viewport_projection_toggle",
                         itemsProvider = {
-                            ProjectionMode.entries.map { mode ->
-                                InWindowMenuEntry.Action(
-                                    "${if (uiState.projectionMode == mode) "● " else "   "}${mode.label}"
-                                ) { viewModel.setProjectionMode(mode) }
+                            buildList {
+                                CameraViewPreset.entries.forEach { preset ->
+                                    add(
+                                        InWindowMenuEntry.Action(
+                                            "${if (uiState.cameraPreset == preset) "● " else "   "}${preset.label}"
+                                        ) { viewModel.setCameraViewPreset(preset) }
+                                    )
+                                }
+                                add(InWindowMenuEntry.Divider)
+                                ProjectionMode.entries.forEach { mode ->
+                                    add(
+                                        InWindowMenuEntry.Action(
+                                            "${if (uiState.projectionMode == mode) "● " else "   "}${mode.label}"
+                                        ) { viewModel.setProjectionMode(mode) }
+                                    )
+                                }
                             }
                         },
                     )
+
+                    // Direct 1-tap Camera View Presets: Top | Front | Side | Persp
+                    CameraViewPreset.entries.forEach { preset ->
+                        val activePreset = uiState.cameraPreset == preset
+                        Box(
+                            modifier = Modifier
+                                .height(22.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(if (activePreset) Color(0xFF18314B) else Color(0xFF151515))
+                                .border(
+                                    1.dp,
+                                    if (activePreset) UeActiveBlue else Color(0xFF2C2C2C),
+                                    RoundedCornerShape(3.dp),
+                                )
+                                .clickable { viewModel.setCameraViewPreset(preset) }
+                                .padding(horizontal = 6.dp)
+                                .testTag("cam_preset_${preset.name.lowercase()}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = preset.label,
+                                fontSize = 9.5.sp,
+                                fontWeight = if (activePreset) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (activePreset) Color.White else Color(0xFFD0D0D0),
+                                maxLines = 1,
+                            )
+                        }
+                    }
 
                     VpCustomDropdownButton(
                         menuKey = "vp_lit",
@@ -660,6 +738,129 @@ fun ViewportOverlay(
                     accent = StatusLive,
                     testTag = "drive_throttle",
                     onHoldChange = { gasPressed = it },
+                )
+            }
+        }
+
+        val activeChar = uiState.entities.firstOrNull { it.characterEnabled }
+        val hasActiveCharacter = uiState.isPlaying && !hasActiveVehicle && activeChar != null
+        if (hasActiveCharacter) {
+            var fwdPressed by remember { mutableStateOf(false) }
+            var backPressed by remember { mutableStateOf(false) }
+            var leftPressed by remember { mutableStateOf(false) }
+            var rightPressed by remember { mutableStateOf(false) }
+            var sprintPressed by remember { mutableStateOf(false) }
+            var jumpPressed by remember { mutableStateOf(false) }
+
+            LaunchedEffect(fwdPressed, backPressed, leftPressed, rightPressed, sprintPressed, jumpPressed) {
+                val moveX = (if (rightPressed) 1f else 0f) - (if (leftPressed) 1f else 0f)
+                val moveY = (if (fwdPressed) 1f else 0f) - (if (backPressed) 1f else 0f)
+                viewModel.setCharacterTouchInput(moveX, moveY, sprintPressed, jumpPressed)
+                if (jumpPressed) {
+                    kotlinx.coroutines.delay(120L)
+                    jumpPressed = false
+                }
+            }
+
+            // Left D-Pad Locomotion Cluster
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 14.dp, bottom = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                HoldDrivingButton(
+                    label = "▲ W",
+                    active = fwdPressed,
+                    accent = CyanPrimary,
+                    testTag = "char_move_fwd",
+                    onHoldChange = { fwdPressed = it },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    HoldDrivingButton(
+                        label = "◀ A",
+                        active = leftPressed,
+                        accent = CyanPrimary,
+                        testTag = "char_move_left",
+                        onHoldChange = { leftPressed = it },
+                    )
+                    HoldDrivingButton(
+                        label = "▼ S",
+                        active = backPressed,
+                        accent = CyanPrimary,
+                        testTag = "char_move_back",
+                        onHoldChange = { backPressed = it },
+                    )
+                    HoldDrivingButton(
+                        label = "D ▶",
+                        active = rightPressed,
+                        accent = CyanPrimary,
+                        testTag = "char_move_right",
+                        onHoldChange = { rightPressed = it },
+                    )
+                }
+            }
+
+            // Center Character Locomotion Telemetry Badge
+            Surface(
+                color = SurfacePanel.copy(alpha = 0.90f),
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(1.dp, BorderSubtle),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp)
+                    .testTag("char_locomotion_hud"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = String.format(Locale.US, "%.1f", activeChar?.characterMoveSpeed ?: 4.4f),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = CyanBright,
+                        )
+                        Text("m/s", fontSize = 8.sp, color = TextSecondary)
+                    }
+                    VpDivider()
+                    Text(
+                        text = if (sprintPressed) "RUN" else if (fwdPressed || backPressed || leftPressed || rightPressed) "WALK" else "IDLE",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (sprintPressed) AmberTertiary else if (fwdPressed || backPressed || leftPressed || rightPressed) StatusLive else TextSecondary,
+                    )
+                    VpDivider()
+                    Text(
+                        text = "3rd Person Cam · Drag to Orbit",
+                        fontSize = 8.5.sp,
+                        color = TextMuted,
+                    )
+                }
+            }
+
+            // Right Action Controls: SPRINT and JUMP
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 10.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                HoldDrivingButton(
+                    label = "SPRINT",
+                    active = sprintPressed,
+                    accent = AmberTertiary,
+                    testTag = "char_sprint_button",
+                    onHoldChange = { sprintPressed = it },
+                )
+                HoldDrivingButton(
+                    label = "JUMP ⇧",
+                    active = jumpPressed,
+                    accent = CyanPrimary,
+                    testTag = "char_jump_button",
+                    onHoldChange = { jumpPressed = it },
                 )
             }
         }

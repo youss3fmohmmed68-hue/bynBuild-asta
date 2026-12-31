@@ -43,6 +43,7 @@ struct Entity {
     MovementComponent movement{};
 
     bool visible = true;
+    bool locked = false;
     bool castShadows = true;
     bool receiveShadows = true;
     bool autoRotate = false;
@@ -57,7 +58,8 @@ struct Entity {
         const bool isLightType = (type == EntityType::DirectionalLight ||
                                   type == EntityType::PointLight ||
                                   type == EntityType::SpotLight);
-        hasStaticMeshComponent = (type != EntityType::Group && !isLightType);
+        const bool isEnvType = IsEnvironmentEntityType(type);
+        hasStaticMeshComponent = (type != EntityType::Group && !isLightType && !isEnvType);
         hasLightComponent = isLightType;
         if (type == EntityType::DirectionalLight) lightKind = LightKind::Directional;
         else if (type == EntityType::SpotLight) lightKind = LightKind::Spot;

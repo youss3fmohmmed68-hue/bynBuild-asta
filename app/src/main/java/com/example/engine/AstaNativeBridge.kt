@@ -36,7 +36,9 @@ object AstaNativeBridge {
     external fun nativeOnTapSelectEx(screenX: Float, screenY: Float, additive: Boolean): Int
 
     external fun nativeSetProjectionMode(mode: Int)
+    external fun nativeSetCameraViewPreset(preset: Int)
     external fun nativeSetTransformTool(tool: Int)
+    external fun nativeSetGizmoAxisLock(axis: Int)
     external fun nativeSetRenderMode(mode: Int)
     external fun nativeSetShadowQuality(resolution: Int)
     external fun nativeSetGridVisible(visible: Boolean)
@@ -71,6 +73,7 @@ object AstaNativeBridge {
     external fun nativeSelectEntityEx(id: Int, additive: Boolean)
     external fun nativeToggleSelectEntity(id: Int)
     external fun nativeSetEntityVisible(id: Int, visible: Boolean)
+    external fun nativeSetEntityLocked(id: Int, locked: Boolean)
     external fun nativeSetEntityTransform(
         id: Int,
         px: Float, py: Float, pz: Float,
@@ -85,6 +88,18 @@ object AstaNativeBridge {
     )
     external fun nativeSetEntityAutoRotate(id: Int, autoRotate: Boolean)
     external fun nativeSetAmbientLighting(r: Float, g: Float, b: Float, intensity: Float)
+    external fun nativeSetAtmosphereSettings(
+        zr: Float, zg: Float, zb: Float,
+        hr: Float, hg: Float, hb: Float,
+        rayleigh: Float, mie: Float, sunSize: Float, sunGlow: Float,
+    )
+    external fun nativeSetCloudSettings(
+        coverage: Float, density: Float, altitude: Float, scale: Float, windSpeed: Float,
+    )
+    external fun nativeSetFogSettings(
+        r: Float, g: Float, b: Float,
+        density: Float, startDist: Float, falloff: Float,
+    )
 
     // Dynamic Component System & Playable Character (UE Overhaul)
     external fun nativeAddComponent(id: Int, compType: Int): Boolean
@@ -186,7 +201,7 @@ object AstaNativeBridge {
     external fun nativeUpdateMaterial(
         id: Int, r: Float, g: Float, b: Float,
         metallic: Float, roughness: Float, normalStrength: Float,
-        er: Float, eg: Float, eb: Float, uvTiling: Float, useChecker: Boolean,
+        er: Float, eg: Float, eb: Float, uvTiling: Float, useChecker: Boolean, alpha: Float,
     ): Boolean
     external fun nativeAssignMaterialTexture(matId: Int, texId: Int, isNormalMap: Boolean): Boolean
     external fun nativeDeleteMaterial(id: Int): Boolean
@@ -201,6 +216,7 @@ object AstaNativeBridge {
     external fun nativeGetTelemetry(): FloatArray
     external fun nativeGetSceneState(): String
     external fun nativeGetMaterialsState(): String
+    external fun nativeGetEnvironmentState(): String
     external fun nativeGetDiagnosticsReport(): String
     external fun nativeGetGpuInfo(): String
     external fun nativeGetGlVersion(): String
@@ -367,6 +383,7 @@ object AstaNativeBridge {
                     movementEnabled = if (hasComponents) p[75] == "1" else false,
                     movementLinearSpeed = if (hasComponents) p[76].toFloat() else 2f,
                     movementRotateY = if (hasComponents) p[77].toFloat() else 25f,
+                    locked = p.size >= 79 && p[78] == "1",
                 )
             }.getOrNull()
         }.toList()
@@ -390,6 +407,7 @@ object AstaNativeBridge {
                     normalTextureId = p[12].toInt(),
                     useCheckerPattern = p[13] == "1",
                     uvTiling = p[14].toFloat(),
+                    alpha = if (p.size >= 16) (p[15].toFloatOrNull() ?: 1f).coerceIn(0.05f, 1f) else 1f,
                 )
             }.getOrNull()
         }.toList()
@@ -456,6 +474,37 @@ object AstaNativeBridge {
                 "${kf.scale.x},${kf.scale.y},${kf.scale.z},${kf.interp.nativeValue}"
         }
         return "$safeName|${clip.durationSec}|${if (clip.loop) 1 else 0}|$keys"
+    }
+
+    fun parseEnvironmentState(raw: String): EnvironmentStateUi? {
+        if (raw.isBlank()) return null
+        val p = raw.trim().split('|')
+        if (p.size < 21) return null
+        return runCatching {
+            EnvironmentStateUi(
+                sky = SkyAtmosphereUi(
+                    zenithColor = Vec3Data(p[0].toFloat(), p[1].toFloat(), p[2].toFloat()),
+                    horizonColor = Vec3Data(p[3].toFloat(), p[4].toFloat(), p[5].toFloat()),
+                    rayleighScatter = p[6].toFloat(),
+                    mieScatter = p[7].toFloat(),
+                    sunDiscSize = p[8].toFloat(),
+                    sunGlowIntensity = p[9].toFloat(),
+                ),
+                clouds = VolumetricCloudUi(
+                    coverage = p[10].toFloat(),
+                    density = p[11].toFloat(),
+                    altitude = p[12].toFloat(),
+                    cloudScale = p[13].toFloat(),
+                    windSpeed = p[14].toFloat(),
+                ),
+                fog = ExponentialHeightFogUi(
+                    fogColor = Vec3Data(p[15].toFloat(), p[16].toFloat(), p[17].toFloat()),
+                    density = p[18].toFloat(),
+                    startDistance = p[19].toFloat(),
+                    horizonFalloff = p[20].toFloat(),
+                ),
+            )
+        }.getOrNull()
     }
 
     fun clearCachedInfo() {

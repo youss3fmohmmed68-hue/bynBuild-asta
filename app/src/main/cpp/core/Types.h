@@ -26,6 +26,20 @@ enum class ProjectionMode : i32 {
     Orthographic = 1
 };
 
+enum class CameraViewPreset : i32 {
+    Perspective = 0,
+    Top         = 1,
+    Front       = 2,
+    Side        = 3
+};
+
+enum class GizmoAxisLock : i32 {
+    Free = 0,
+    X    = 1,
+    Y    = 2,
+    Z    = 3
+};
+
 enum class TransformTool : i32 {
     Select    = 0,
     Translate = 1,
@@ -48,17 +62,61 @@ enum class ShadowQuality : i32 {
 };
 
 enum class EntityType : i32 {
-    Group            = 0,
-    Cube             = 1,
-    Sphere           = 2,
-    Plane            = 3,
-    Cylinder         = 4,
-    Cone             = 5,
-    CustomMesh       = 6,
-    DirectionalLight = 7,
-    PointLight       = 8,
-    SpotLight        = 9,
-    SkinnedMesh      = 10
+    Group                = 0,
+    Cube                 = 1,
+    Sphere               = 2,
+    Plane                = 3,
+    Cylinder             = 4,
+    Cone                 = 5,
+    CustomMesh           = 6,
+    DirectionalLight     = 7,
+    PointLight           = 8,
+    SpotLight            = 9,
+    SkinnedMesh          = 10,
+    SkyAtmosphere        = 11,
+    VolumetricCloud      = 12,
+    ExponentialHeightFog = 13,
+    SkyLight             = 14,
+    PlayerStart          = 15,
+    Capsule              = 16
+};
+
+inline bool IsEnvironmentEntityType(EntityType t) {
+    return t == EntityType::SkyAtmosphere ||
+           t == EntityType::VolumetricCloud ||
+           t == EntityType::ExponentialHeightFog ||
+           t == EntityType::SkyLight ||
+           t == EntityType::PlayerStart;
+}
+
+struct SkyAtmosphereSettings {
+    f32 zenithR = 0.13f;
+    f32 zenithG = 0.35f;
+    f32 zenithB = 0.74f;
+    f32 horizonR = 0.48f;
+    f32 horizonG = 0.67f;
+    f32 horizonB = 0.89f;
+    f32 rayleighScatter = 1.0f;
+    f32 mieScatter = 0.95f;
+    f32 sunDiscSize = 1.0f;
+    f32 sunGlowIntensity = 1.35f;
+};
+
+struct VolumetricCloudSettings {
+    f32 coverage = 0.52f;
+    f32 density = 0.92f;
+    f32 altitude = 1.80f;
+    f32 cloudScale = 1.0f;
+    f32 windSpeed = 0.016f;
+};
+
+struct HeightFogSettings {
+    f32 colorR = 0.54f;
+    f32 colorG = 0.71f;
+    f32 colorB = 0.90f;
+    f32 density = 0.0022f;
+    f32 startDistance = 16.0f;
+    f32 horizonFalloff = 0.42f;
 };
 
 enum class CollisionShape : i32 {

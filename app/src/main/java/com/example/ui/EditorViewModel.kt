@@ -32,7 +32,10 @@ import com.example.engine.EditorDialogType
 import com.example.engine.EditorUiState
 import com.example.engine.EditorWindowId
 import com.example.engine.EntityType
+import com.example.engine.EnvironmentStateUi
+import com.example.engine.ExponentialHeightFogUi
 import com.example.engine.GpuStressTestSuite
+import com.example.engine.GltfImporter
 import com.example.engine.KeyframeUi
 import com.example.engine.LightKindUi
 import com.example.engine.MaterialUi
@@ -44,6 +47,7 @@ import com.example.engine.SceneEntityUi
 import com.example.engine.SceneSerializer
 import com.example.engine.SceneUndoSnapshot
 import com.example.engine.ShadowQuality
+import com.example.engine.SkyAtmosphereUi
 import com.example.engine.SnapSettingsUi
 import com.example.engine.SoakCheckpoint
 import com.example.engine.StressRunStatus
@@ -53,6 +57,7 @@ import com.example.engine.StressStageSpec
 import com.example.engine.TransformTool
 import com.example.engine.Vec3Data
 import com.example.engine.VehicleCameraModeUi
+import com.example.engine.VolumetricCloudUi
 import com.example.engine.WindowConfigUi
 import com.example.engine.LauncherTab
 import com.example.engine.ProjectItem
@@ -1042,6 +1047,9 @@ class EditorViewModel : ViewModel() {
                 )
             }
         }
+        viewportView?.onEnvironmentSync = { env ->
+            _uiState.update { state -> state.copy(environment = env) }
+        }
         viewportView?.onEntityPicked = { pickedId ->
             if (pickedId > 0) {
                 val name = _uiState.value.entities.firstOrNull { it.id == pickedId }?.name ?: "#$pickedId"
@@ -1230,6 +1238,7 @@ class EditorViewModel : ViewModel() {
                 multiSelectIds = s.multiSelectIds,
                 customClips = clips,
                 entityCustomClipNames = clipNames,
+                environment = s.environment,
             )
         )
         while (undoStack.size > maxHistory) undoStack.removeFirst()
@@ -1253,6 +1262,7 @@ class EditorViewModel : ViewModel() {
                 multiSelectIds = current.multiSelectIds,
                 customClips = curClips,
                 entityCustomClipNames = curNames,
+                environment = current.environment,
             )
         )
         val prev = undoStack.removeLast()
@@ -1276,6 +1286,7 @@ class EditorViewModel : ViewModel() {
                     if (prev.selectedEntityId > 0) setOf(prev.selectedEntityId) else emptySet()
                 },
                 entityKeyframes = restoredKeyframes,
+                environment = prev.environment,
             )
         }
         applySnapshotToNative(prev)
@@ -1295,6 +1306,7 @@ class EditorViewModel : ViewModel() {
                 multiSelectIds = current.multiSelectIds,
                 customClips = curClips,
                 entityCustomClipNames = curNames,
+                environment = current.environment,
             )
         )
         val next = redoStack.removeLast()
@@ -1318,6 +1330,7 @@ class EditorViewModel : ViewModel() {
                     if (next.selectedEntityId > 0) setOf(next.selectedEntityId) else emptySet()
                 },
                 entityKeyframes = restoredKeyframes,
+                environment = next.environment,
             )
         }
         applySnapshotToNative(next)
@@ -1355,6 +1368,7 @@ class EditorViewModel : ViewModel() {
                 val newId = AstaNativeBridge.nativeCreateEntity(e.name, e.type.nativeValue, parentNew)
                 idMap[e.id] = newId
                 AstaNativeBridge.nativeSetEntityVisible(newId, e.visible)
+                AstaNativeBridge.nativeSetEntityLocked(newId, e.locked)
                 AstaNativeBridge.nativeSetEntityTransform(
                     newId,
                     e.position.x, e.position.y, e.position.z,
@@ -1450,7 +1464,7 @@ class EditorViewModel : ViewModel() {
                     m.id, m.baseColor.x, m.baseColor.y, m.baseColor.z,
                     m.metallic, m.roughness, m.normalStrength,
                     m.emissive.x, m.emissive.y, m.emissive.z,
-                    m.uvTiling, m.useCheckerPattern
+                    m.uvTiling, m.useCheckerPattern, m.alpha,
                 )
             }
             val selId = idMap[snapshot.selectedEntityId] ?: idMap.values.firstOrNull() ?: 0
@@ -1461,20 +1475,57 @@ class EditorViewModel : ViewModel() {
                     AstaNativeBridge.nativeSelectEntityEx(mapped, true)
                 }
             }
+            pushEnvironmentSettingsToNative(snapshot.environment)
         }
+    }
+
+    private fun pushEnvironmentSettingsToNative(env: EnvironmentStateUi) {
+        val sky = env.sky
+        AstaNativeBridge.nativeSetAtmosphereSettings(
+            sky.zenithColor.x, sky.zenithColor.y, sky.zenithColor.z,
+            sky.horizonColor.x, sky.horizonColor.y, sky.horizonColor.z,
+            sky.rayleighScatter, sky.mieScatter, sky.sunDiscSize, sky.sunGlowIntensity,
+        )
+        val cl = env.clouds
+        AstaNativeBridge.nativeSetCloudSettings(
+            cl.coverage, cl.density, cl.altitude, cl.cloudScale, cl.windSpeed,
+        )
+        val fg = env.fog
+        AstaNativeBridge.nativeSetFogSettings(
+            fg.fogColor.x, fg.fogColor.y, fg.fogColor.z,
+            fg.density, fg.startDistance, fg.horizonFalloff,
+        )
     }
 
     // ======================== Viewport & Engine Controls ========================
     fun setProjectionMode(mode: ProjectionMode) {
-        _uiState.update { it.copy(projectionMode = mode) }
+        _uiState.update {
+            it.copy(
+                projectionMode = mode,
+                cameraPreset = if (mode == ProjectionMode.PERSPECTIVE) CameraViewPreset.PERSPECTIVE else it.cameraPreset,
+            )
+        }
         glView?.runOnGlThread { AstaNativeBridge.nativeSetProjectionMode(mode.nativeValue) }
         setStatus("Camera: ${mode.label}")
+    }
+
+    fun setCameraViewPreset(preset: CameraViewPreset) {
+        val proj = if (preset == CameraViewPreset.PERSPECTIVE) ProjectionMode.PERSPECTIVE else ProjectionMode.ORTHOGRAPHIC
+        _uiState.update { it.copy(cameraPreset = preset, projectionMode = proj) }
+        glView?.runOnGlThread { AstaNativeBridge.nativeSetCameraViewPreset(preset.nativeValue) }
+        setStatus("View: ${preset.label}")
     }
 
     fun setTransformTool(tool: TransformTool) {
         _uiState.update { it.copy(transformTool = tool) }
         glView?.runOnGlThread { AstaNativeBridge.nativeSetTransformTool(tool.nativeValue) }
         setStatus("Tool: ${tool.label}")
+    }
+
+    fun setGizmoAxisLock(axis: GizmoAxisLock) {
+        _uiState.update { it.copy(gizmoAxisLock = axis) }
+        glView?.runOnGlThread { AstaNativeBridge.nativeSetGizmoAxisLock(axis.nativeValue) }
+        setStatus("Axis Lock: ${axis.label}")
     }
 
     fun setRenderMode(mode: RenderMode) {
@@ -1499,6 +1550,54 @@ class EditorViewModel : ViewModel() {
             )
         }
         glView?.runOnGlThread { AstaNativeBridge.nativeSetAmbientLighting(color.x, color.y, color.z, intensity) }
+    }
+
+    fun updateSkyAtmosphere(sky: SkyAtmosphereUi, recordUndo: Boolean = false) {
+        if (recordUndo) pushUndoSnapshot()
+        _uiState.update { st ->
+            st.copy(
+                environment = st.environment.copy(sky = sky),
+                isDirty = true,
+            )
+        }
+        glView?.runOnGlThread {
+            AstaNativeBridge.nativeSetAtmosphereSettings(
+                sky.zenithColor.x, sky.zenithColor.y, sky.zenithColor.z,
+                sky.horizonColor.x, sky.horizonColor.y, sky.horizonColor.z,
+                sky.rayleighScatter, sky.mieScatter, sky.sunDiscSize, sky.sunGlowIntensity,
+            )
+        }
+    }
+
+    fun updateVolumetricCloud(clouds: VolumetricCloudUi, recordUndo: Boolean = false) {
+        if (recordUndo) pushUndoSnapshot()
+        _uiState.update { st ->
+            st.copy(
+                environment = st.environment.copy(clouds = clouds),
+                isDirty = true,
+            )
+        }
+        glView?.runOnGlThread {
+            AstaNativeBridge.nativeSetCloudSettings(
+                clouds.coverage, clouds.density, clouds.altitude, clouds.cloudScale, clouds.windSpeed,
+            )
+        }
+    }
+
+    fun updateExponentialHeightFog(fog: ExponentialHeightFogUi, recordUndo: Boolean = false) {
+        if (recordUndo) pushUndoSnapshot()
+        _uiState.update { st ->
+            st.copy(
+                environment = st.environment.copy(fog = fog),
+                isDirty = true,
+            )
+        }
+        glView?.runOnGlThread {
+            AstaNativeBridge.nativeSetFogSettings(
+                fog.fogColor.x, fog.fogColor.y, fog.fogColor.z,
+                fog.density, fog.startDistance, fog.horizonFalloff,
+            )
+        }
     }
 
     fun toggleLightingEnabled() {
@@ -1932,6 +2031,12 @@ class EditorViewModel : ViewModel() {
     }
 
     fun resetCamera() {
+        _uiState.update {
+            it.copy(
+                cameraPreset = CameraViewPreset.PERSPECTIVE,
+                projectionMode = ProjectionMode.PERSPECTIVE,
+            )
+        }
         glView?.runOnGlThread { AstaNativeBridge.nativeResetCamera() }
         setStatus("Camera reset")
     }
@@ -2576,6 +2681,7 @@ class EditorViewModel : ViewModel() {
                 statusMessage = "${target.name}: ${if (next) "Locked" else "Unlocked"}",
             )
         }
+        glView?.runOnGlThread { AstaNativeBridge.nativeSetEntityLocked(id, next) }
     }
 
     fun updateEntityMobility(entityId: Int, mobility: ActorMobility) {
@@ -2659,14 +2765,29 @@ class EditorViewModel : ViewModel() {
         pushUndoSnapshot()
         val existing = _uiState.value.entities
         val count = existing.count { it.type == type } + 1
-        val name = "${type.label.replace(" ", "_")}_$count"
+        val name = when (type) {
+            EntityType.SKY_ATMOSPHERE,
+            EntityType.VOLUMETRIC_CLOUD,
+            EntityType.EXPONENTIAL_HEIGHT_FOG,
+            EntityType.SKY_LIGHT,
+            EntityType.PLAYER_START,
+            -> if (count == 1) type.label else "${type.label}_$count"
+            else -> "${type.label.replace(" ", "_")}_$count"
+        }
         if (glView != null && AstaNativeBridge.isLoaded()) {
             glView?.runOnGlThread(syncAfter = true) {
                 AstaNativeBridge.nativeCreateEntity(name, type.nativeValue, parentId)
             }
         } else {
             val nextId = (existing.maxOfOrNull { it.id } ?: 0) + 1
-            val created = SceneEntityUi(id = nextId, parentId = parentId, name = name, type = type)
+            val created = SceneEntityUi(
+                id = nextId,
+                parentId = parentId,
+                name = name,
+                type = type,
+                lightColor = if (type == EntityType.SKY_LIGHT) Vec3Data(0.58f, 0.72f, 0.90f) else Vec3Data(1f, 0.96f, 0.9f),
+                lightIntensity = if (type == EntityType.SKY_LIGHT) 0.68f else 2.4f,
+            )
             _uiState.update {
                 it.copy(entities = it.entities + created, selectedEntityId = nextId, multiSelectIds = setOf(nextId))
             }
@@ -3136,7 +3257,7 @@ class EditorViewModel : ViewModel() {
                 mat.baseColor.x, mat.baseColor.y, mat.baseColor.z,
                 mat.metallic, mat.roughness, mat.normalStrength,
                 mat.emissive.x, mat.emissive.y, mat.emissive.z,
-                mat.uvTiling, mat.useCheckerPattern,
+                mat.uvTiling, mat.useCheckerPattern, mat.alpha,
             )
         }
     }
@@ -3152,22 +3273,123 @@ class EditorViewModel : ViewModel() {
     // ======================== Scene Save / Load / New ========================
     fun newEmptyScene() {
         pushUndoSnapshot()
-        _uiState.update { it.copy(currentSceneName = "UntitledScene", isPlaying = false) }
-        glView?.runOnGlThread(syncAfter = true) {
-            AstaNativeBridge.nativeClearScene()
-            AstaNativeBridge.nativeCreateEntity("Sun_Light", EntityType.DIRECTIONAL_LIGHT.nativeValue, 0)
-            AstaNativeBridge.nativeCreateEntity("Floor_Plane", EntityType.PLANE.nativeValue, 0)
-            AstaNativeBridge.nativeCreateEntity("Hero_Cube", EntityType.CUBE.nativeValue, 0)
-            AstaNativeBridge.nativeResetCamera()
+        val defaultEnv = EnvironmentStateUi()
+        if (glView != null && AstaNativeBridge.isLoaded()) {
+            _uiState.update {
+                it.copy(
+                    currentSceneName = "Untitled",
+                    isPlaying = false,
+                    ambientColor = Vec3Data(0.58f, 0.72f, 0.90f),
+                    ambientIntensity = 0.62f,
+                    savedAmbientIntensityBeforeMute = 0.62f,
+                    lightingEnabled = true,
+                    environment = defaultEnv,
+                    isDirty = false,
+                )
+            }
+            glView?.runOnGlThread(syncAfter = true) {
+                AstaNativeBridge.nativeResetDefaultScene()
+            }
+        } else {
+            val lightingId = 1
+            val defaultEntities = listOf(
+                SceneEntityUi(id = lightingId, parentId = 0, name = "Lighting", type = EntityType.GROUP),
+                SceneEntityUi(
+                    id = 2,
+                    parentId = lightingId,
+                    name = "DirectionalLight",
+                    type = EntityType.DIRECTIONAL_LIGHT,
+                    position = Vec3Data(0f, 3.35f, -3.5f),
+                    rotation = Vec3Data(-26f, 166f, 0f),
+                    lightColor = Vec3Data(1.0f, 0.97f, 0.92f),
+                    lightIntensity = 4.5f,
+                    lightCastShadows = true,
+                ),
+                SceneEntityUi(
+                    id = 3,
+                    parentId = lightingId,
+                    name = "ExponentialHeightFog",
+                    type = EntityType.EXPONENTIAL_HEIGHT_FOG,
+                    position = Vec3Data(0f, 3.35f, -2.5f),
+                ),
+                SceneEntityUi(
+                    id = 4,
+                    parentId = lightingId,
+                    name = "SkyAtmosphere",
+                    type = EntityType.SKY_ATMOSPHERE,
+                    position = Vec3Data(0f, 3.35f, -2.0f),
+                ),
+                SceneEntityUi(
+                    id = 5,
+                    parentId = lightingId,
+                    name = "SkyLight",
+                    type = EntityType.SKY_LIGHT,
+                    position = Vec3Data(0f, 4.95f, -3.5f),
+                    lightColor = Vec3Data(0.58f, 0.72f, 0.90f),
+                    lightIntensity = 0.68f,
+                ),
+                SceneEntityUi(
+                    id = 6,
+                    parentId = lightingId,
+                    name = "VolumetricCloud",
+                    type = EntityType.VOLUMETRIC_CLOUD,
+                    position = Vec3Data(0f, 6.25f, -3.5f),
+                ),
+                SceneEntityUi(
+                    id = 7,
+                    parentId = 0,
+                    name = "Floor",
+                    type = EntityType.PLANE,
+                    materialId = 3,
+                    castShadows = false,
+                    receiveShadows = true,
+                    position = Vec3Data(0f, 0f, 0f),
+                    scale = Vec3Data(140f, 1f, 140f),
+                    physicsEnabled = true,
+                    isStatic = true,
+                    mobility = ActorMobility.STATIC,
+                ),
+                SceneEntityUi(
+                    id = 8,
+                    parentId = 0,
+                    name = "PlayerStart",
+                    type = EntityType.PLAYER_START,
+                    position = Vec3Data(0f, 0.90f, 0f),
+                ),
+            )
+            _uiState.update {
+                it.copy(
+                    currentSceneName = "Untitled",
+                    isPlaying = false,
+                    entities = defaultEntities,
+                    selectedEntityId = 8,
+                    multiSelectIds = setOf(8),
+                    ambientColor = Vec3Data(0.58f, 0.72f, 0.90f),
+                    ambientIntensity = 0.62f,
+                    savedAmbientIntensityBeforeMute = 0.62f,
+                    lightingEnabled = true,
+                    environment = defaultEnv,
+                    isDirty = false,
+                )
+            }
         }
-        setStatus("Created new scene")
+        setStatus("Created default level")
     }
 
     fun resetShowcaseScene() {
         pushUndoSnapshot()
-        _uiState.update { it.copy(currentSceneName = "ShowcaseScene", isPlaying = false) }
+        _uiState.update {
+            it.copy(
+                currentSceneName = "Untitled",
+                isPlaying = false,
+                environment = EnvironmentStateUi(),
+                ambientColor = Vec3Data(0.58f, 0.72f, 0.90f),
+                ambientIntensity = 0.62f,
+                lightingEnabled = true,
+            )
+        }
         glView?.runOnGlThread(syncAfter = true) { AstaNativeBridge.nativeResetDefaultScene() }
-        setStatus("Loaded Showcase Scene")
+        setStatus("Loaded Default Level")
     }
 
     fun saveScene(sceneName: String) {
@@ -3183,6 +3405,7 @@ class EditorViewModel : ViewModel() {
             shadowQuality = s.shadowQuality,
             customClips = clips,
             entityCustomClipNames = clipNames,
+            environment = s.environment,
         )
         val ok = repo?.saveSceneJson(clean, json) == true
         if (ok) {
@@ -3206,7 +3429,7 @@ class EditorViewModel : ViewModel() {
 
     fun saveAllProjectAssets() {
         val s = _uiState.value
-        val clean = s.currentSceneName.trim().ifEmpty { "ShowcaseScene" }
+        val clean = s.currentSceneName.trim().ifEmpty { "Untitled" }
         val (clips, clipNames) = captureCustomClipState(s.entities)
         val json = SceneSerializer.toJson(
             sceneName = clean,
@@ -3217,6 +3440,7 @@ class EditorViewModel : ViewModel() {
             shadowQuality = s.shadowQuality,
             customClips = clips,
             entityCustomClipNames = clipNames,
+            environment = s.environment,
         )
         val r = repo
         val sceneOk = r?.saveSceneJson(clean, json) == true
@@ -3252,6 +3476,7 @@ class EditorViewModel : ViewModel() {
             shadowQuality = s.shadowQuality,
             customClips = clips,
             entityCustomClipNames = clipNames,
+            environment = s.environment,
         )
         if (repo?.saveAutoSave(s.currentSceneName, json) == true) {
             _uiState.update { it.copy(lastAutoSaveTimeMs = System.currentTimeMillis()) }
@@ -3271,6 +3496,7 @@ class EditorViewModel : ViewModel() {
             shadowQuality = s.shadowQuality,
             customClips = clips,
             entityCustomClipNames = clipNames,
+            environment = s.environment,
         )
         val fileName = repo?.createBackup(s.currentSceneName, json)
         if (fileName != null) {
@@ -3329,6 +3555,7 @@ class EditorViewModel : ViewModel() {
                 ambientColor = loaded.ambientColor,
                 ambientIntensity = loaded.ambientIntensity,
                 shadowQuality = loaded.shadowQuality,
+                environment = loaded.environment,
                 entityKeyframes = firstKeys,
                 activeDialog = EditorDialogType.NONE,
                 isPlaying = false,
@@ -3342,6 +3569,7 @@ class EditorViewModel : ViewModel() {
                 selectedEntityId = firstEnt.id,
                 customClips = loaded.customClips,
                 entityCustomClipNames = loaded.entityCustomClipNames,
+                environment = loaded.environment,
             )
         )
         appendLog("INFO", "Recover", "$statusPrefix (${loaded.entities.size} actors)")
@@ -3358,8 +3586,9 @@ class EditorViewModel : ViewModel() {
         }
         val loaded = SceneSerializer.fromJson(raw)
         if (loaded == null || loaded.entities.isEmpty()) {
-            resetShowcaseScene()
-            closeDialog()
+            val msg = "Error: invalid or corrupt scene file '$sceneName.asta' — current scene preserved"
+            appendLog("ERR", "Scene", msg)
+            _uiState.update { it.copy(statusMessage = msg, activeDialog = EditorDialogType.NONE) }
             return
         }
         pushUndoSnapshot()
@@ -3378,6 +3607,7 @@ class EditorViewModel : ViewModel() {
                 ambientColor = loaded.ambientColor,
                 ambientIntensity = loaded.ambientIntensity,
                 shadowQuality = loaded.shadowQuality,
+                environment = loaded.environment,
                 entityKeyframes = firstKeys,
                 activeDialog = EditorDialogType.NONE,
                 isPlaying = false,
@@ -3396,6 +3626,7 @@ class EditorViewModel : ViewModel() {
                 selectedEntityId = firstEnt.id,
                 customClips = loaded.customClips,
                 entityCustomClipNames = loaded.entityCustomClipNames,
+                environment = loaded.environment,
             )
         )
         val nextRecent = (listOf(loaded.sceneName) + _uiState.value.recentSceneFiles).distinct().take(12)
@@ -3863,7 +4094,7 @@ class EditorViewModel : ViewModel() {
 
         var isError = false
         val reply = when (head) {
-            "help" -> "Commands: help | stat fps|unit | spawn cube|sphere|cylinder|cone|plane|light|camera|character|vehicle|empty | select all|none|invert|<id|name> | copy | cut | paste | duplicate | delete | save | saveall | backup | recover | lighting on|off | grid on|off | axes on|off | wireframe | lit | unlit | play | pause | step | stop | snap <m> | focus | resetcam | list | test physics|vehicle|animation|character | clear"
+            "help" -> "Commands: help | stat fps|unit | spawn cube|sphere|cylinder|cone|capsule|plane|light|camera|character|vehicle|empty | select all|none|invert|<id|name> | copy | cut | paste | duplicate | delete | save | saveall | backup | recover | lighting on|off | grid on|off | axes on|off | wireframe | lit | unlit | play | pause | step | stop | snap <m> | focus | resetcam | list | test physics|vehicle|animation|character | clear"
             "clear" -> {
                 _uiState.update { it.copy(outputLogs = emptyList(), consoleHistory = emptyList()) }
                 return
@@ -3881,13 +4112,14 @@ class EditorViewModel : ViewModel() {
                 "sphere" -> { createEntity(EntityType.SPHERE); "Spawned Sphere" }
                 "cylinder" -> { createEntity(EntityType.CYLINDER); "Spawned Cylinder" }
                 "cone" -> { createEntity(EntityType.CONE); "Spawned Cone" }
+                "capsule" -> { createEntity(EntityType.CAPSULE); "Spawned Capsule" }
                 "plane" -> { createEntity(EntityType.PLANE); "Spawned Plane" }
                 "light" -> { createEntity(EntityType.POINT_LIGHT); "Spawned Point Light" }
                 "camera", "cam" -> { createCameraActor(); "Spawned Camera" }
                 "character", "player" -> { createPlayableCharacter(); "Spawned Playable Character" }
                 "vehicle", "car" -> { createVehicleActor(); "Spawned Vehicle" }
                 "empty", "group", "folder" -> { createEntity(EntityType.GROUP); "Spawned Empty Actor / Folder" }
-                else -> { isError = true; "[ERR] Unknown spawn type '$arg1'. Try: cube|sphere|cylinder|cone|plane|light|camera|character|vehicle|empty" }
+                else -> { isError = true; "[ERR] Unknown spawn type '$arg1'. Try: cube|sphere|cylinder|cone|capsule|plane|light|camera|character|vehicle|empty" }
             }
             "select" -> when (arg1) {
                 "all" -> { selectAllMeshActors(); "Selected all actors" }
@@ -4044,6 +4276,76 @@ class EditorViewModel : ViewModel() {
                         setStatus("Import error: corrupt or unsupported image '${file.name}'")
                     }
                 }
+            } else if (ext in listOf("glb", "gltf")) {
+                val importer = GltfImporter(r)
+                val parsed = importer.parseModel(file)
+                if (parsed != null) {
+                    val importResult = importer.processAndImport(parsed)
+                    if (importResult.success) {
+                        withContext(Dispatchers.Main) {
+                            val view = glView
+                            if (view != null && AstaNativeBridge.isLoaded()) {
+                                pushUndoSnapshot()
+                                view.runOnGlThread(syncAfter = true) {
+                                    var assignedTexId = 0
+                                    val tex = importResult.textureFile
+                                    if (tex != null) {
+                                        val decoded = r.decodeImageToRgba(tex)
+                                        if (decoded != null) {
+                                            assignedTexId = AstaNativeBridge.nativeUploadTextureRGBA(
+                                                decoded.name, decoded.rgbaBytes, decoded.width, decoded.height, false
+                                            )
+                                        }
+                                    }
+
+                                    val entityId = if (importResult.isCharacter && !importResult.skeletalMeshPayload.isNullOrBlank()) {
+                                        AstaNativeBridge.nativeImportSkeletalObjEntity(importResult.modelName, importResult.skeletalMeshPayload)
+                                    } else {
+                                        AstaNativeBridge.nativeImportObjEntity(
+                                            importResult.modelName,
+                                            importResult.staticMeshPayload ?: importResult.skeletalMeshPayload ?: ""
+                                        )
+                                    }
+
+                                    if (entityId > 0 && importResult.isCharacter) {
+                                        AstaNativeBridge.nativeSetEntityCharacterComponent(
+                                            entityId, true, 4.4f, 1.65f, 5.8f, true
+                                        )
+                                    }
+
+                                    if (assignedTexId > 0 && importResult.importedMaterials.isNotEmpty()) {
+                                        val matId = importResult.importedMaterials.first().id
+                                        AstaNativeBridge.nativeAssignMaterialTexture(matId, assignedTexId, false)
+                                    }
+
+                                    _uiState.update { st ->
+                                        st.copy(
+                                            statusMessage = if (entityId > 0) {
+                                                if (importResult.isCharacter) {
+                                                    "Imported 3D Character: ${file.name} (#$entityId, ${importResult.boneCount} bones, ${importResult.vertexCount} verts)"
+                                                } else {
+                                                    "Imported 3D Model: ${file.name} (#$entityId, ${importResult.vertexCount} verts, ${importResult.triangleCount} tris)"
+                                                }
+                                            } else {
+                                                "Failed uploading 3D geometry from '${file.name}'"
+                                            }
+                                        )
+                                    }
+                                }
+                            } else {
+                                setStatus("Imported 3D model '${file.name}' (${importResult.vertexCount} verts)")
+                            }
+                        }
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            setStatus("Import error: ${importResult.errorMessage ?: "could not parse GLB/glTF"}")
+                        }
+                    }
+                } else {
+                    withContext(Dispatchers.Main) {
+                        setStatus("Import error: invalid or unsupported glTF/GLB in '${file.name}'")
+                    }
+                }
             } else if (ext == "obj") {
                 val objText = runCatching { file.readText() }.getOrNull()
                 if (!objText.isNullOrBlank()) {
@@ -4107,7 +4409,37 @@ class EditorViewModel : ViewModel() {
                     p.contains("sphere") -> createEntity(EntityType.SPHERE)
                     p.contains("cylinder") -> createEntity(EntityType.CYLINDER)
                     p.contains("cone") -> createEntity(EntityType.CONE)
+                    p.contains("capsule") -> createEntity(EntityType.CAPSULE)
                     p.contains("plane") -> createEntity(EntityType.PLANE)
+                    else -> createEntity(EntityType.CUBE)
+                }
+            }
+            "glb", "gltf" -> {
+                val r = repo ?: return
+                val file = r.resolveFile(entry.path)
+                val importer = GltfImporter(r)
+                val parsed = importer.parseModel(file)
+                if (parsed != null) {
+                    val res = importer.processAndImport(parsed)
+                    if (res.success) {
+                        val view = glView
+                        if (view != null && AstaNativeBridge.isLoaded()) {
+                            pushUndoSnapshot()
+                            view.runOnGlThread(syncAfter = true) {
+                                val entityId = if (res.isCharacter && !res.skeletalMeshPayload.isNullOrBlank()) {
+                                    AstaNativeBridge.nativeImportSkeletalObjEntity(res.modelName, res.skeletalMeshPayload)
+                                } else {
+                                    AstaNativeBridge.nativeImportObjEntity(res.modelName, res.staticMeshPayload ?: res.skeletalMeshPayload ?: "")
+                                }
+                                if (entityId > 0 && res.isCharacter) {
+                                    AstaNativeBridge.nativeSetEntityCharacterComponent(entityId, true, 4.4f, 1.65f, 5.8f, true)
+                                }
+                                setStatus("Spawned ${res.modelName} in level (${res.vertexCount} verts)")
+                            }
+                        } else {
+                            createPlayableCharacter()
+                        }
+                    }
                 }
             }
             "amat" -> {

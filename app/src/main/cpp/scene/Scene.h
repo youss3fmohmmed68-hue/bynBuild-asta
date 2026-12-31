@@ -78,6 +78,16 @@ public:
     const Vec3& GetAmbientColor() const { return m_ambientColor; }
     f32 GetAmbientIntensity() const { return m_ambientIntensity; }
 
+    // Atmospheric Sky / Volumetric Clouds / Height Fog settings
+    void ResetEnvironmentDefaults();
+    void SetSkyAtmosphereSettings(const SkyAtmosphereSettings& s) { m_skySettings = s; }
+    const SkyAtmosphereSettings& GetSkyAtmosphereSettings() const { return m_skySettings; }
+    void SetVolumetricCloudSettings(const VolumetricCloudSettings& c) { m_cloudSettings = c; }
+    const VolumetricCloudSettings& GetVolumetricCloudSettings() const { return m_cloudSettings; }
+    void SetHeightFogSettings(const HeightFogSettings& f) { m_fogSettings = f; }
+    const HeightFogSettings& GetHeightFogSettings() const { return m_fogSettings; }
+    bool AllowFallbackEnvironment() const { return m_allowFallbackEnvironment; }
+
     // Play / Stop transform state snapshot
     void SavePlaySnapshot();
     void RestorePlaySnapshot();
@@ -100,8 +110,12 @@ private:
     bool m_hierarchyDirty = true;
     bool m_spatialDirty = true;
 
-    Vec3 m_ambientColor{0.58f, 0.68f, 0.84f};
-    f32 m_ambientIntensity = 0.28f;
+    Vec3 m_ambientColor{0.58f, 0.72f, 0.90f};
+    f32 m_ambientIntensity = 0.42f;
+    SkyAtmosphereSettings m_skySettings{};
+    VolumetricCloudSettings m_cloudSettings{};
+    HeightFogSettings m_fogSettings{};
+    bool m_allowFallbackEnvironment = true;
 };
 
 } // namespace asta
