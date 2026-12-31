@@ -14,10 +14,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,8 +28,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.Forum
@@ -49,12 +56,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.EditorUiState
+import com.example.engine.EngineReleaseNoteUi
+import com.example.engine.FirebaseRepository
+import com.example.engine.LauncherTab
 import com.example.engine.NewsCategory
 import com.example.engine.NewsImagePreset
 import com.example.engine.NewsItemUi
@@ -178,6 +189,11 @@ private fun UnrealStyleNewsOverview(
     }
     val hasSamples = remember(sortedNews) { sortedNews.any { it.isSample } }
 
+    val context = LocalContext.current
+    val releases = remember(uiState.engineReleasesCatalog) {
+        uiState.engineReleasesCatalog.ifEmpty { FirebaseRepository.defaultReleaseCatalog01To011() }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -186,6 +202,14 @@ private fun UnrealStyleNewsOverview(
             .padding(horizontal = 24.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        // 0. ASTA ENGINE CLOUD STATUS & REMOTE CONFIG BAR
+        AstaCloudNewsStatusBar(
+            uiState = uiState,
+            onSyncCloud = { viewModel.syncNewsFromFirebase() },
+            onSignIn = { viewModel.signInWithGoogle(context) },
+            onOpenReleases = { viewModel.setLauncherTab(LauncherTab.PLUGINS) },
+        )
+
         // 1. TOP 50/50 SPLIT HERO SPOTLIGHT BANNER
         if (heroItem != null) {
             HeroNewsBanner(
@@ -193,6 +217,7 @@ private fun UnrealStyleNewsOverview(
                 onClick = { viewModel.openNewsDetail(heroItem) },
                 onEdit = { viewModel.openEditNewsDialog(heroItem) },
                 onDelete = { viewModel.setDeletingNewsItem(heroItem) },
+                resolveStorageUrl = { viewModel.resolveNewsImageUrl(it) },
             )
         } else {
             EmptyHeroNewsCard(
@@ -200,6 +225,12 @@ private fun UnrealStyleNewsOverview(
                 onLoadSamples = { viewModel.resetSampleNews() },
             )
         }
+
+        // 1b. ASTA ENGINE RELEASES ARCHIVE (0.1 -> 0.11)
+        AstaReleasesCarousel(
+            releases = releases,
+            onOpenArchive = { viewModel.setLauncherTab(LauncherTab.PLUGINS) },
+        )
 
         // 2. CENTERED ICON QUICK-LINKS BAR (News · YouTube · Q&A · Forums · Roadmap)
         NewsQuickLinksStrip(
@@ -220,8 +251,7 @@ private fun UnrealStyleNewsOverview(
                 viewModel.setShowAllNewsView(true)
             },
             onRoadmapClick = {
-                viewModel.setNewsCategoryFilter(NewsCategory.ENGINE_UPDATES)
-                viewModel.setShowAllNewsView(true)
+                viewModel.setLauncherTab(LauncherTab.PLUGINS)
             },
         )
 
@@ -324,6 +354,7 @@ private fun UnrealStyleNewsOverview(
                                     onEdit = { viewModel.openEditNewsDialog(item) },
                                     onDelete = { viewModel.setDeletingNewsItem(item) },
                                     modifier = Modifier.weight(1f),
+                                    resolveStorageUrl = { viewModel.resolveNewsImageUrl(it) },
                                 )
                             }
                             if (pair.size == 1) {
@@ -353,6 +384,7 @@ private fun UnrealStyleNewsOverview(
                             isSample = featuredScreenshotItem.isSample,
                             onClick = { viewModel.openNewsDetail(featuredScreenshotItem) },
                             testTag = "news_featured_screenshot",
+                            resolveStorageUrl = { viewModel.resolveNewsImageUrl(it) },
                         )
                     } else {
                         RightSpotlightImageCard(
@@ -379,6 +411,7 @@ private fun UnrealStyleNewsOverview(
                             isSample = spot.isSample,
                             onClick = { viewModel.openNewsDetail(spot) },
                             testTag = "news_spotlight_${spot.id}",
+                            resolveStorageUrl = { viewModel.resolveNewsImageUrl(it) },
                         )
                     }
                     if (spotlightItems.isEmpty()) {
@@ -404,11 +437,229 @@ private fun UnrealStyleNewsOverview(
 }
 
 @Composable
+private fun AstaCloudNewsStatusBar(
+    uiState: EditorUiState,
+    onSyncCloud: () -> Unit,
+    onSignIn: () -> Unit,
+    onOpenReleases: () -> Unit,
+) {
+    val rc = uiState.cloudRemoteConfig
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = Color(0xFF1F2329),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, Color(0xFF313946), RoundedCornerShape(4.dp))
+            .testTag("asta_cloud_status_bar"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = if (uiState.isNetworkOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                    contentDescription = "ASTA Cloud status",
+                    tint = if (uiState.isNetworkOnline) EpicOnlineGreen else EpicAmberDot,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "ASTA ENGINE CLOUD",
+                            color = EpicGold,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(3.dp),
+                            color = if (uiState.isNetworkOnline) Color(0xFF1B3321) else Color(0xFF332814),
+                        ) {
+                            Text(
+                                text = if (uiState.isNetworkOnline) {
+                                    "ONLINE · ${rc.releaseChannel} v${rc.latestEngineVersion}"
+                                } else {
+                                    "OFFLINE CACHE · v${rc.latestEngineVersion}"
+                                },
+                                color = if (uiState.isNetworkOnline) EpicOnlineGreen else EpicAmberDot,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = rc.launcherBannerText,
+                        color = EpicTextPrimary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!uiState.firebaseSignedIn) {
+                    OutlinedButton(
+                        onClick = onSignIn,
+                        enabled = !uiState.isAuthenticatingCloud,
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("home_google_signin_button"),
+                    ) {
+                        Icon(Icons.Default.Person, contentDescription = null, tint = EpicGold, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (uiState.isAuthenticatingCloud) "Signing in..." else "Google Sign-In",
+                            color = EpicGold,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onOpenReleases,
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("home_releases_01_011_button"),
+                ) {
+                    Text(
+                        text = "Releases 0.1–0.11",
+                        color = EpicTextPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Button(
+                    onClick = onSyncCloud,
+                    colors = ButtonDefaults.buttonColors(containerColor = EpicGold),
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("home_sync_cloud_button"),
+                ) {
+                    Icon(Icons.Default.CloudSync, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (uiState.isSyncingNews) "Syncing..." else "Sync Cloud",
+                        color = Color.Black,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AstaReleasesCarousel(
+    releases: List<EngineReleaseNoteUi>,
+    onOpenArchive: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "ASTA ENGINE Versions (0.1 → 0.11)",
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            TextButton(
+                onClick = onOpenArchive,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("home_view_all_releases_button"),
+            ) {
+                Text("Full Changelog", color = EpicGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            items(releases, key = { it.id }) { rel ->
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = EpicCardBg,
+                    modifier = Modifier
+                        .width(248.dp)
+                        .border(
+                            width = 1.dp,
+                            color = if (rel.isLatest) EpicGold else EpicDivider,
+                            shape = RoundedCornerShape(4.dp),
+                        )
+                        .clickable(onClick = onOpenArchive)
+                        .testTag("home_release_chip_${rel.version}"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(2.dp),
+                                color = if (rel.isLatest) EpicGold else Color(0xFF333333),
+                            ) {
+                                Text(
+                                    text = if (rel.isLatest) "v${rel.version} · LATEST" else "v${rel.version}",
+                                    color = if (rel.isLatest) Color.Black else EpicTextPrimary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                            Text(
+                                text = rel.releaseDate,
+                                color = EpicTextMuted,
+                                fontSize = 10.sp,
+                            )
+                        }
+                        Text(
+                            text = rel.title.substringAfter("— ").ifBlank { rel.title },
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = rel.summary,
+                            color = EpicTextSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 15.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HeroNewsBanner(
     item: NewsItemUi,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    resolveStorageUrl: (suspend (String) -> String)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -430,6 +681,7 @@ private fun HeroNewsBanner(
                 imageSource = item.imageSource,
                 contentDescription = item.title,
                 modifier = Modifier.fillMaxSize(),
+                resolveStorageUrl = resolveStorageUrl,
             )
             // Subtle bottom/side vignette to blend naturally into the right panel
             Box(
@@ -665,6 +917,7 @@ private fun UnrealFeaturedContentCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    resolveStorageUrl: (suspend (String) -> String)? = null,
 ) {
     Column(
         modifier = modifier
@@ -681,6 +934,7 @@ private fun UnrealFeaturedContentCard(
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(2.dp)),
+                resolveStorageUrl = resolveStorageUrl,
             )
 
             // Signature Unreal Gold Star Ribbon overlapping left edge on first featured card
@@ -834,6 +1088,7 @@ private fun RightSpotlightImageCard(
     isSample: Boolean,
     onClick: () -> Unit,
     testTag: String,
+    resolveStorageUrl: (suspend (String) -> String)? = null,
 ) {
     Box(
         modifier = Modifier
@@ -848,6 +1103,7 @@ private fun RightSpotlightImageCard(
             imageSource = imageSource,
             contentDescription = title,
             modifier = Modifier.fillMaxSize(),
+            resolveStorageUrl = resolveStorageUrl,
         )
         Box(
             modifier = Modifier

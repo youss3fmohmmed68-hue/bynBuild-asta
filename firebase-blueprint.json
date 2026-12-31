@@ -1,0 +1,334 @@
+{
+  "entities": {
+    "UserCloudProfile": {
+      "title": "UserCloudProfile",
+      "description": "Signed-in developer profile and preferred ASTA ENGINE cloud configuration.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the developer."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Developer display name shown in the launcher."
+        },
+        "email": {
+          "type": "string",
+          "description": "Developer email address stored privately in owner-only document."
+        },
+        "preferredChannel": {
+          "type": "string",
+          "enum": ["Production", "Beta", "Dev", "Preview"],
+          "description": "Selected ASTA ENGINE update channel."
+        },
+        "lastEngineVersion": {
+          "type": "string",
+          "description": "Last synchronized engine version on this client."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "preferredChannel",
+        "lastEngineVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserNewsArticle": {
+      "title": "UserNewsArticle",
+      "description": "Personal cloud-backed news draft or bookmark scoped to a signed-in user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase UID matching the parent userId path segment."
+        },
+        "title": {
+          "type": "string",
+          "description": "Headline title of the article."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short summary displayed in launcher cards."
+        },
+        "fullContent": {
+          "type": "string",
+          "description": "Full markdown or plain-text article body."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "NEW_FEATURES",
+            "ENGINE_UPDATES",
+            "DEVELOPMENT_NEWS",
+            "BUG_FIXES",
+            "PERFORMANCE_IMPROVEMENTS",
+            "NEW_TOOLS",
+            "TUTORIALS",
+            "COMMUNITY_NEWS"
+          ],
+          "description": "NewsCategory enum name."
+        },
+        "publishedAtMillis": {
+          "type": "integer",
+          "description": "Client-sorted publication epoch timestamp in milliseconds."
+        },
+        "imageSource": {
+          "type": "string",
+          "description": "Firebase Storage HTTPS download URL, storage path, or built-in preset key."
+        },
+        "storagePath": {
+          "type": "string",
+          "description": "Optional Firebase Storage object path for the cover image."
+        },
+        "author": {
+          "type": "string",
+          "description": "Author or team display name."
+        },
+        "sample": {
+          "type": "boolean",
+          "description": "True if the article is a demo/sample placeholder."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether the article is marked published."
+        },
+        "engineVersion": {
+          "type": "string",
+          "description": "Associated ASTA ENGINE version (e.g., 0.1 to 0.11)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "description",
+        "fullContent",
+        "category",
+        "publishedAtMillis",
+        "imageSource",
+        "author",
+        "sample",
+        "published",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudNewsArticle": {
+      "title": "CloudNewsArticle",
+      "description": "Shared ASTA ENGINE Cloud news and update article stored in Firestore with cover images in Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Creator Firebase UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Headline title of the news article."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short summary shown on launcher news cards."
+        },
+        "fullContent": {
+          "type": "string",
+          "description": "Full article content."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "NEW_FEATURES",
+            "ENGINE_UPDATES",
+            "DEVELOPMENT_NEWS",
+            "BUG_FIXES",
+            "PERFORMANCE_IMPROVEMENTS",
+            "NEW_TOOLS",
+            "TUTORIALS",
+            "COMMUNITY_NEWS"
+          ],
+          "description": "NewsCategory enum name."
+        },
+        "publishedAtMillis": {
+          "type": "integer",
+          "description": "Publication epoch timestamp in milliseconds."
+        },
+        "imageSource": {
+          "type": "string",
+          "description": "Firebase Storage HTTPS download URL or built-in preset key."
+        },
+        "storagePath": {
+          "type": "string",
+          "description": "Optional Firebase Storage object path."
+        },
+        "author": {
+          "type": "string",
+          "description": "Author name."
+        },
+        "sample": {
+          "type": "boolean",
+          "description": "True if this entry is a sample preview."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether this post is published and readable by authenticated launcher users."
+        },
+        "official": {
+          "type": "boolean",
+          "description": "True only for admin-authored official ASTA ENGINE release posts."
+        },
+        "engineVersion": {
+          "type": "string",
+          "description": "Associated ASTA ENGINE version (0.1 through 0.11)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "description",
+        "fullContent",
+        "category",
+        "publishedAtMillis",
+        "imageSource",
+        "author",
+        "sample",
+        "published",
+        "official",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EngineReleaseNote": {
+      "title": "EngineReleaseNote",
+      "description": "Official ASTA ENGINE version release entry supporting versions 0.1 through 0.11.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "Version label such as 0.1 through 0.11."
+        },
+        "versionCode": {
+          "type": "integer",
+          "description": "Numeric ordering code (1 for 0.1 up to 110 for 0.11)."
+        },
+        "title": {
+          "type": "string",
+          "description": "Release headline."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short summary of the release."
+        },
+        "changelog": {
+          "type": "array",
+          "description": "Bounded list of release highlights."
+        },
+        "releaseDate": {
+          "type": "string",
+          "description": "Human-readable release date."
+        },
+        "imageSource": {
+          "type": "string",
+          "description": "Optional Firebase Storage HTTPS download URL or preset key."
+        },
+        "downloadSizeLabel": {
+          "type": "string",
+          "description": "Optional package size label."
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["Production", "Beta", "Legacy", "Dev"],
+          "description": "Release distribution channel."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether this release note is published to authenticated launcher clients."
+        },
+        "latest": {
+          "type": "boolean",
+          "description": "Marks the current flagship release (0.11)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "version",
+        "versionCode",
+        "title",
+        "summary",
+        "changelog",
+        "releaseDate",
+        "channel",
+        "published",
+        "latest",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserCloudProfile"
+      },
+      "description": "Private developer cloud profile document isolated per authenticated UID."
+    },
+    "/users/{userId}/news/{newsId}": {
+      "schema": {
+        "$ref": "#/entities/UserNewsArticle"
+      },
+      "description": "User-owned personal cloud news items and drafts."
+    },
+    "/asta_engine_news/{newsId}": {
+      "schema": {
+        "$ref": "#/entities/CloudNewsArticle"
+      },
+      "description": "ASTA ENGINE Cloud news articles synced across launcher sessions."
+    },
+    "/engine_releases/{releaseId}": {
+      "schema": {
+        "$ref": "#/entities/EngineReleaseNote"
+      },
+      "description": "Official ASTA ENGINE release catalog covering versions 0.1 through 0.11."
+    }
+  }
+}

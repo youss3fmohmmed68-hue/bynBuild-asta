@@ -1,21 +1,44 @@
 package com.example.ui.launcher
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.ASTA_CURRENT_ENGINE_VERSION
 import com.example.engine.EditorUiState
+import com.example.engine.FirebaseRepository
 import com.example.ui.EditorViewModel
 
 @Composable
@@ -23,85 +46,221 @@ fun EngineTab(
     uiState: EditorUiState,
     viewModel: EditorViewModel,
 ) {
-    var checkingUpdates by remember { mutableStateOf(false) }
-    var updateMsg by remember { mutableStateOf("ASTA Engine is up to date (v0.6.5)") }
+    val rc = uiState.cloudRemoteConfig
+    val releases = uiState.engineReleasesCatalog.ifEmpty {
+        FirebaseRepository.defaultReleaseCatalog01To011()
+    }
+    val updateStatus = uiState.launcherSettings.lastUpdateCheckMessage
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(EpicContentBg)
-            .padding(horizontal = 34.dp, vertical = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+            .padding(horizontal = 34.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        Text("Engine Versions & Core Systems", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(
+            text = "ASTA ENGINE Releases (0.1 – 0.11) & Cloud Systems",
+            color = Color.White,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+        )
 
-        // Engine Version Card
+        // Engine Version + Remote Config Card
         Card(
             shape = RoundedCornerShape(6.dp),
             colors = CardDefaults.cardColors(containerColor = EpicCardBg),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, EpicDivider, RoundedCornerShape(6.dp)),
         ) {
-            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
-                        Text("ASTA ENGINE 0.6.5", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text("C++17 Core / OpenGL ES 3.0 / Android NDK", color = EpicTextSecondary, fontSize = 12.sp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "ASTA ENGINE $ASTA_CURRENT_ENGINE_VERSION",
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(3.dp),
+                                color = if (uiState.isNetworkOnline) Color(0xFF1D3324) else Color(0xFF2E2718),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (uiState.isNetworkOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                                        contentDescription = null,
+                                        tint = if (uiState.isNetworkOnline) EpicOnlineGreen else EpicAmberDot,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = if (uiState.isNetworkOnline && !rc.fromCache) {
+                                            "Remote Config Live"
+                                        } else {
+                                            "Offline Cache"
+                                        },
+                                        color = if (uiState.isNetworkOnline) EpicOnlineGreen else EpicAmberDot,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Latest Cloud Release: ${rc.latestEngineVersion} · Channel: ${rc.releaseChannel} · C++17 / OpenGL ES 3.0",
+                            color = EpicTextSecondary,
+                            fontSize = 12.sp,
+                        )
                     }
                     Button(
-                        onClick = {
-                            checkingUpdates = true
-                            updateMsg = "Checking updates..."
-                        },
+                        onClick = { viewModel.checkForEngineUpdates() },
+                        enabled = !uiState.isCheckingEngineUpdates,
                         colors = ButtonDefaults.buttonColors(containerColor = EpicGold),
                         shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.height(40.dp)
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("engine_tab_check_updates_button"),
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Check Updates", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (uiState.isCheckingEngineUpdates) "Syncing..." else "Check Updates",
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                        )
                     }
                 }
-                Text(updateMsg, color = Color(0xFF4CAF50), fontSize = 13.sp)
+                Text(
+                    text = updateStatus,
+                    color = EpicOnlineGreen,
+                    fontSize = 12.5.sp,
+                )
             }
         }
 
-        Text("Installed Subsystems & Modules", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(
+            text = "Release Changelog Archive (0.1 to 0.11)",
+            color = Color.White,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+        )
 
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
         ) {
-            val systems = listOf(
-                Pair("PBR Materials & Lighting", "Directional, Point, Spot Lights, Normal Maps, and Shadow Mapping (512-2048)."),
-                Pair("Physics World & AABB Collision", "Rigid body dynamics, gravity, impulse forces, and raycast picking."),
-                Pair("Vehicle Physics System", "Engine torque, transmission, gear shifting, suspension, and steering simulation."),
-                Pair("Skeletal & Keyframe Animation", "Bone hierarchy, skinning, blend spaces, and animation state machine."),
-                Pair("Frustum Culling & Render Batching", "Bounding box/sphere culling, static mesh batching, and instanced rendering."),
-                Pair("Spatial Grid & Large Scene Management", "Optimized spatial partitioning for thousands of active actors."),
-            )
-            items(systems.size) { index ->
-                val sys = systems[index]
+            items(releases, key = { it.id }) { release ->
                 Card(
                     shape = RoundedCornerShape(6.dp),
                     colors = CardDefaults.cardColors(containerColor = EpicCardBg),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            width = 1.dp,
+                            color = if (release.isLatest) EpicGold else EpicDivider,
+                            shape = RoundedCornerShape(6.dp),
+                        )
+                        .testTag("release_card_${release.version}"),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EpicOnlineGreen, modifier = Modifier.size(24.dp))
-                        Column {
-                            Text(sys.first, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(sys.second, color = EpicTextSecondary, fontSize = 12.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = if (release.isLatest) EpicGold else EpicOnlineGreen,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = release.title,
+                                    color = Color.White,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (release.isLatest) {
+                                    Surface(shape = RoundedCornerShape(3.dp), color = EpicGold) {
+                                        Text(
+                                            text = "LATEST ${release.version}",
+                                            color = Color.Black,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                } else {
+                                    Surface(shape = RoundedCornerShape(3.dp), color = Color(0xFF333333)) {
+                                        Text(
+                                            text = "v${release.version}",
+                                            color = EpicTextPrimary,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                Surface(shape = RoundedCornerShape(3.dp), color = Color(0xFF282828)) {
+                                    Text(
+                                        text = release.releaseDate,
+                                        color = EpicTextSecondary,
+                                        fontSize = 9.5.sp,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
                         }
+
+                        Text(
+                            text = release.summary,
+                            color = EpicTextSecondary,
+                            fontSize = 12.5.sp,
+                        )
+
+                        release.highlights.forEach { hl ->
+                            Text(
+                                text = "• $hl",
+                                color = Color(0xFFD5D5D5),
+                                fontSize = 11.5.sp,
+                            )
+                        }
+
+                        Text(
+                            text = "${release.channel} · ${release.downloadSizeLabel.ifBlank { "Package" }} · ${release.sourceLabel}",
+                            color = EpicTextMuted,
+                            fontSize = 10.5.sp,
+                        )
                     }
                 }
             }

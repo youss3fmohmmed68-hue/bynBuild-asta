@@ -1,14 +1,23 @@
 package com.example.ui
 
+import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Debug
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.engine.CloudRemoteConfigState
+import com.example.engine.EngineReleaseNoteUi
+import com.example.engine.FirebaseAuthHelper
+import com.example.engine.FirebaseRepository
+import com.example.engine.OperationType
+import com.example.engine.handleFirestoreError
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.engine.ActorMobility
@@ -148,6 +157,9 @@ class EditorViewModel : ViewModel() {
     private var newsRepo: NewsRepository = NewsRepository()
     private var samplesRepo: SamplesRepository = SamplesRepository()
     private var settingsRepo: SettingsRepository = SettingsRepository()
+    private var firebaseRepo: FirebaseRepository? = null
+    private var authObserverJob: Job? = null
+    private var personalCloudNewsJob: Job? = null
 
     init {
         loadLauncherData()
@@ -155,6 +167,7 @@ class EditorViewModel : ViewModel() {
 
     private fun loadLauncherData() {
         val news = NewsRepository.sortNewestFirst(NewsRepository.defaultSampleNews())
+        val releases = FirebaseRepository.defaultReleaseCatalog01To011()
         val market = listOf(
             MarketplaceItemUi("m1", "Sci-Fi Industrial Pack", "Environments", "Free", 4.9f, "Complete sci-fi industrial asset bundle with PBR materials and 4K textures.", true),
             MarketplaceItemUi("m2", "Low Poly Vehicle Pack", "Vehicles", "$14.99", 4.8f, "12 fully rigged vehicles with physics setup and wheel rotation animation clips.", false),
@@ -169,6 +182,7 @@ class EditorViewModel : ViewModel() {
                 samplesList = samplesRepo.getCompatibleSamples(),
                 marketplaceItems = market,
                 downloadsList = downloads,
+                engineReleasesCatalog = releases,
             )
         }
     }
@@ -959,28 +973,257 @@ class EditorViewModel : ViewModel() {
         if (_uiState.value.isCheckingEngineUpdates) return
         _uiState.update { it.copy(isCheckingEngineUpdates = true) }
         viewModelScope.launch {
-            delay(450L)
-            val now = System.currentTimeMillis()
-            val formatted = formatNewsDate(now)
-            val msg = "ASTA Engine 0.6.5 is current (checked $formatted · local build, no remote feed connected)"
-            val updated = _uiState.value.launcherSettings.copy(
-                lastUpdateCheckTimestamp = now,
-                lastUpdateCheckMessage = msg,
-            )
-            _uiState.update {
-                it.copy(
-                    launcherSettings = updated,
-                    isCheckingEngineUpdates = false,
-                    statusMessage = msg,
+            val repo = firebaseRepo
+            if (repo != null) {
+                val online = repo.isNetworkAvailable()
+                val rcResult = repo.fetchAndCacheRemoteConfig()
+                val rc = rcResult.getOrDefault(repo.loadCachedRemoteConfig())
+                val releases = repo.fetchEngineReleases().getOrDefault(repo.loadCachedOrDefaultReleases())
+                val now = System.currentTimeMillis()
+                val formatted = formatNewsDate(now)
+                val cacheLabel = if (online && !rc.fromCache) {
+                    "Firebase Remote Config · ${rc.releaseChannel}"
+                } else {
+                    "Offline Cache · ${rc.releaseChannel}"
+                }
+                val msg = "Latest Cloud Version: ${rc.latestEngineVersion} (checked $formatted · $cacheLabel)"
+                val updated = _uiState.value.launcherSettings.copy(
+                    lastUpdateCheckTimestamp = now,
+                    lastUpdateCheckMessage = msg,
+                )
+                _uiState.update {
+                    it.copy(
+                        launcherSettings = updated,
+                        cloudRemoteConfig = rc,
+                        engineReleasesCatalog = releases,
+                        isNetworkOnline = online,
+                        isCheckingEngineUpdates = false,
+                        statusMessage = msg,
+                    )
+                }
+                settingsRepo.saveSettings(updated)
+                dispatchLauncherNotification(
+                    type = LauncherNotificationType.ENGINE_UPDATE,
+                    title = "ASTA Cloud Updates",
+                    message = "Latest release ${rc.latestEngineVersion} ($cacheLabel).",
+                )
+            } else {
+                delay(250L)
+                val now = System.currentTimeMillis()
+                val formatted = formatNewsDate(now)
+                val msg = "ASTA Engine 0.11 ready (checked $formatted · offline cache archive 0.1–0.11)"
+                val updated = _uiState.value.launcherSettings.copy(
+                    lastUpdateCheckTimestamp = now,
+                    lastUpdateCheckMessage = msg,
+                )
+                _uiState.update {
+                    it.copy(
+                        launcherSettings = updated,
+                        isCheckingEngineUpdates = false,
+                        statusMessage = msg,
+                    )
+                }
+                settingsRepo.saveSettings(updated)
+                dispatchLauncherNotification(
+                    type = LauncherNotificationType.ENGINE_UPDATE,
+                    title = "Engine Update Check",
+                    message = "ASTA Engine 0.11 archive (0.1–0.11) is loaded.",
                 )
             }
-            settingsRepo.saveSettings(updated)
-            dispatchLauncherNotification(
-                type = LauncherNotificationType.ENGINE_UPDATE,
-                title = "Engine Update Check",
-                message = "ASTA Engine 0.6.5 is up to date.",
+        }
+    }
+
+    // ==================== ASTA ENGINE CLOUD (Firebase Auth, Remote Config, Releases) ====================
+
+    fun attachFirebaseRepository(repository: FirebaseRepository) {
+        firebaseRepo = repository
+        val online = repository.isNetworkAvailable()
+        val cachedConfig = repository.loadCachedRemoteConfig()
+        val cachedReleases = repository.loadCachedOrDefaultReleases()
+        val summary = repository.getCurrentUserSummary()
+
+        _uiState.update {
+            it.copy(
+                isNetworkOnline = online,
+                cloudRemoteConfig = cachedConfig,
+                engineReleasesCatalog = cachedReleases,
+                firebaseSignedIn = summary != null,
+                firebaseUid = summary?.uid,
+                firebaseUserName = summary?.displayName ?: "Asta Developer",
+                firebaseUserEmail = summary?.email.orEmpty(),
+                newsSyncStatus = when {
+                    summary != null && online -> "Firebase Cloud Connected"
+                    summary != null -> "Firebase Cloud (Offline Cache)"
+                    online -> "Local · Sign in for Cloud"
+                    else -> "Offline Cache Active"
+                },
             )
         }
+
+        // Fetch Remote Config & release archive updates on launch when internet is available
+        syncCloudConfigAndReleases()
+
+        authObserverJob?.cancel()
+        authObserverJob = viewModelScope.launch {
+            repository.observeAuthState().collect { user ->
+                if (user != null) {
+                    val userSummary = repository.getCurrentUserSummary()
+                    val isOnlineNow = repository.isNetworkAvailable()
+                    _uiState.update {
+                        it.copy(
+                            firebaseSignedIn = true,
+                            firebaseUid = user.uid,
+                            firebaseUserName = userSummary?.displayName ?: "Asta Developer",
+                            firebaseUserEmail = userSummary?.email.orEmpty(),
+                            isNetworkOnline = isOnlineNow,
+                            cloudErrorMessage = null,
+                            newsSyncStatus = if (isOnlineNow) "Firebase Cloud Connected" else "Firebase Cloud (Offline Cache)",
+                        )
+                    }
+                    repository.syncUserProfile(
+                        preferredChannel = _uiState.value.cloudRemoteConfig.releaseChannel,
+                        engineVersion = ASTA_CURRENT_ENGINE_VERSION,
+                    )
+                    startPersonalCloudNewsObserver(repository, user.uid)
+                    syncCloudConfigAndReleases()
+                    if (_uiState.value.cloudRemoteConfig.newsSyncEnabled && isOnlineNow) {
+                        syncNewsFromFirebase()
+                    }
+                } else {
+                    personalCloudNewsJob?.cancel()
+                    personalCloudNewsJob = null
+                    val isOnlineNow = repository.isNetworkAvailable()
+                    _uiState.update {
+                        it.copy(
+                            firebaseSignedIn = false,
+                            firebaseUid = null,
+                            firebaseUserName = "Asta Developer",
+                            firebaseUserEmail = "",
+                            isNetworkOnline = isOnlineNow,
+                            newsSyncStatus = if (isOnlineNow) "Local · Sign in for Cloud" else "Offline Cache Active",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startPersonalCloudNewsObserver(repository: FirebaseRepository, expectedUid: String) {
+        personalCloudNewsJob?.cancel()
+        personalCloudNewsJob = viewModelScope.launch {
+            repository.observePersonalCloudNews()
+                .catch { err ->
+                    val firestoreError = generateSequence(err) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && err is CancellationException) throw err
+                    if (repository.currentUser?.uid == expectedUid) {
+                        val rootErr = firestoreError ?: err
+                        handleFirestoreError(rootErr, OperationType.LIST, "users/$expectedUid/news")
+                        _uiState.update {
+                            it.copy(cloudErrorMessage = rootErr.localizedMessage ?: "Cloud news stream unavailable")
+                        }
+                    }
+                }
+                .collect { cloudItems ->
+                    if (cloudItems.isNotEmpty() && repository.currentUser?.uid == expectedUid) {
+                        val current = _uiState.value.newsItems
+                        val merged = NewsRepository.sortNewestFirst(
+                            (cloudItems + current).distinctBy { it.id }
+                        )
+                        _uiState.update { it.copy(newsItems = merged) }
+                    }
+                }
+        }
+    }
+
+    fun trySilentCloudSignIn(context: Context) {
+        val repo = firebaseRepo ?: return
+        if (!repo.isNetworkAvailable()) return
+        FirebaseAuthHelper.attemptAutoSignIn(
+            context = context,
+            onAuthSuccess = {
+                _uiState.update { it.copy(isAuthenticatingCloud = false, cloudErrorMessage = null) }
+            },
+            onUnauthenticated = {
+                _uiState.update { it.copy(isAuthenticatingCloud = false) }
+            },
+            scope = viewModelScope,
+        )
+    }
+
+    fun signInWithGoogle(context: Context) {
+        if (_uiState.value.isAuthenticatingCloud) return
+        _uiState.update { it.copy(isAuthenticatingCloud = true, cloudErrorMessage = null) }
+        FirebaseAuthHelper.onGoogleSignInClicked(
+            context = context,
+            onAuthSuccess = {
+                _uiState.update {
+                    it.copy(
+                        isAuthenticatingCloud = false,
+                        cloudErrorMessage = null,
+                        statusMessage = "Signed in to ASTA Cloud",
+                    )
+                }
+            },
+            onAuthError = { msg ->
+                _uiState.update {
+                    it.copy(
+                        isAuthenticatingCloud = false,
+                        cloudErrorMessage = msg,
+                        statusMessage = msg,
+                    )
+                }
+            },
+            scope = viewModelScope,
+            onAuthCancelled = {
+                _uiState.update { it.copy(isAuthenticatingCloud = false) }
+            },
+        )
+    }
+
+    fun signOutFromCloud(context: Context) {
+        personalCloudNewsJob?.cancel()
+        personalCloudNewsJob = null
+        FirebaseAuthHelper.signOut(
+            context = context,
+            scope = viewModelScope,
+            onSignOutComplete = {
+                _uiState.update {
+                    it.copy(
+                        firebaseSignedIn = false,
+                        firebaseUid = null,
+                        firebaseUserName = "Asta Developer",
+                        firebaseUserEmail = "",
+                        statusMessage = "Signed out of ASTA Cloud (offline cache retained)",
+                    )
+                }
+            },
+        )
+    }
+
+    fun syncCloudConfigAndReleases() {
+        val repo = firebaseRepo ?: return
+        if (_uiState.value.isRemoteConfigSyncing) return
+        _uiState.update { it.copy(isRemoteConfigSyncing = true) }
+        viewModelScope.launch {
+            val online = repo.isNetworkAvailable()
+            val config = repo.fetchAndCacheRemoteConfig().getOrDefault(repo.loadCachedRemoteConfig())
+            val releases = repo.fetchEngineReleases().getOrDefault(repo.loadCachedOrDefaultReleases())
+            _uiState.update {
+                it.copy(
+                    isNetworkOnline = online,
+                    cloudRemoteConfig = config,
+                    engineReleasesCatalog = releases,
+                    isRemoteConfigSyncing = false,
+                )
+            }
+        }
+    }
+
+    suspend fun resolveNewsImageUrl(imageSource: String): String {
+        val repo = firebaseRepo ?: return imageSource
+        return repo.resolveStorageImageUrl(imageSource)
     }
 
     // ==================== Engine News & Updates Center ====================
@@ -992,7 +1235,7 @@ class EditorViewModel : ViewModel() {
             _uiState.update {
                 it.copy(
                     newsItems = loaded,
-                    newsSyncStatus = if (newsRepo.isRemoteSyncReady) "Firebase Connected" else "Local · Firebase Ready",
+                    newsSyncStatus = if (newsRepo.isRemoteSyncReady) "Firebase Cloud Connected" else "Local · Firebase Ready",
                 )
             }
         }
@@ -1043,6 +1286,7 @@ class EditorViewModel : ViewModel() {
         imageSource: String,
         author: String,
         isSample: Boolean,
+        engineVersion: String? = null,
     ) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return
@@ -1062,6 +1306,7 @@ class EditorViewModel : ViewModel() {
             isSample = isSample,
             author = cleanAuthor,
             sourceType = if (isSample) NewsSourceType.SAMPLE else NewsSourceType.LOCAL,
+            engineVersion = engineVersion?.takeIf { it.isNotBlank() },
         )
         viewModelScope.launch {
             val updatedList = if (existingId == null) {
@@ -1129,12 +1374,26 @@ class EditorViewModel : ViewModel() {
         if (_uiState.value.isSyncingNews) return
         _uiState.update { it.copy(isSyncingNews = true) }
         viewModelScope.launch {
+            val repo = firebaseRepo
+            val isOnline = repo?.isNetworkAvailable() ?: false
+            val rc = repo?.fetchAndCacheRemoteConfig()?.getOrDefault(repo.loadCachedRemoteConfig())
+                ?: _uiState.value.cloudRemoteConfig
+            val releases = repo?.fetchEngineReleases()?.getOrDefault(repo.loadCachedOrDefaultReleases())
+                ?: _uiState.value.engineReleasesCatalog
             val (items, msg) = newsRepo.syncFromRemote()
             _uiState.update {
                 it.copy(
                     newsItems = items,
                     isSyncingNews = false,
-                    newsSyncStatus = if (newsRepo.isRemoteSyncReady) "Firebase Synced" else "Local · Firebase Ready",
+                    isNetworkOnline = isOnline,
+                    cloudRemoteConfig = rc,
+                    engineReleasesCatalog = releases,
+                    newsSyncStatus = when {
+                        newsRepo.isRemoteSyncReady && isOnline -> "Firebase Synced"
+                        newsRepo.isRemoteSyncReady -> "Offline Cache Active"
+                        isOnline -> "Local · Sign in for Cloud"
+                        else -> "Offline Cache Active"
+                    },
                     statusMessage = msg,
                 )
             }

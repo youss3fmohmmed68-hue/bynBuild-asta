@@ -27,6 +27,8 @@ import com.example.engine.AstaGLTextureView
 import com.example.engine.AstaNativeBridge
 import com.example.engine.AstaNotificationManager
 import com.example.engine.ContentBrowserRepository
+import com.example.engine.FirebaseNewsDataSource
+import com.example.engine.FirebaseRepository
 import com.example.engine.LocalNewsDataSource
 import com.example.engine.NewsRepository
 import com.example.engine.SamplesRepository
@@ -44,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private var glViewportView: AstaGLTextureView? = null
     private lateinit var contentRepo: ContentBrowserRepository
     private lateinit var notificationManager: AstaNotificationManager
+    private lateinit var firebaseRepo: FirebaseRepository
     private var supportsGles3: Boolean = false
     private val heldDrivingKeys = mutableSetOf<Int>()
 
@@ -72,14 +75,18 @@ class MainActivity : ComponentActivity() {
             glViewportView = AstaGLTextureView(this)
         }
         viewModel.attachEnvironment(contentRepo, glViewportView)
+        firebaseRepo = FirebaseRepository(applicationContext)
         viewModel.attachNewsRepository(
             NewsRepository(
                 localSource = LocalNewsDataSource(
                     filesDir = applicationContext.filesDir,
                     context = applicationContext,
-                )
+                ),
+                remoteSource = FirebaseNewsDataSource(firebaseRepository = firebaseRepo),
             )
         )
+        viewModel.attachFirebaseRepository(firebaseRepo)
+        viewModel.trySilentCloudSignIn(this)
         viewModel.attachSamplesRepository(SamplesRepository(filesDir = applicationContext.filesDir))
         viewModel.attachSettingsRepository(
             SettingsRepository(

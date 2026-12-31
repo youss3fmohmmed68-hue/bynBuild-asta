@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -276,8 +277,12 @@ fun SettingsTab(
                 ) {
                     when (activeSection) {
                         SettingsSection.GENERAL -> GeneralSettingsContent(
+                            uiState = uiState,
                             settings = settings,
                             onChange = { viewModel.updateLauncherSettings(it) },
+                            onGoogleSignIn = { viewModel.signInWithGoogle(context) },
+                            onGoogleSignOut = { viewModel.signOutFromCloud(context) },
+                            onSyncCloudNow = { viewModel.syncNewsFromFirebase() },
                         )
                         SettingsSection.DOWNLOADS -> DownloadsSettingsContent(
                             settings = settings,
@@ -301,6 +306,7 @@ fun SettingsTab(
                             onClearRecentClicked = { showClearRecentDialog = true },
                         )
                         SettingsSection.ENGINE_UPDATES -> EngineUpdatesSettingsContent(
+                            uiState = uiState,
                             settings = settings,
                             isChecking = uiState.isCheckingEngineUpdates,
                             onChange = { viewModel.updateLauncherSettings(it) },
@@ -430,9 +436,87 @@ private fun formatPickedFolderLabel(uri: Uri): String {
 
 @Composable
 private fun GeneralSettingsContent(
+    uiState: EditorUiState,
     settings: LauncherSettingsUi,
     onChange: (LauncherSettingsUi) -> Unit,
+    onGoogleSignIn: () -> Unit,
+    onGoogleSignOut: () -> Unit,
+    onSyncCloudNow: () -> Unit,
 ) {
+    SettingsSectionHeader(
+        title = "ASTA ENGINE CLOUD ACCOUNT",
+        subtitle = "Sign in with Google via Jetpack Credential Manager to sync News (Firestore), cover art (Firebase Storage), and Remote Config.",
+    )
+    SettingsCardContainer {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp, vertical = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = if (uiState.firebaseSignedIn) {
+                        "${uiState.firebaseUserName} (${uiState.firebaseUserEmail.ifBlank { "Google Account" }})"
+                    } else {
+                        "Not signed in to ASTA Cloud"
+                    },
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = when {
+                        uiState.cloudErrorMessage != null -> uiState.cloudErrorMessage
+                        uiState.firebaseSignedIn && uiState.isNetworkOnline -> "Connected · Auth, Firestore, Storage & Remote Config active"
+                        uiState.firebaseSignedIn -> "Signed in (Offline · Using local cached Cloud data)"
+                        else -> "Sign in with Google to publish and sync Cloud news across devices."
+                    },
+                    color = if (uiState.cloudErrorMessage != null) Color(0xFFFF8A7A) else EpicTextSecondary,
+                    fontSize = 12.sp,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onSyncCloudNow,
+                    shape = RoundedCornerShape(3.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("setting_sync_cloud_button"),
+                ) {
+                    Text("Sync", color = EpicTextPrimary, fontSize = 12.sp)
+                }
+                if (uiState.firebaseSignedIn) {
+                    OutlinedButton(
+                        onClick = onGoogleSignOut,
+                        shape = RoundedCornerShape(3.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("setting_google_signout_button"),
+                    ) {
+                        Text("Sign Out", color = Color(0xFFFF8A7A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = onGoogleSignIn,
+                        enabled = !uiState.isAuthenticatingCloud,
+                        colors = ButtonDefaults.buttonColors(containerColor = EpicGold),
+                        shape = RoundedCornerShape(3.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("setting_google_signin_button"),
+                    ) {
+                        Text(
+                            text = if (uiState.isAuthenticatingCloud) "Signing in..." else "Sign in with Google",
+                            color = Color(0xFF141414),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     SettingsSectionHeader(
         title = "GENERAL",
         subtitle = "Control launcher startup behavior, language, interface preferences, and notifications.",
@@ -769,19 +853,21 @@ private fun ProjectsSettingsContent(
 
 @Composable
 private fun EngineUpdatesSettingsContent(
+    uiState: EditorUiState,
     settings: LauncherSettingsUi,
     isChecking: Boolean,
     onChange: (LauncherSettingsUi) -> Unit,
     onCheckUpdates: () -> Unit,
 ) {
+    val rc = uiState.cloudRemoteConfig
     SettingsSectionHeader(
-        title = "ENGINE UPDATES",
-        subtitle = "Manage update check frequency, notification alerts, and inspect your installed engine version.",
+        title = "ENGINE UPDATES & REMOTE CONFIG",
+        subtitle = "Manage Firebase Remote Config update checks, offline caching, and browse releases 0.1 through 0.11.",
     )
     SettingsCardContainer {
         SettingToggleRow(
             title = "Automatically check for updates",
-            description = "Check for newer ASTA ENGINE releases when the launcher starts (requires a remote feed).",
+            description = "Fetch ASTA ENGINE Remote Config and 0.1–0.11 release updates when online.",
             checked = settings.autoCheckUpdates,
             onCheckedChange = { onChange(settings.copy(autoCheckUpdates = it)) },
             testTag = "setting_auto_check_updates",
@@ -789,7 +875,7 @@ private fun EngineUpdatesSettingsContent(
         SettingsDivider()
         SettingToggleRow(
             title = "Automatic engine updates",
-            description = "Queue compatible patch updates automatically when a remote update server is configured.",
+            description = "Queue compatible patch updates automatically when published to Remote Config.",
             checked = settings.autoEngineUpdates,
             onCheckedChange = { onChange(settings.copy(autoEngineUpdates = it)) },
             testTag = "setting_auto_engine_updates",
@@ -809,9 +895,9 @@ private fun EngineUpdatesSettingsContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("Installed Engine Version", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("ASTA ENGINE 0.11 · Remote Config (${rc.releaseChannel})", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = "ASTA ENGINE $CURRENT_ASTA_ENGINE_VERSION · ${settings.lastUpdateCheckMessage}",
+                    text = "Latest: v${rc.latestEngineVersion} (Archive 0.1–0.11: ${uiState.engineReleasesCatalog.size} releases) · ${settings.lastUpdateCheckMessage}",
                     color = EpicTextSecondary,
                     fontSize = 12.sp,
                 )
@@ -829,7 +915,7 @@ private fun EngineUpdatesSettingsContent(
                 enabled = !isChecking,
                 colors = ButtonDefaults.buttonColors(containerColor = EpicGold),
                 shape = RoundedCornerShape(3.dp),
-                modifier = Modifier.height(38.dp).testTag("setting_check_updates_button"),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("setting_check_updates_button"),
             ) {
                 Icon(Icons.Outlined.Refresh, null, tint = Color(0xFF141414), modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))

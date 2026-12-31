@@ -63,6 +63,23 @@ data class NewsItemUi(
     val author: String = "ASTA Engine Team",
     val sourceType: NewsSourceType = if (isSample) NewsSourceType.SAMPLE else NewsSourceType.LOCAL,
     val remoteDocumentId: String? = null,
+    val storagePath: String? = null,
+    val engineVersion: String? = null,
+)
+
+data class EngineReleaseNoteUi(
+    val id: String,
+    val version: String,
+    val versionCode: Int,
+    val title: String,
+    val summary: String,
+    val highlights: List<String> = emptyList(),
+    val releaseDate: String,
+    val imageSource: String = "preset:rendering",
+    val downloadSizeLabel: String = "",
+    val channel: String = "Production",
+    val isLatest: Boolean = false,
+    val sourceLabel: String = "Built-in Archive",
 )
 
 data class MarketplaceItemUi(

@@ -801,6 +801,17 @@ data class EditorUiState(
     val vehiclePreviewWheelSpinDeg: Float = 0f,
     // ASTA 0.11 Realistic Human Character Preview State
     val characterPreviewMode: Boolean = false,
+    // ASTA ENGINE CLOUD (Firebase Auth, Firestore, Storage & Remote Config)
+    val firebaseSignedIn: Boolean = false,
+    val firebaseUid: String? = null,
+    val firebaseUserName: String = "Asta Developer",
+    val firebaseUserEmail: String = "",
+    val isAuthenticatingCloud: Boolean = false,
+    val isNetworkOnline: Boolean = true,
+    val cloudRemoteConfig: CloudRemoteConfigState = CloudRemoteConfigState(),
+    val isRemoteConfigSyncing: Boolean = false,
+    val engineReleasesCatalog: List<EngineReleaseNoteUi> = emptyList(),
+    val cloudErrorMessage: String? = null,
 ) {
     val selectedEntity: SceneEntityUi?
         get() = entities.firstOrNull { it.id == selectedEntityId }

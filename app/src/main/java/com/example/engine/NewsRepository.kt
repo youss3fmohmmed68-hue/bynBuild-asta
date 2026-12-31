@@ -93,22 +93,36 @@ interface NewsDataSource {
  * - isSample: Boolean
  */
 class FirebaseNewsDataSource(
+    private val firebaseRepository: FirebaseRepository? = null,
     val collectionPath: String = "asta_engine_news",
 ) : NewsDataSource {
-    override val isRemoteConfigured: Boolean = false
+    val isFirebaseAttached: Boolean get() = firebaseRepository != null
+    val isOnline: Boolean get() = firebaseRepository?.isNetworkAvailable() ?: false
+    override val isRemoteConfigured: Boolean
+        get() = firebaseRepository != null && firebaseRepository.isSignedIn
 
     override suspend fun fetchAll(): List<NewsItemUi> {
-        // Ready to query Firebase.firestore.collection(collectionPath)
-        //     .orderBy("publishedAtMillis", Query.Direction.DESCENDING).get()
-        return emptyList()
+        val repo = firebaseRepository ?: return emptyList()
+        if (!repo.isSignedIn) return emptyList()
+        return repo.fetchPublishedNews().getOrDefault(emptyList())
     }
 
     override suspend fun saveItem(item: NewsItemUi) {
-        // Ready to write document to Firebase.firestore.collection(collectionPath).document(item.id)
+        val repo = firebaseRepository ?: return
+        if (!repo.isSignedIn) return
+        repo.saveCloudNews(item)
+    }
+
+    suspend fun saveItemWithResult(item: NewsItemUi): Result<NewsItemUi> {
+        val repo = firebaseRepository
+            ?: return Result.failure(IllegalStateException("Firebase not attached"))
+        return repo.saveCloudNews(item)
     }
 
     override suspend fun deleteItem(id: String) {
-        // Ready to delete document from Firebase.firestore.collection(collectionPath).document(id)
+        val repo = firebaseRepository ?: return
+        if (!repo.isSignedIn) return
+        repo.deleteCloudNews(id)
     }
 }
 
@@ -191,6 +205,12 @@ class LocalNewsDataSource(
                     if (item.remoteDocumentId != null) {
                         put("remoteDocumentId", item.remoteDocumentId)
                     }
+                    if (item.storagePath != null) {
+                        put("storagePath", item.storagePath)
+                    }
+                    if (item.engineVersion != null) {
+                        put("engineVersion", item.engineVersion)
+                    }
                 }
             )
         }
@@ -228,6 +248,8 @@ class LocalNewsDataSource(
                     author = obj.optString("author", "ASTA Engine Team"),
                     sourceType = sourceType,
                     remoteDocumentId = if (obj.has("remoteDocumentId")) obj.optString("remoteDocumentId") else null,
+                    storagePath = if (obj.has("storagePath")) obj.optString("storagePath") else null,
+                    engineVersion = if (obj.has("engineVersion")) obj.optString("engineVersion") else null,
                 )
             )
         }
@@ -268,7 +290,14 @@ class NewsRepository(
         )
         localSource?.saveItem(normalized)
         if (remoteSource.isRemoteConfigured) {
-            remoteSource.saveItem(normalized)
+            if (remoteSource is FirebaseNewsDataSource) {
+                val synced = remoteSource.saveItemWithResult(normalized).getOrNull()
+                if (synced != null) {
+                    localSource?.saveItem(synced)
+                }
+            } else {
+                remoteSource.saveItem(normalized)
+            }
         }
         return loadNews()
     }
@@ -281,7 +310,14 @@ class NewsRepository(
         )
         localSource?.saveItem(normalized)
         if (remoteSource.isRemoteConfigured) {
-            remoteSource.saveItem(normalized)
+            if (remoteSource is FirebaseNewsDataSource) {
+                val synced = remoteSource.saveItemWithResult(normalized).getOrNull()
+                if (synced != null) {
+                    localSource?.saveItem(synced)
+                }
+            } else {
+                remoteSource.saveItem(normalized)
+            }
         }
         return loadNews()
     }
@@ -296,13 +332,30 @@ class NewsRepository(
     }
 
     suspend fun syncFromRemote(): Pair<List<NewsItemUi>, String> {
+        val firebaseSource = remoteSource as? FirebaseNewsDataSource
+        if (firebaseSource != null && firebaseSource.isFirebaseAttached && !remoteSource.isRemoteConfigured) {
+            return loadNews() to if (firebaseSource.isOnline) {
+                "Sign in with Google to sync ASTA Cloud news. Showing offline cache."
+            } else {
+                "Offline mode · showing locally cached news feed."
+            }
+        }
         if (!remoteSource.isRemoteConfigured) {
             return loadNews() to "Firebase feed is ready for connection. Showing local & demo news."
         }
+        if (firebaseSource != null && !firebaseSource.isOnline) {
+            return loadNews() to "Offline mode · showing locally cached Firebase news."
+        }
         val remoteItems = remoteSource.fetchAll()
         if (remoteItems.isNotEmpty()) {
-            localSource?.replaceAll(remoteItems)
-            return sortNewestFirst(remoteItems) to "Synced ${remoteItems.size} news items from Firebase."
+            val localOnly = localSource?.fetchAll().orEmpty().filter { localItem ->
+                !localItem.isSample &&
+                    localItem.sourceType == NewsSourceType.LOCAL &&
+                    remoteItems.none { it.id == localItem.id }
+            }
+            val merged = sortNewestFirst(remoteItems + localOnly)
+            localSource?.replaceAll(merged)
+            return merged to "Synced ${remoteItems.size} cloud articles from Firestore & Storage."
         }
         return loadNews() to "Firebase connected, no remote news published yet."
     }

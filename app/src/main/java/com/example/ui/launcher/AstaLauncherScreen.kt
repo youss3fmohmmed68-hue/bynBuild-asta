@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -244,14 +245,14 @@ fun AstaLauncherScreen(
                             )
                         }
 
-                        // 3. User Profile row (person icon + green online dot + profile label)
+                        // 3. User Profile / ASTA Cloud row (person icon + live cloud status dot + profile label)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(38.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable { viewModel.setLauncherTab(LauncherTab.SETTINGS) }
-                                .padding(horizontal = 10.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .testTag("launcher_sidebar_profile"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -267,21 +268,41 @@ fun AstaLauncherScreen(
                                     modifier = Modifier
                                         .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(EpicOnlineGreen)
+                                        .background(
+                                            when {
+                                                uiState.firebaseSignedIn && uiState.isNetworkOnline -> EpicOnlineGreen
+                                                uiState.isNetworkOnline -> EpicAmberDot
+                                                else -> EpicTextMuted
+                                            }
+                                        )
                                         .align(Alignment.TopEnd)
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Color(0xFF3A3A3A))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(Color(0xFF3A3A3A))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = uiState.firebaseUserName,
+                                        color = EpicTextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                }
                                 Text(
-                                    text = "Asta Developer",
-                                    color = EpicTextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    text = when {
+                                        uiState.firebaseSignedIn && uiState.isNetworkOnline -> "ASTA Cloud · Online"
+                                        uiState.firebaseSignedIn -> "ASTA Cloud · Cached"
+                                        uiState.isNetworkOnline -> "Local · Cloud Ready"
+                                        else -> "Offline Cache"
+                                    },
+                                    color = EpicTextSecondary,
+                                    fontSize = 9.5.sp,
+                                    maxLines = 1,
                                 )
                             }
                         }

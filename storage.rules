@@ -1,0 +1,55 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email == 'hbhbhbvhhvb@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null &&
+             request.resource.size < 5 * 1024 * 1024 &&
+             request.resource.contentType != null &&
+             request.resource.contentType.matches('image/.*');
+    }
+
+    // Global default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Official ASTA ENGINE news & release cover images hosted in Firebase Storage
+    match /news_images/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isValidImageUpload();
+      allow delete: if isAdmin();
+    }
+
+    // Official ASTA ENGINE release banners & media (versions 0.1 - 0.11)
+    match /releases/{allReleasePaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isValidImageUpload();
+      allow delete: if isAdmin();
+    }
+
+    // User-scoped news cover images uploaded from the Launcher News Editor
+    match /users/{userId}/news_images/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+                               request.auth.uid == userId &&
+                               fileName.size() >= 1 &&
+                               fileName.size() <= 160 &&
+                               isValidImageUpload();
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+  }
+}

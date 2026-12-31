@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Newspaper
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
@@ -62,6 +64,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -111,8 +115,17 @@ internal fun NewsCoverImage(
     imageSource: String,
     contentDescription: String,
     modifier: Modifier = Modifier,
+    resolveStorageUrl: (suspend (String) -> String)? = null,
 ) {
-    val model = remember(imageSource) { resolveNewsImageModel(imageSource) }
+    var effectiveSource by remember(imageSource) { mutableStateOf(imageSource) }
+    LaunchedEffect(imageSource, resolveStorageUrl) {
+        if ((imageSource.startsWith("gs://") || imageSource.startsWith("storage:")) && resolveStorageUrl != null) {
+            effectiveSource = resolveStorageUrl(imageSource)
+        } else {
+            effectiveSource = imageSource
+        }
+    }
+    val model = remember(effectiveSource) { resolveNewsImageModel(effectiveSource) }
     val previewPainter = if (LocalInspectionMode.current && model is Int) {
         painterResource(id = model)
     } else {
@@ -123,7 +136,7 @@ internal fun NewsCoverImage(
             model = model,
             contentDescription = contentDescription,
             placeholder = previewPainter,
-            error = previewPainter,
+            error = painterResource(id = NewsImagePreset.RENDERING.drawableRes),
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
@@ -137,6 +150,7 @@ internal fun NewsCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    resolveStorageUrl: (suspend (String) -> String)? = null,
 ) {
     val accent = categoryAccentColor(item.category)
     Card(
@@ -158,6 +172,7 @@ internal fun NewsCard(
                     imageSource = item.imageSource,
                     contentDescription = item.title,
                     modifier = Modifier.fillMaxSize(),
+                    resolveStorageUrl = resolveStorageUrl,
                 )
                 Box(
                     modifier = Modifier
@@ -398,14 +413,32 @@ internal fun AllNewsScreen(
                 }
             }
 
+            val context = LocalContext.current
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (!uiState.firebaseSignedIn) {
+                    OutlinedButton(
+                        onClick = { viewModel.signInWithGoogle(context) },
+                        enabled = !uiState.isAuthenticatingCloud,
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("news_google_signin_button"),
+                    ) {
+                        Icon(Icons.Default.Person, contentDescription = null, tint = EpicGold, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (uiState.isAuthenticatingCloud) "Signing in..." else "Google Sign-In",
+                            color = EpicGold,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
                 OutlinedButton(
                     onClick = { viewModel.syncNewsFromFirebase() },
                     shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.height(40.dp).testTag("news_sync_firebase_button"),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("news_sync_firebase_button"),
                 ) {
                     Icon(Icons.Default.CloudSync, contentDescription = null, tint = EpicTextPrimary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -419,7 +452,7 @@ internal fun AllNewsScreen(
                     onClick = { viewModel.openAddNewsDialog() },
                     colors = ButtonDefaults.buttonColors(containerColor = EpicGold),
                     shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.height(40.dp).testTag("news_all_add_button"),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("news_all_add_button"),
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -518,6 +551,7 @@ internal fun AllNewsScreen(
                         onClick = { viewModel.openNewsDetail(news) },
                         onEdit = { viewModel.openEditNewsDialog(news) },
                         onDelete = { viewModel.setDeletingNewsItem(news) },
+                        resolveStorageUrl = { viewModel.resolveNewsImageUrl(it) },
                     )
                 }
             }
@@ -586,6 +620,7 @@ internal fun NewsDetailScreen(
                 imageSource = item.imageSource,
                 contentDescription = item.title,
                 modifier = Modifier.fillMaxSize(),
+                resolveStorageUrl = { viewModel.resolveNewsImageUrl(it) },
             )
             Box(
                 modifier = Modifier
@@ -755,6 +790,7 @@ internal fun NewsDetailScreen(
                             onEdit = { viewModel.openEditNewsDialog(rel) },
                             onDelete = { viewModel.setDeletingNewsItem(rel) },
                             modifier = Modifier.width(290.dp),
+                            resolveStorageUrl = { viewModel.resolveNewsImageUrl(it) },
                         )
                     }
                 }
@@ -778,8 +814,10 @@ internal fun NewsEditorDialog(
     var category by remember(editingItem) { mutableStateOf(editingItem?.category ?: NewsCategory.NEW_FEATURES) }
     var imageSource by remember(editingItem) { mutableStateOf(editingItem?.imageSource ?: NewsImagePreset.RENDERING.imageUriKey) }
     var isSample by remember(editingItem) { mutableStateOf(editingItem?.isSample ?: false) }
+    var engineVersion by remember(editingItem) { mutableStateOf(editingItem?.engineVersion ?: "0.11") }
     var publishedAtMillis by remember(editingItem) { mutableLongStateOf(editingItem?.publishedAtMillis ?: System.currentTimeMillis()) }
     var categoryDropdownOpen by remember { mutableStateOf(false) }
+    var versionDropdownOpen by remember { mutableStateOf(false) }
     var isImportingImage by remember { mutableStateOf(false) }
 
     // Zero-permission Android Photo Picker (Play Policy compliant)
@@ -1009,23 +1047,63 @@ internal fun NewsEditorDialog(
                     }
                 }
 
-                // Publish Date quick buttons
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("Publish Date:", color = EpicTextSecondary, fontSize = 11.5.sp)
-                    listOf("Today" to 0L, "Yesterday" to 1L, "7 Days Ago" to 7L).forEach { (lbl, daysAgo) ->
-                        OutlinedButton(
-                            onClick = { publishedAtMillis = System.currentTimeMillis() - daysAgo * 86_400_000L },
-                            shape = RoundedCornerShape(4.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.height(32.dp),
+                    // Publish Date + Engine Version selector (0.1 - 0.11)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(lbl, color = EpicTextPrimary, fontSize = 11.sp)
+                            Text("Publish Date:", color = EpicTextSecondary, fontSize = 11.5.sp)
+                            listOf("Today" to 0L, "Yesterday" to 1L, "7 Days Ago" to 7L).forEach { (lbl, daysAgo) ->
+                                OutlinedButton(
+                                    onClick = { publishedAtMillis = System.currentTimeMillis() - daysAgo * 86_400_000L },
+                                    shape = RoundedCornerShape(4.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text(lbl, color = EpicTextPrimary, fontSize = 11.sp)
+                                }
+                            }
+                        }
+
+                        Box {
+                            OutlinedButton(
+                                onClick = { versionDropdownOpen = true },
+                                shape = RoundedCornerShape(4.dp),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("news_editor_version_button"),
+                            ) {
+                                Text(
+                                    text = "Version: ${engineVersion.ifBlank { "General" }}",
+                                    color = EpicGold,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = versionDropdownOpen,
+                                onDismissRequest = { versionDropdownOpen = false },
+                                modifier = Modifier.background(Color(0xFF262626)),
+                            ) {
+                                val versions = listOf(
+                                    "0.11", "0.10", "0.9", "0.8", "0.7",
+                                    "0.6", "0.5", "0.4", "0.3", "0.2", "0.1", "General"
+                                )
+                                versions.forEach { ver ->
+                                    DropdownMenuItem(
+                                        text = { Text("ASTA $ver", color = Color.White, fontSize = 12.5.sp) },
+                                        onClick = {
+                                            engineVersion = if (ver == "General") "" else ver
+                                            versionDropdownOpen = false
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
-                }
 
                 HorizontalDivider(color = EpicDivider)
 
@@ -1050,12 +1128,13 @@ internal fun NewsEditorDialog(
                                 imageSource = imageSource,
                                 author = author,
                                 isSample = isSample,
+                                engineVersion = engineVersion,
                             )
                         },
                         enabled = title.isNotBlank() && !isImportingImage,
                         colors = ButtonDefaults.buttonColors(containerColor = EpicGold),
                         shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.testTag("news_editor_save_button"),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("news_editor_save_button"),
                     ) {
                         Text(
                             text = if (editingItem == null) "Publish News" else "Save Changes",

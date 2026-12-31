@@ -1,0 +1,281 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL HELPERS ====================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        ('email' in request.auth.token &&
+         'email_verified' in request.auth.token &&
+         request.auth.token.email == 'hbhbhbvhhvb@gmail.com' &&
+         request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidNewsCategory(cat) {
+      return cat in [
+        'NEW_FEATURES',
+        'ENGINE_UPDATES',
+        'DEVELOPMENT_NEWS',
+        'BUG_FIXES',
+        'PERFORMANCE_IMPROVEMENTS',
+        'NEW_TOOLS',
+        'TUTORIALS',
+        'COMMUNITY_NEWS'
+      ];
+    }
+
+    function isValidChannel(channel) {
+      return channel in ['Production', 'Beta', 'Legacy', 'Dev', 'Preview'];
+    }
+
+    // ==================== ENTITY VALIDATION HELPERS ====================
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             data.preferredChannel is string && isValidChannel(data.preferredChannel) &&
+             data.lastEngineVersion is string && data.lastEngineVersion.size() >= 1 && data.lastEngineVersion.size() <= 24 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserNews(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 400 &&
+             data.fullContent is string && data.fullContent.size() >= 1 && data.fullContent.size() <= 8000 &&
+             data.category is string && isValidNewsCategory(data.category) &&
+             data.publishedAtMillis is int && data.publishedAtMillis > 0 &&
+             data.imageSource is string && data.imageSource.size() >= 1 && data.imageSource.size() <= 1000 &&
+             (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300)) &&
+             data.author is string && data.author.size() >= 1 && data.author.size() <= 80 &&
+             data.sample is bool &&
+             data.published is bool &&
+             (!('engineVersion' in data) || (data.engineVersion is string && data.engineVersion.size() <= 24)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudNews(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 400 &&
+             data.fullContent is string && data.fullContent.size() >= 1 && data.fullContent.size() <= 8000 &&
+             data.category is string && isValidNewsCategory(data.category) &&
+             data.publishedAtMillis is int && data.publishedAtMillis > 0 &&
+             data.imageSource is string && data.imageSource.size() >= 1 && data.imageSource.size() <= 1000 &&
+             (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300)) &&
+             data.author is string && data.author.size() >= 1 && data.author.size() <= 80 &&
+             data.sample is bool &&
+             data.published is bool &&
+             data.official is bool &&
+             (!('engineVersion' in data) || (data.engineVersion is string && data.engineVersion.size() <= 24)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEngineRelease(data) {
+      return data.version is string && data.version.size() >= 1 && data.version.size() <= 24 &&
+             data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 10000 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 600 &&
+             data.changelog is list && data.changelog.size() <= 25 &&
+             (data.changelog.size() == 0 || data.changelog[0] is string) &&
+             data.releaseDate is string && data.releaseDate.size() >= 1 && data.releaseDate.size() <= 40 &&
+             (!('imageSource' in data) || (data.imageSource is string && data.imageSource.size() <= 1000)) &&
+             (!('downloadSizeLabel' in data) || (data.downloadSizeLabel is string && data.downloadSizeLabel.size() <= 40)) &&
+             data.channel is string && isValidChannel(data.channel) &&
+             data.published is bool &&
+             data.latest is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // 1. User Cloud Profiles (strict owner isolation; PII email never exposed cross-user)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'preferredChannel',
+                         'lastEngineVersion', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'preferredChannel',
+                         'lastEngineVersion', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'preferredChannel', 'lastEngineVersion', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      // 2. User Personal Cloud News & Drafts (strict owner isolation via path wildcard)
+      match /news/{newsId} {
+        allow get: if isSignedIn() && isValidId(newsId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(newsId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'description', 'fullContent', 'category',
+                           'publishedAtMillis', 'imageSource', 'author', 'sample',
+                           'published', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'description', 'fullContent', 'category',
+                           'publishedAtMillis', 'imageSource', 'storagePath', 'author',
+                           'sample', 'published', 'engineVersion', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidUserNews(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(newsId) &&
+                         isValidUserNews(incoming()) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'description', 'fullContent', 'category',
+                           'publishedAtMillis', 'imageSource', 'storagePath', 'author',
+                           'sample', 'published', 'engineVersion', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(newsId) && request.auth.uid == userId;
+      }
+    }
+
+    // 3. ASTA ENGINE Cloud News Feed (query must filter published == true OR userId == auth.uid)
+    match /asta_engine_news/{newsId} {
+      allow get: if isSignedIn() && isValidId(newsId) &&
+                    (existing().userId == request.auth.uid || existing().published == true);
+      allow list: if isSignedIn() &&
+                     (existing().userId == request.auth.uid || existing().published == true);
+
+      allow create: if isSignedIn() &&
+                       isValidId(newsId) &&
+                       incoming().userId == request.auth.uid &&
+                       (!incoming().official || isAdmin()) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'description', 'fullContent', 'category',
+                         'publishedAtMillis', 'imageSource', 'author', 'sample',
+                         'published', 'official', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'description', 'fullContent', 'category',
+                         'publishedAtMillis', 'imageSource', 'storagePath', 'author',
+                         'sample', 'published', 'official', 'engineVersion',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCloudNews(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(newsId) &&
+                       isValidCloudNews(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'title', 'description', 'fullContent', 'category',
+                            'publishedAtMillis', 'imageSource', 'storagePath', 'author',
+                            'sample', 'published', 'official', 'engineVersion', 'updatedAt'
+                          ])) ||
+                         (existing().userId == request.auth.uid &&
+                          !existing().official &&
+                          !incoming().official &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'title', 'description', 'fullContent', 'category',
+                            'publishedAtMillis', 'imageSource', 'storagePath', 'author',
+                            'sample', 'published', 'engineVersion', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(newsId) &&
+                       (isAdmin() || (existing().userId == request.auth.uid && !existing().official));
+    }
+
+    // 4. Official ASTA ENGINE Release Catalog (versions 0.1 through 0.11)
+    // Query must filter published == true; writes strictly restricted to verified admins.
+    match /engine_releases/{releaseId} {
+      allow get: if isSignedIn() && isValidId(releaseId) &&
+                    (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && existing().published == true;
+
+      allow create: if isAdmin() &&
+                       isValidId(releaseId) &&
+                       incoming().keys().hasAll([
+                         'version', 'versionCode', 'title', 'summary', 'changelog',
+                         'releaseDate', 'channel', 'published', 'latest',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'version', 'versionCode', 'title', 'summary', 'changelog',
+                         'releaseDate', 'imageSource', 'downloadSizeLabel',
+                         'channel', 'published', 'latest', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidEngineRelease(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(releaseId) &&
+                       isValidEngineRelease(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'version', 'versionCode', 'title', 'summary', 'changelog',
+                         'releaseDate', 'imageSource', 'downloadSizeLabel',
+                         'channel', 'published', 'latest', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(releaseId);
+    }
+
+    // 5. Admins registry (never client-writable)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+  }
+}
