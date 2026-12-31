@@ -63,11 +63,12 @@ data class AssetRecordUi(
 class AssetDatabase(private val projectRoot: File) {
 
     private val registryFile = File(File(projectRoot, "Saved"), "AssetRegistry.json")
+    private val lock = Any()
     private val records = linkedMapOf<String, AssetRecordUi>()
 
-    fun rebuildIndex(scanRoots: List<String> = listOf("Content", "Config", "Scripts", "Plugins", "Source", "Assets")): List<AssetRecordUi> {
+    fun rebuildIndex(scanRoots: List<String> = listOf("Content", "Config", "Scripts", "Plugins", "Source", "Assets")): List<AssetRecordUi> = synchronized(lock) {
         val existingByPath = loadExistingGuidMap()
-        records.clear()
+        val nextRecords = linkedMapOf<String, AssetRecordUi>()
 
         val allFiles = mutableListOf<File>()
         scanRoots.forEach { rel ->
@@ -86,7 +87,7 @@ class AssetDatabase(private val projectRoot: File) {
             val type = AssetTypeTag.infer(relPath, ext)
             val guid = existingByPath[relPath] ?: UUID.nameUUIDFromBytes(relPath.toByteArray()).toString()
             val summary = summarizeFile(file, type)
-            records[relPath] = AssetRecordUi(
+            nextRecords[relPath] = AssetRecordUi(
                 guid = guid,
                 path = relPath,
                 name = file.name,
@@ -100,12 +101,13 @@ class AssetDatabase(private val projectRoot: File) {
 
         // Second pass: compute asset references (which maps/blueprints/materials point to each asset)
         val refMap = mutableMapOf<String, MutableList<String>>()
+        val targetPaths = nextRecords.keys.toList()
         allFiles.forEach { srcFile ->
             val srcRel = srcFile.relativeTo(projectRoot).path.replace('\\', '/')
             val ext = srcFile.extension.lowercase()
             if (ext in setOf("asta", "abp", "amat", "json", "txt", "aveh", "achar")) {
                 val content = runCatching { srcFile.readText() }.getOrNull() ?: return@forEach
-                records.keys.forEach { targetPath ->
+                targetPaths.forEach { targetPath ->
                     if (targetPath != srcRel) {
                         val baseName = File(targetPath).nameWithoutExtension
                         val fullName = File(targetPath).name
@@ -121,22 +123,26 @@ class AssetDatabase(private val projectRoot: File) {
         }
 
         refMap.forEach { (path, refs) ->
-            records[path]?.let { rec ->
-                records[path] = rec.copy(references = refs.distinct().sorted())
+            nextRecords[path]?.let { rec ->
+                nextRecords[path] = rec.copy(references = refs.distinct().sorted())
             }
         }
 
+        records.clear()
+        records.putAll(nextRecords)
         saveRegistry()
-        return records.values.toList()
+        return@synchronized records.values.toList()
     }
 
-    fun getAll(): List<AssetRecordUi> = records.values.toList()
+    fun getAll(): List<AssetRecordUi> = synchronized(lock) { records.values.toList() }
 
-    fun findByPath(relativePath: String): AssetRecordUi? = records[relativePath.replace('\\', '/')]
+    fun findByPath(relativePath: String): AssetRecordUi? = synchronized(lock) {
+        records[relativePath.replace('\\', '/')]
+    }
 
-    fun search(query: String, typeFilter: String = "All"): List<AssetRecordUi> {
+    fun search(query: String, typeFilter: String = "All"): List<AssetRecordUi> = synchronized(lock) {
         val q = query.trim().lowercase()
-        return records.values.filter { rec ->
+        return@synchronized records.values.filter { rec ->
             val matchesType = typeFilter == "All" || rec.type.label.equals(typeFilter, ignoreCase = true)
             val matchesQuery = q.isEmpty() ||
                 rec.name.lowercase().contains(q) ||
@@ -146,7 +152,7 @@ class AssetDatabase(private val projectRoot: File) {
         }
     }
 
-    fun updateReferencesOnRename(oldRelativePath: String, newRelativePath: String) {
+    fun updateReferencesOnRename(oldRelativePath: String, newRelativePath: String) = synchronized(lock) {
         val oldNorm = oldRelativePath.replace('\\', '/')
         val newNorm = newRelativePath.replace('\\', '/')
         val oldName = File(oldNorm).name
@@ -173,7 +179,7 @@ class AssetDatabase(private val projectRoot: File) {
         rebuildIndex()
     }
 
-    fun saveRegistry() {
+    fun saveRegistry() = synchronized(lock) {
         runCatching {
             registryFile.parentFile?.mkdirs()
             val arr = JSONArray()
