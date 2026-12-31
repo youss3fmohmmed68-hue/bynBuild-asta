@@ -37,10 +37,18 @@ class ContentBrowserRepository(private val context: Context) {
         "Materials",
         "Textures",
         "Meshes",
+        "StaticMeshes",
         "SkeletalMeshes",
         "Skeletons",
         "Models",
         "Characters",
+        "Characters/Male",
+        "Characters/Female",
+        "Characters/Clothing",
+        "Characters/Hair",
+        "Characters/Heads",
+        "Characters/Bodies",
+        "Characters/Materials",
         "Animations",
         "AnimationBlueprints",
         "RetargetConfigs",
@@ -592,6 +600,9 @@ class ContentBrowserRepository(private val context: Context) {
             .put("metallic", material.metallic)
             .put("roughness", material.roughness)
             .put("alpha", material.alpha.toDouble())
+            .put("alphaCutoff", material.alphaCutoff.toDouble())
+            .put("doubleSided", material.doubleSided)
+            .put("normalStrength", material.normalStrength.toDouble())
             .toString()
         runCatching {
             File(File(contentRoot, "Materials").apply { mkdirs() }, "$clean.amat").writeText(json)
@@ -723,12 +734,41 @@ class ContentBrowserRepository(private val context: Context) {
         true
     }.getOrDefault(false)
 
+    fun exportCharacterBundle(def: CharacterAssetDef): File? = runCatching {
+        val exportDir = File(savedRoot, "Exports").apply { mkdirs() }
+        val outFile = File(exportDir, "${sanitizeName(def.name).ifBlank { "Character" }}_export.achar.json")
+        outFile.writeText(CharacterStudioSerializers.characterAssetToJson(def))
+        outFile
+    }.getOrNull()
+
+    fun loadAssetThumbnail(assetPath: String): Bitmap? = runCatching {
+        val f = resolveFile(assetPath)
+        val thumbCandidate = when {
+            f.extension.lowercase() in listOf("png", "jpg", "jpeg", "webp") && f.exists() -> f
+            f.extension.lowercase() in listOf("achar", "glb", "gltf") || f.name.endsWith(".achar.json", true) -> {
+                val base = f.name.removeSuffix(".achar.json").substringBeforeLast('.')
+                listOf("png", "jpg", "jpeg", "webp")
+                    .map { File(File(contentRoot, "Characters"), "${base}_thumb.$it") }
+                    .firstOrNull { it.exists() && it.isFile }
+            }
+            else -> null
+        } ?: return@runCatching null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(thumbCandidate.absolutePath, opts)
+        var sample = 1
+        while (opts.outWidth / sample > 128 || opts.outHeight / sample > 128) sample *= 2
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(thumbCandidate.absolutePath, decodeOpts)
+    }.getOrNull()
+
     fun loadCharacterAssets(): List<CharacterAssetDef> {
         val dir = File(contentRoot, "Characters")
         if (!dir.exists()) return emptyList()
-        return dir.listFiles { f -> f.isFile && f.name.endsWith(".achar.json") }
-            ?.mapNotNull { runCatching { CharacterStudioSerializers.characterAssetFromJson(it.readText()) }.getOrNull() }
-            .orEmpty()
+        return dir.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".achar.json") }
+            .mapNotNull { runCatching { CharacterStudioSerializers.characterAssetFromJson(it.readText()) }.getOrNull() }
+            .distinctBy { it.id }
+            .toList()
     }
 
     fun saveSkeletonAsset(skel: SkeletonAssetDef): Boolean = runCatching {
@@ -968,6 +1008,8 @@ object SceneSerializer {
                     .put("useCheckerPattern", m.useCheckerPattern)
                     .put("uvTiling", m.uvTiling.toDouble())
                     .put("alpha", m.alpha.toDouble())
+                    .put("alphaCutoff", m.alphaCutoff.toDouble())
+                    .put("doubleSided", m.doubleSided)
             )
         }
         root.put("materials", matArr)
@@ -1058,11 +1100,25 @@ object SceneSerializer {
                 .put("characterHiddenParts", JSONArray(e.characterHiddenParts.toList()))
                 .put("characterAvailableParts", JSONArray(e.characterAvailableParts))
                 .put("characterMaterialSlotRefs", JSONObject(e.characterMaterialSlotRefs))
+                // v10 ASTA 0.11 Realistic Human Character Customization
+                .put("characterBodyType", e.characterBodyType)
+                .put("characterClothingRef", e.characterClothingRef)
+                .put("characterHairRef", e.characterHairRef)
+                .put("characterHeadRef", e.characterHeadRef)
+                .put("characterBodyRef", e.characterBodyRef)
+                .put("characterMorphTargetNames", JSONArray(e.characterMorphTargetNames))
+                .put("characterMorphTargetWeights", JSONObject(e.characterMorphTargetWeights.mapValues { it.value.toDouble() }))
+                .put("characterRootMotion", e.characterRootMotion)
+                .put("characterLodLevel", e.characterLodLevel)
+                .put("characterThumbnailPath", e.characterThumbnailPath)
                 .put("movementEnabled", e.movementEnabled)
                 .put("movementLinearSpeed", e.movementLinearSpeed.toDouble())
                 .put("movementRotateY", e.movementRotateY.toDouble())
                 .put("locked", e.locked)
                 .put("mobility", e.effectiveMobility().name)
+                .put("meshAssetRef", e.meshAssetRef)
+                .put("meshPartRole", e.meshPartRole)
+                .put("isImportedAsset", e.isImportedAsset)
             entityCustomClipNames[e.id]?.let { clipName ->
                 obj.put("animCustomClipName", clipName)
             }
@@ -1184,6 +1240,8 @@ object SceneSerializer {
                             useCheckerPattern = o.optBoolean("useCheckerPattern", false),
                             uvTiling = o.optDouble("uvTiling", 1.0).toFloat(),
                             alpha = o.optDouble("alpha", 1.0).toFloat().coerceIn(0.05f, 1f),
+                            alphaCutoff = safeFloat(o.optDouble("alphaCutoff", 0.0), 0f).coerceIn(0f, 1f),
+                            doubleSided = o.optBoolean("doubleSided", false),
                         )
                     )
                 }
@@ -1307,6 +1365,27 @@ object SceneSerializer {
                                 mo.keys().forEach { k -> put(k, mo.optString(k, "")) }
                             }
                         },
+                        characterBodyType = o.optString("characterBodyType", "UNSPECIFIED").ifBlank { "UNSPECIFIED" },
+                        characterClothingRef = o.optString("characterClothingRef", ""),
+                        characterHairRef = o.optString("characterHairRef", ""),
+                        characterHeadRef = o.optString("characterHeadRef", ""),
+                        characterBodyRef = o.optString("characterBodyRef", ""),
+                        characterMorphTargetNames = buildList {
+                            o.optJSONArray("characterMorphTargetNames")?.let { arr ->
+                                for (idx in 0 until arr.length()) {
+                                    val s = arr.optString(idx, "")
+                                    if (s.isNotBlank()) add(s)
+                                }
+                            }
+                        },
+                        characterMorphTargetWeights = buildMap {
+                            o.optJSONObject("characterMorphTargetWeights")?.let { mo ->
+                                mo.keys().forEach { k -> put(k, safeFloat(mo.optDouble(k, 0.0), 0f).coerceIn(0f, 1f)) }
+                            }
+                        },
+                        characterRootMotion = o.optBoolean("characterRootMotion", false),
+                        characterLodLevel = o.optInt("characterLodLevel", 0).coerceIn(0, 3),
+                        characterThumbnailPath = o.optString("characterThumbnailPath", ""),
                         movementEnabled = o.optBoolean("movementEnabled", false),
                         movementLinearSpeed = safeFloat(o.optDouble("movementLinearSpeed", 2.0), 2f),
                         movementRotateY = safeFloat(o.optDouble("movementRotateY", 25.0), 25f),
@@ -1320,6 +1399,9 @@ object SceneSerializer {
                                 }
                             }
                         ),
+                        meshAssetRef = o.optString("meshAssetRef", ""),
+                        meshPartRole = o.optString("meshPartRole", ""),
+                        isImportedAsset = o.optBoolean("isImportedAsset", false),
                     )
                 )
             }

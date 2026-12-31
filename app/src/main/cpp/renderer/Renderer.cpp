@@ -35,7 +35,7 @@ uniform mat4 uLightSpaceMatrix;
 uniform mat4 uModel;
 uniform int uUseInstancing;
 uniform int uUseSkinning;
-uniform mat4 uBoneMatrices[32];
+uniform mat4 uBoneMatrices[48];
 
 void main() {
     mat4 modelMat = (uUseInstancing != 0)
@@ -43,15 +43,19 @@ void main() {
         : uModel;
     vec4 localPos = vec4(aPosition, 1.0);
     if (uUseSkinning != 0) {
-        int b0 = clamp(int(aBoneIndices.x + 0.5), 0, 31);
-        int b1 = clamp(int(aBoneIndices.y + 0.5), 0, 31);
-        int b2 = clamp(int(aBoneIndices.z + 0.5), 0, 31);
-        int b3 = clamp(int(aBoneIndices.w + 0.5), 0, 31);
-        mat4 skinMat = uBoneMatrices[b0] * aBoneWeights.x +
-                       uBoneMatrices[b1] * aBoneWeights.y +
-                       uBoneMatrices[b2] * aBoneWeights.z +
-                       uBoneMatrices[b3] * aBoneWeights.w;
-        localPos = skinMat * localPos;
+        float wSum = aBoneWeights.x + aBoneWeights.y + aBoneWeights.z + aBoneWeights.w;
+        if (wSum > 0.0001) {
+            vec4 wn = aBoneWeights / wSum;
+            int b0 = clamp(int(aBoneIndices.x + 0.5), 0, 47);
+            int b1 = clamp(int(aBoneIndices.y + 0.5), 0, 47);
+            int b2 = clamp(int(aBoneIndices.z + 0.5), 0, 47);
+            int b3 = clamp(int(aBoneIndices.w + 0.5), 0, 47);
+            mat4 skinMat = uBoneMatrices[b0] * wn.x +
+                           uBoneMatrices[b1] * wn.y +
+                           uBoneMatrices[b2] * wn.z +
+                           uBoneMatrices[b3] * wn.w;
+            localPos = skinMat * localPos;
+        }
     }
     gl_Position = uLightSpaceMatrix * modelMat * localPos;
 }
@@ -86,7 +90,7 @@ uniform mat4 uLightSpaceMatrix;
 uniform int uUseInstancing;
 uniform int uIsSelected;
 uniform int uUseSkinning;
-uniform mat4 uBoneMatrices[32];
+uniform mat4 uBoneMatrices[48];
 
 out vec3 vWorldPos;
 out vec3 vWorldNormal;
@@ -102,16 +106,21 @@ void main() {
     vec4 localPos = vec4(aPosition, 1.0);
     vec3 localNormal = aNormal;
     if (uUseSkinning != 0) {
-        int b0 = clamp(int(aBoneIndices.x + 0.5), 0, 31);
-        int b1 = clamp(int(aBoneIndices.y + 0.5), 0, 31);
-        int b2 = clamp(int(aBoneIndices.z + 0.5), 0, 31);
-        int b3 = clamp(int(aBoneIndices.w + 0.5), 0, 31);
-        mat4 skinMat = uBoneMatrices[b0] * aBoneWeights.x +
-                       uBoneMatrices[b1] * aBoneWeights.y +
-                       uBoneMatrices[b2] * aBoneWeights.z +
-                       uBoneMatrices[b3] * aBoneWeights.w;
-        localPos = skinMat * localPos;
-        localNormal = normalize(mat3(skinMat) * localNormal);
+        float wSum = aBoneWeights.x + aBoneWeights.y + aBoneWeights.z + aBoneWeights.w;
+        if (wSum > 0.0001) {
+            vec4 wn = aBoneWeights / wSum;
+            int b0 = clamp(int(aBoneIndices.x + 0.5), 0, 47);
+            int b1 = clamp(int(aBoneIndices.y + 0.5), 0, 47);
+            int b2 = clamp(int(aBoneIndices.z + 0.5), 0, 47);
+            int b3 = clamp(int(aBoneIndices.w + 0.5), 0, 47);
+            mat4 skinMat = uBoneMatrices[b0] * wn.x +
+                           uBoneMatrices[b1] * wn.y +
+                           uBoneMatrices[b2] * wn.z +
+                           uBoneMatrices[b3] * wn.w;
+            localPos = skinMat * localPos;
+            vec3 sn = mat3(skinMat) * localNormal;
+            if (length(sn) > 0.0001) localNormal = normalize(sn);
+        }
     }
     vec4 worldPos = modelMat * localPos;
     vWorldPos = worldPos.xyz;
@@ -156,11 +165,18 @@ uniform float uNormalStrength;
 uniform vec3 uEmissive;
 uniform float uUvTiling;
 uniform float uAlpha;
+uniform float uAlphaCutoff;
 uniform int uUseAlbedoMap;
 uniform int uUseNormalMap;
+uniform int uUseMetallicRoughnessMap;
+uniform int uUseOcclusionMap;
+uniform int uUseEmissiveMap;
 uniform int uUseWorldChecker;
 uniform sampler2D uAlbedoMap;
 uniform sampler2D uNormalMap;
+uniform sampler2D uMetallicRoughnessMap;
+uniform sampler2D uOcclusionMap;
+uniform sampler2D uEmissiveMap;
 
 // Shadow uniforms
 uniform int uShadowsEnabled;
@@ -312,6 +328,7 @@ float ComputeWorldChecker(vec2 worldXZ, float tiling, out float seamMask) {
 
 void main() {
     vec2 uv = vUv * uUvTiling;
+    vec4 baseSample = vec4(1.0);
     vec3 albedo = uBaseColor * vColor;
     if (uUseWorldChecker != 0) {
         float seamMask = 0.0;
@@ -321,17 +338,26 @@ void main() {
         albedo = mix(darkTile, lightTile, checker);
         albedo = mix(albedo, albedo * 0.74, seamMask * 0.28);
     } else if (uUseAlbedoMap != 0) {
-        albedo *= texture(uAlbedoMap, uv).rgb;
+        baseSample = texture(uAlbedoMap, uv);
+        if (uAlphaCutoff > 0.0 && baseSample.a < uAlphaCutoff) discard;
+        // Convert sRGB albedo texture to linear space for accurate PBR lighting
+        albedo *= pow(max(baseSample.rgb, vec3(0.0001)), vec3(2.2));
+    }
+
+    vec3 emissiveTerm = uEmissive;
+    if (uUseEmissiveMap != 0) {
+        vec3 emTex = pow(max(texture(uEmissiveMap, uv).rgb, vec3(0.0001)), vec3(2.2));
+        emissiveTerm = (length(uEmissive) > 0.001) ? (emTex * uEmissive) : emTex;
     }
 
     if (uShadingMode == 1) {
-        vec3 unlit = albedo + uEmissive;
+        vec3 unlit = albedo + emissiveTerm;
         if (vIsSelected != 0) {
             vec3 V = normalize(uCameraPos - vWorldPos);
             float rim = pow(clamp(1.0 - max(dot(normalize(vWorldNormal), V), 0.0), 0.0001, 1.0), 3.0);
             unlit += vec3(0.98, 0.65, 0.14) * rim * 0.7;
         }
-        fragColor = vec4(clamp(unlit, 0.0, 1.0), uAlpha);
+        fragColor = vec4(clamp(unlit, 0.0, 1.0), uAlpha * baseSample.a);
         return;
     }
 
@@ -347,6 +373,12 @@ void main() {
     vec3 V = normalize(uCameraPos - vWorldPos);
     float metallic = clamp(uMetallic, 0.0, 1.0);
     float roughness = clamp(uRoughness, 0.04, 1.0);
+    if (uUseMetallicRoughnessMap != 0) {
+        vec3 orm = texture(uMetallicRoughnessMap, uv).rgb;
+        roughness = clamp(roughness * orm.g, 0.04, 1.0);
+        metallic = clamp(metallic * orm.b, 0.0, 1.0);
+    }
+    float ao = (uUseOcclusionMap != 0) ? clamp(texture(uOcclusionMap, uv).r, 0.05, 1.0) : 1.0;
 
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
     vec3 Lo = vec3(0.0);
@@ -388,12 +420,12 @@ void main() {
         Lo += EvaluateBRDF(N, V, L, radiance, albedo, metallic, roughness, F0);
     }
 
-    // Hemisphere sky/ground ambient + subtle metallic IBL bounce
+    // Hemisphere sky/ground ambient + subtle metallic IBL bounce modulated by AO
     float hemi = N.y * 0.5 + 0.5;
     vec3 skyBounce = mix(vec3(0.08, 0.10, 0.14), uAmbientColor, hemi);
-    vec3 ambient = skyBounce * uAmbientIntensity * mix(albedo, vec3(1.0), metallic * 0.28);
+    vec3 ambient = skyBounce * uAmbientIntensity * mix(albedo, vec3(1.0), metallic * 0.28) * ao;
 
-    vec3 color = ambient + Lo + uEmissive;
+    vec3 color = ambient + Lo + emissiveTerm;
 
     // Subtle selection rim outline in amber
     if (vIsSelected != 0) {
@@ -1434,6 +1466,8 @@ void Renderer::RenderFrame(
         m_pbrShader.SetVec3("uEmissive", mat->emissive);
         m_pbrShader.SetFloat("uUvTiling", mat->uvTiling);
         m_pbrShader.SetFloat("uAlpha", mat->alpha);
+        m_pbrShader.SetFloat("uAlphaCutoff", mat->alphaCutoff);
+        if (mat->doubleSided) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
 
         const Texture* albedoTex = m_textures.GetTexture(mat->albedoTextureId);
         if (albedoTex) {
@@ -1462,6 +1496,39 @@ void Renderer::RenderFrame(
             m_textures.GetDefaultNormal().Bind(1);
             m_pbrShader.SetInt("uNormalMap", 1);
             m_pbrShader.SetInt("uUseNormalMap", 0);
+        }
+
+        const Texture* mrTex = m_textures.GetTexture(mat->metallicRoughnessTextureId);
+        if (mrTex) {
+            mrTex->Bind(3);
+            m_pbrShader.SetInt("uMetallicRoughnessMap", 3);
+            m_pbrShader.SetInt("uUseMetallicRoughnessMap", 1);
+        } else {
+            m_textures.GetDefaultWhite().Bind(3);
+            m_pbrShader.SetInt("uMetallicRoughnessMap", 3);
+            m_pbrShader.SetInt("uUseMetallicRoughnessMap", 0);
+        }
+
+        const Texture* occTex = m_textures.GetTexture(mat->occlusionTextureId);
+        if (occTex) {
+            occTex->Bind(4);
+            m_pbrShader.SetInt("uOcclusionMap", 4);
+            m_pbrShader.SetInt("uUseOcclusionMap", 1);
+        } else {
+            m_textures.GetDefaultWhite().Bind(4);
+            m_pbrShader.SetInt("uOcclusionMap", 4);
+            m_pbrShader.SetInt("uUseOcclusionMap", 0);
+        }
+
+        const Texture* emTex = m_textures.GetTexture(mat->emissiveTextureId);
+        if (emTex) {
+            emTex->Bind(5);
+            m_pbrShader.SetInt("uEmissiveMap", 5);
+            m_pbrShader.SetInt("uUseEmissiveMap", 1);
+        } else {
+            m_textures.GetDefaultWhite().Bind(5);
+            m_pbrShader.SetInt("uEmissiveMap", 5);
+            m_pbrShader.SetInt("uUseEmissiveMap", 0);
         }
     };
 
@@ -1607,6 +1674,7 @@ void Renderer::RenderFrame(
                 renderBatchList(m_pbrBatcher.GetTransparentBatches());
                 glDepthMask(GL_TRUE);
             }
+            glEnable(GL_CULL_FACE);
         } else {
             // Unbatched direct draw path for A/B profiling comparison
             m_pbrShader.SetInt("uUseInstancing", 0);

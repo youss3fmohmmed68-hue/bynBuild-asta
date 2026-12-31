@@ -38,6 +38,7 @@ import com.example.engine.ExponentialHeightFogUi
 import com.example.engine.GizmoAxisLock
 import com.example.engine.GpuStressTestSuite
 import com.example.engine.GltfImporter
+import com.example.engine.ImportedAssetKind
 import com.example.engine.KeyframeUi
 import com.example.engine.LightKindUi
 import com.example.engine.MaterialUi
@@ -58,6 +59,7 @@ import com.example.engine.StressStageResult
 import com.example.engine.StressStageSpec
 import com.example.engine.TransformTool
 import com.example.engine.Vec3Data
+import com.example.engine.VehiclePartRole
 import com.example.engine.AnimBlueprintDef
 import com.example.engine.AnimCondOp
 import com.example.engine.AnimCondParam
@@ -65,6 +67,8 @@ import com.example.engine.AnimStateNodeDef
 import com.example.engine.AnimTransitionDef
 import com.example.engine.BoneTransformOverrideUi
 import com.example.engine.CharacterAssetDef
+import com.example.engine.CharacterBodyType
+import com.example.engine.CharacterPartCategory
 import com.example.engine.CharacterCameraModeUi
 import com.example.engine.CharacterStudioMode
 import com.example.engine.MobileControlsConfig
@@ -112,6 +116,20 @@ import com.example.engine.TerrainBrushModeUi
 import com.example.engine.WaterStateUi
 import com.example.engine.WorldPartitionConfigUi
 import com.example.engine.WorldStudioMode
+import com.example.engine.ASTA_CURRENT_ENGINE_VERSION
+import com.example.engine.ProjectBrowserCategory
+import com.example.engine.ProjectBrowserDraft
+import com.example.engine.ProjectCreationEngine
+import com.example.engine.ProjectCreationResult
+import com.example.engine.ProjectOptionsConfig
+import com.example.engine.ProjectSortMode
+import com.example.engine.ProjectTemplateDef
+import com.example.engine.ProjectTemplateId
+import com.example.engine.ProjectTemplates
+import com.example.engine.ProjectTypeOption
+import com.example.engine.ProjectViewMode
+import com.example.engine.TemplateSceneSnapshot
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -158,12 +176,74 @@ class EditorViewModel : ViewModel() {
     fun setLauncherTab(tab: LauncherTab) = _uiState.update { it.copy(launcherTab = tab) }
 
     fun openProject(project: ProjectItem) {
+        val loadedSnapshot = ProjectCreationEngine.loadProjectScene(project)
+        val now = System.currentTimeMillis()
+        val updatedProject = project.copy(lastModified = now)
+        val updatedProjects = _uiState.value.projects.map {
+            if (it.id == project.id) updatedProject else it
+        }
+        if (loadedSnapshot != null) {
+            applyTemplateSnapshot(loadedSnapshot, project.name)
+        }
+        val existedInLibrary = _uiState.value.projects.any { p -> p.id == project.id }
         _uiState.update {
             it.copy(
+                projects = if (existedInLibrary) updatedProjects else it.projects,
+                activeProjectItem = updatedProject,
+                showProjectBrowser = false,
+                showOpenProjectDialog = false,
+                showNewProjectDialog = false,
                 isInLauncher = false,
                 currentSceneName = project.name,
                 statusMessage = "Opened project: ${project.name}",
             )
+        }
+        if (project.templateId.equals(ProjectTemplateId.VEHICLE.code, ignoreCase = true) && glView != null) {
+            loadVehicleValidationScene()
+        }
+        if (existedInLibrary) {
+            persistProjectsIfEnabled(updatedProjects)
+        }
+    }
+
+    private fun applyTemplateSnapshot(snapshot: TemplateSceneSnapshot, projectName: String) {
+        val firstEntId = snapshot.entities.firstOrNull {
+            it.characterEnabled || it.vehicleEnabled || it.type == EntityType.PLAYER_START
+        }?.id ?: snapshot.entities.firstOrNull()?.id ?: 0
+        _uiState.update {
+            it.copy(
+                currentSceneName = snapshot.sceneName.ifBlank { projectName },
+                entities = snapshot.entities,
+                materials = snapshot.materials,
+                selectedEntityId = firstEntId,
+                multiSelectIds = if (firstEntId > 0) setOf(firstEntId) else emptySet(),
+                ambientColor = snapshot.ambientColor,
+                ambientIntensity = snapshot.ambientIntensity,
+                savedAmbientIntensityBeforeMute = snapshot.ambientIntensity,
+                shadowQuality = snapshot.shadowQuality,
+                environment = snapshot.environment,
+                waterState = snapshot.waterState,
+                worldPartition = snapshot.worldPartition,
+                terrainEnabled = snapshot.landscapeEnabled || it.terrainEnabled,
+                landscapeState = it.landscapeState.copy(enabled = snapshot.landscapeEnabled),
+                vehicleCameraMode = snapshot.vehicleCameraMode,
+                cameraPreset = snapshot.cameraPreset,
+                isPlaying = false,
+                isDirty = false,
+            )
+        }
+        glView?.runOnGlThread {
+            AstaNativeBridge.nativeSetShadowQuality(snapshot.shadowQuality.resolution)
+            AstaNativeBridge.nativeSetAmbientLighting(
+                snapshot.ambientColor.x,
+                snapshot.ambientColor.y,
+                snapshot.ambientColor.z,
+                snapshot.ambientIntensity,
+            )
+            AstaNativeBridge.nativeSetTerrainEnabled(snapshot.landscapeEnabled)
+            if (snapshot.vehicleCameraMode != VehicleCameraModeUi.EDITOR_ORBIT) {
+                AstaNativeBridge.nativeSetVehicleCameraMode(snapshot.vehicleCameraMode.nativeValue)
+            }
         }
     }
 
@@ -176,7 +256,13 @@ class EditorViewModel : ViewModel() {
         }
     }
 
-    fun setShowNewProjectDialog(show: Boolean) = _uiState.update { it.copy(showNewProjectDialog = show) }
+    fun setShowNewProjectDialog(show: Boolean) {
+        if (show) {
+            openProjectBrowser(ProjectBrowserCategory.GAMES)
+        } else {
+            _uiState.update { it.copy(showNewProjectDialog = false, showProjectBrowser = false) }
+        }
+    }
     fun setShowImportProjectDialog(show: Boolean) = _uiState.update { it.copy(showImportProjectDialog = show) }
     fun setDeletingProject(project: ProjectItem?) = _uiState.update { it.copy(deletingProject = project) }
 
@@ -292,15 +378,25 @@ class EditorViewModel : ViewModel() {
     }
 
     fun confirmDeleteProject(project: ProjectItem) {
+        val deleteFromDisk = _uiState.value.deleteProjectFromDiskOption
+        if (deleteFromDisk) {
+            val rootDir = File(_uiState.value.projectsRootPath.ifBlank { ProjectCreationEngine.defaultProjectsRoot(null).path })
+            ProjectCreationEngine.deleteProjectFromDisk(project, rootDir)
+        }
         val updatedProjects = _uiState.value.projects.filter { p -> p.id != project.id }
         _uiState.update {
             it.copy(
                 projects = updatedProjects,
                 deletingProject = null,
+                selectedExistingProjectId = if (it.selectedExistingProjectId == project.id) null else it.selectedExistingProjectId,
                 statusMessage = "Deleted project ${project.name}",
             )
         }
         persistProjectsIfEnabled(updatedProjects)
+    }
+
+    fun setDeleteProjectFromDiskOption(deleteFromDisk: Boolean) = _uiState.update {
+        it.copy(deleteProjectFromDiskOption = deleteFromDisk)
     }
 
     fun importProject(uri: Uri, displayName: String) {
@@ -308,10 +404,10 @@ class EditorViewModel : ViewModel() {
             id = "proj_${System.currentTimeMillis()}",
             name = displayName.substringBeforeLast('.'),
             path = "${_uiState.value.launcherSettings.projectSavePath}/$displayName",
-            engineVersion = "ASTA 0.6.5",
+            engineVersion = ASTA_CURRENT_ENGINE_VERSION,
             lastModified = System.currentTimeMillis(),
             templateType = "Imported Scene",
-            thumbnailName = "showcase",
+            thumbnailName = "blank",
         )
         val updatedProjects = listOf(imported) + _uiState.value.projects
         _uiState.update {
@@ -323,6 +419,448 @@ class EditorViewModel : ViewModel() {
         }
         persistProjectsIfEnabled(updatedProjects)
     }
+
+    // ==================== ASTA 0.11 Professional Project Browser ====================
+
+    private var managedProjectsRoot: File? = null
+
+    fun attachProjectsRoot(filesDir: File) {
+        val root = ProjectCreationEngine.defaultProjectsRoot(filesDir)
+        if (!root.exists()) root.mkdirs()
+        managedProjectsRoot = root
+        _uiState.update { st ->
+            val updatedDraft = if (st.projectBrowserDraft.projectLocation.isBlank()) {
+                st.projectBrowserDraft.copy(projectLocation = root.path)
+            } else st.projectBrowserDraft
+            val template = ProjectTemplates.byId(updatedDraft.selectedTemplateId)
+            val validation = ProjectCreationEngine.validateProject(
+                updatedDraft.projectName,
+                updatedDraft.projectLocation,
+                st.projects,
+                template,
+            )
+            val discovered = ProjectCreationEngine.scanProjectsDirectory(root)
+            val merged = buildList {
+                addAll(st.projects)
+                discovered.forEach { d ->
+                    if (none { it.path == d.path || it.id == d.id }) add(d)
+                }
+            }.sortedByDescending { it.lastModified }
+            st.copy(
+                projectsRootPath = root.path,
+                projectBrowserDraft = updatedDraft,
+                projectBrowserValidation = validation,
+                projects = merged,
+            )
+        }
+    }
+
+    fun openProjectBrowser(initialCategory: ProjectBrowserCategory = ProjectBrowserCategory.GAMES) {
+        val currentRoot = _uiState.value.projectsRootPath.ifBlank {
+            ProjectCreationEngine.defaultProjectsRoot(null).also { it.mkdirs() }.path
+        }
+        val currentDraft = _uiState.value.projectBrowserDraft
+        val initialTemplate = if (initialCategory == ProjectBrowserCategory.RECENT) {
+            ProjectTemplates.byId(currentDraft.selectedTemplateId)
+        } else {
+            ProjectTemplates.forCategory(initialCategory).firstOrNull { it.isAvailable }
+                ?: ProjectTemplates.forCategory(initialCategory).firstOrNull()
+                ?: ProjectTemplates.byId(ProjectTemplateId.BLANK)
+        }
+        val nextDraft = currentDraft.copy(
+            category = initialCategory,
+            selectedTemplateId = initialTemplate.id,
+            projectLocation = currentDraft.projectLocation.ifBlank { currentRoot },
+            projectType = initialTemplate.defaultProjectType,
+            options = applyTemplateDefaults(currentDraft.options, initialTemplate),
+        )
+        val validation = ProjectCreationEngine.validateProject(
+            nextDraft.projectName,
+            nextDraft.projectLocation,
+            _uiState.value.projects,
+            initialTemplate,
+        )
+        _uiState.update {
+            it.copy(
+                showProjectBrowser = true,
+                showNewProjectDialog = false,
+                projectBrowserDraft = nextDraft,
+                projectBrowserValidation = validation,
+                projectBrowserHistoryStack = emptyList(),
+                projectBrowserError = null,
+                isCreatingProject = false,
+                projectCreationProgress = 0f,
+                projectCreationStage = "",
+                selectedExistingProjectId = it.selectedExistingProjectId ?: it.projects.firstOrNull()?.id,
+            )
+        }
+    }
+
+    fun closeProjectBrowser() {
+        if (_uiState.value.isCreatingProject) return
+        _uiState.update {
+            it.copy(
+                showProjectBrowser = false,
+                projectBrowserError = null,
+                projectBrowserHistoryStack = emptyList(),
+            )
+        }
+    }
+
+    fun navigateProjectBrowserBack() {
+        if (_uiState.value.isCreatingProject) return
+        val stack = _uiState.value.projectBrowserHistoryStack
+        if (stack.isEmpty()) {
+            closeProjectBrowser()
+            return
+        }
+        val prevCategory = stack.last()
+        val remaining = stack.dropLast(1)
+        val targetTemplate = if (prevCategory == ProjectBrowserCategory.RECENT) {
+            ProjectTemplates.byId(_uiState.value.projectBrowserDraft.selectedTemplateId)
+        } else {
+            ProjectTemplates.forCategory(prevCategory).firstOrNull { it.isAvailable }
+                ?: ProjectTemplates.forCategory(prevCategory).firstOrNull()
+                ?: ProjectTemplates.byId(ProjectTemplateId.BLANK)
+        }
+        val nextDraft = _uiState.value.projectBrowserDraft.copy(
+            category = prevCategory,
+            selectedTemplateId = targetTemplate.id,
+            projectType = targetTemplate.defaultProjectType,
+            options = applyTemplateDefaults(_uiState.value.projectBrowserDraft.options, targetTemplate),
+        )
+        val validation = ProjectCreationEngine.validateProject(
+            nextDraft.projectName,
+            nextDraft.projectLocation,
+            _uiState.value.projects,
+            targetTemplate,
+        )
+        _uiState.update {
+            it.copy(
+                projectBrowserDraft = nextDraft,
+                projectBrowserValidation = validation,
+                projectBrowserHistoryStack = remaining,
+                projectBrowserError = null,
+            )
+        }
+    }
+
+    fun selectProjectCategory(category: ProjectBrowserCategory) {
+        val st = _uiState.value
+        if (st.projectBrowserDraft.category == category) return
+        val nextStack = (st.projectBrowserHistoryStack + st.projectBrowserDraft.category).takeLast(12)
+        val nextTemplate = if (category == ProjectBrowserCategory.RECENT) {
+            ProjectTemplates.byId(st.projectBrowserDraft.selectedTemplateId)
+        } else {
+            ProjectTemplates.forCategory(category).firstOrNull { it.isAvailable }
+                ?: ProjectTemplates.forCategory(category).firstOrNull()
+                ?: ProjectTemplates.byId(ProjectTemplateId.BLANK)
+        }
+        val nextDraft = st.projectBrowserDraft.copy(
+            category = category,
+            selectedTemplateId = nextTemplate.id,
+            projectType = nextTemplate.defaultProjectType,
+            options = applyTemplateDefaults(st.projectBrowserDraft.options, nextTemplate),
+        )
+        val validation = ProjectCreationEngine.validateProject(
+            nextDraft.projectName,
+            nextDraft.projectLocation,
+            st.projects,
+            nextTemplate,
+        )
+        _uiState.update {
+            it.copy(
+                projectBrowserDraft = nextDraft,
+                projectBrowserValidation = validation,
+                projectBrowserHistoryStack = nextStack,
+                projectBrowserError = null,
+            )
+        }
+    }
+
+    fun selectProjectTemplate(templateId: ProjectTemplateId) {
+        val template = ProjectTemplates.byId(templateId)
+        val st = _uiState.value
+        val nextDraft = st.projectBrowserDraft.copy(
+            selectedTemplateId = template.id,
+            projectType = template.defaultProjectType,
+            options = applyTemplateDefaults(st.projectBrowserDraft.options, template),
+        )
+        val validation = ProjectCreationEngine.validateProject(
+            nextDraft.projectName,
+            nextDraft.projectLocation,
+            st.projects,
+            template,
+        )
+        _uiState.update {
+            it.copy(
+                projectBrowserDraft = nextDraft,
+                projectBrowserValidation = validation,
+                projectBrowserError = null,
+            )
+        }
+    }
+
+    fun updateProjectBrowserDraft(transform: (ProjectBrowserDraft) -> ProjectBrowserDraft) {
+        val st = _uiState.value
+        val nextDraft = transform(st.projectBrowserDraft)
+        val template = ProjectTemplates.byId(nextDraft.selectedTemplateId)
+        val validation = ProjectCreationEngine.validateProject(
+            nextDraft.projectName,
+            nextDraft.projectLocation,
+            st.projects,
+            template,
+        )
+        _uiState.update {
+            it.copy(
+                projectBrowserDraft = nextDraft,
+                projectBrowserValidation = validation,
+                projectBrowserError = null,
+            )
+        }
+    }
+
+    fun updateProjectBrowserLocation(path: String) {
+        val clean = path.trim()
+        if (clean.isEmpty()) return
+        updateProjectBrowserDraft { it.copy(projectLocation = clean) }
+    }
+
+    fun setSelectedExistingProject(projectId: String?) = _uiState.update {
+        it.copy(selectedExistingProjectId = projectId)
+    }
+
+    fun createProjectFromBrowser() {
+        val st = _uiState.value
+        if (st.isCreatingProject) return
+        val template = ProjectTemplates.byId(st.projectBrowserDraft.selectedTemplateId)
+        val validation = ProjectCreationEngine.validateProject(
+            st.projectBrowserDraft.projectName,
+            st.projectBrowserDraft.projectLocation,
+            st.projects,
+            template,
+        )
+        if (!validation.isValid) {
+            val err = validation.templateError
+                ?: validation.nameError
+                ?: validation.locationError
+                ?: validation.duplicateError
+                ?: "Please fix project configuration errors."
+            _uiState.update {
+                it.copy(projectBrowserValidation = validation, projectBrowserError = err)
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                isCreatingProject = true,
+                projectCreationProgress = 0.05f,
+                projectCreationStage = "Preparing project workspace...",
+                projectBrowserError = null,
+            )
+        }
+
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ProjectCreationEngine.createProject(
+                    draft = st.projectBrowserDraft,
+                    template = template,
+                    existingProjects = st.projects,
+                ) { progress, stage ->
+                    _uiState.update {
+                        it.copy(projectCreationProgress = progress, projectCreationStage = stage)
+                    }
+                }
+            }
+            when (result) {
+                is ProjectCreationResult.Success -> {
+                    val updatedProjects = listOf(result.projectItem) + _uiState.value.projects.filterNot { it.id == result.projectItem.id }
+                    applyTemplateSnapshot(result.sceneSnapshot, result.projectItem.name)
+                    _uiState.update {
+                        it.copy(
+                            projects = updatedProjects,
+                            activeProjectItem = result.projectItem,
+                            selectedExistingProjectId = result.projectItem.id,
+                            showProjectBrowser = false,
+                            showNewProjectDialog = false,
+                            isCreatingProject = false,
+                            projectCreationProgress = 1f,
+                            projectCreationStage = "",
+                            projectBrowserError = null,
+                            isInLauncher = false,
+                            statusMessage = "Created '${result.projectItem.name}' (${template.name})",
+                        )
+                    }
+                    persistProjectsIfEnabled(updatedProjects)
+                    if (template.id == ProjectTemplateId.VEHICLE && glView != null) {
+                        loadVehicleValidationScene()
+                    }
+                }
+                is ProjectCreationResult.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            isCreatingProject = false,
+                            projectCreationProgress = 0f,
+                            projectCreationStage = "",
+                            projectBrowserValidation = result.validation ?: it.projectBrowserValidation,
+                            projectBrowserError = result.errorMessage,
+                            statusMessage = result.errorMessage,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun importProjectFromContentUri(context: android.content.Context, uri: Uri, displayName: String) {
+        val root = managedProjectsRoot ?: File(
+            _uiState.value.projectsRootPath.ifBlank { ProjectCreationEngine.defaultProjectsRoot(context.filesDir).path }
+        )
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ProjectCreationEngine.importFromUri(
+                    context = context,
+                    uri = uri,
+                    displayName = displayName,
+                    projectsRoot = root,
+                    existingProjects = _uiState.value.projects,
+                )
+            }
+            when (result) {
+                is ProjectCreationResult.Success -> {
+                    val updated = listOf(result.projectItem) + _uiState.value.projects
+                    _uiState.update {
+                        it.copy(
+                            projects = updated,
+                            selectedExistingProjectId = result.projectItem.id,
+                            projectBrowserError = null,
+                            statusMessage = "Imported project '${result.projectItem.name}'",
+                        )
+                    }
+                    persistProjectsIfEnabled(updated)
+                }
+                is ProjectCreationResult.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            projectBrowserError = result.errorMessage,
+                            statusMessage = result.errorMessage,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openOpenProjectDialog() = _uiState.update {
+        it.copy(
+            showOpenProjectDialog = true,
+            selectedExistingProjectId = it.selectedExistingProjectId ?: it.projects.firstOrNull()?.id,
+        )
+    }
+
+    fun closeOpenProjectDialog() = _uiState.update { it.copy(showOpenProjectDialog = false) }
+
+    fun setMyProjectsSearchQuery(query: String) = _uiState.update { it.copy(myProjectsSearchQuery = query) }
+    fun setMyProjectsSortMode(mode: ProjectSortMode) = _uiState.update { it.copy(myProjectsSortMode = mode) }
+    fun setMyProjectsVersionFilter(version: String) = _uiState.update { it.copy(myProjectsVersionFilter = version) }
+    fun setMyProjectsViewMode(mode: ProjectViewMode) = _uiState.update { it.copy(myProjectsViewMode = mode) }
+
+    fun startRenameProject(project: ProjectItem?) = _uiState.update { it.copy(renamingProjectTarget = project) }
+    fun commitRenameProject(project: ProjectItem, newName: String): String? {
+        val result = ProjectCreationEngine.renameProject(project, newName, _uiState.value.projects)
+        return result.fold(
+            onSuccess = { renamed ->
+                val updated = _uiState.value.projects.map { if (it.id == project.id) renamed else it }
+                _uiState.update {
+                    it.copy(
+                        projects = updated,
+                        renamingProjectTarget = null,
+                        activeProjectItem = if (it.activeProjectItem?.id == project.id) renamed else it.activeProjectItem,
+                        statusMessage = "Renamed project to '${renamed.name}'",
+                    )
+                }
+                persistProjectsIfEnabled(updated)
+                null
+            },
+            onFailure = { err -> err.message ?: "Failed to rename project" },
+        )
+    }
+
+    fun startDuplicateProject(project: ProjectItem?) = _uiState.update { it.copy(duplicatingProjectTarget = project) }
+    fun commitDuplicateProject(project: ProjectItem, newName: String): String? {
+        val result = ProjectCreationEngine.duplicateProject(project, newName, _uiState.value.projects)
+        return result.fold(
+            onSuccess = { dup ->
+                val updated = listOf(dup) + _uiState.value.projects
+                _uiState.update {
+                    it.copy(
+                        projects = updated,
+                        duplicatingProjectTarget = null,
+                        selectedExistingProjectId = dup.id,
+                        statusMessage = "Duplicated project as '${dup.name}'",
+                    )
+                }
+                persistProjectsIfEnabled(updated)
+                null
+            },
+            onFailure = { err -> err.message ?: "Failed to duplicate project" },
+        )
+    }
+
+    fun openProjectSettingsDialog(project: ProjectItem) = _uiState.update {
+        it.copy(editingProjectSettingsTarget = project)
+    }
+
+    fun closeProjectSettingsDialog() = _uiState.update {
+        it.copy(editingProjectSettingsTarget = null)
+    }
+
+    fun saveProjectSettingsFor(original: ProjectItem, updated: ProjectItem): String? {
+        val res = ProjectCreationEngine.updateProjectSettings(original, updated)
+        return res.fold(
+            onSuccess = { saved ->
+                val nextList = _uiState.value.projects.map { if (it.id == original.id) saved else it }
+                _uiState.update {
+                    it.copy(
+                        projects = nextList,
+                        editingProjectSettingsTarget = null,
+                        activeProjectItem = if (it.activeProjectItem?.id == original.id) saved else it.activeProjectItem,
+                        statusMessage = "Saved project settings for '${saved.name}'",
+                    )
+                }
+                persistProjectsIfEnabled(nextList)
+                null
+            },
+            onFailure = { it.message ?: "Failed to save project settings" },
+        )
+    }
+
+    fun inspectProjectFolder(project: ProjectItem) {
+        val tree = ProjectCreationEngine.readProjectDirectoryTree(project)
+        _uiState.update {
+            it.copy(
+                inspectingProjectFolderTarget = project,
+                inspectedProjectTree = tree,
+            )
+        }
+    }
+
+    fun closeInspectProjectFolder() = _uiState.update {
+        it.copy(inspectingProjectFolderTarget = null, inspectedProjectTree = emptyList())
+    }
+
+    private fun applyTemplateDefaults(
+        current: ProjectOptionsConfig,
+        template: ProjectTemplateDef,
+    ): ProjectOptionsConfig = current.copy(
+        blueprintSupport = template.defaultBlueprintSupport,
+        cppSupport = template.defaultCppSupport,
+        starterContent = template.defaultStarterContent,
+        defaultLighting = template.defaultLighting,
+        defaultCharacter = template.defaultCharacter,
+        defaultEnvironment = template.defaultEnvironment,
+    )
 
     fun updateLauncherSettings(newSettings: LauncherSettingsUi) {
         _uiState.update { it.copy(launcherSettings = newSettings, statusMessage = "Settings saved") }
@@ -1044,15 +1582,56 @@ class EditorViewModel : ViewModel() {
         viewportView?.isMultiSelectMode = _uiState.value.multiSelectMode
         viewportView?.onSceneSync = { entities, materials, selectedId ->
             _uiState.update { state ->
-                val validIds = entities.map { it.id }.toSet()
-                val resolvedSel = if (selectedId > 0 || entities.isEmpty()) selectedId else state.selectedEntityId
+                val prevEntById = state.entities.associateBy { it.id }
+                val mergedEntities = entities.map { ent ->
+                    val prev = prevEntById[ent.id]
+                    val meta = importedEntityMetaCache[ent.id]
+                    ent.copy(
+                        characterMeshRef = meta?.characterMeshRef ?: prev?.characterMeshRef ?: ent.characterMeshRef,
+                        characterSkeletonRef = meta?.characterSkeletonRef ?: prev?.characterSkeletonRef ?: ent.characterSkeletonRef,
+                        characterAnimBlueprintRef = prev?.characterAnimBlueprintRef ?: ent.characterAnimBlueprintRef,
+                        characterHiddenParts = prev?.characterHiddenParts ?: ent.characterHiddenParts,
+                        characterAvailableParts = meta?.availableParts?.ifEmpty { prev?.characterAvailableParts.orEmpty() }
+                            ?: prev?.characterAvailableParts ?: ent.characterAvailableParts,
+                        characterMaterialSlotRefs = prev?.characterMaterialSlotRefs ?: ent.characterMaterialSlotRefs,
+                        characterBodyType = meta?.characterBodyType ?: prev?.characterBodyType ?: ent.characterBodyType,
+                        characterClothingRef = prev?.characterClothingRef ?: ent.characterClothingRef,
+                        characterHairRef = prev?.characterHairRef ?: ent.characterHairRef,
+                        characterHeadRef = prev?.characterHeadRef ?: ent.characterHeadRef,
+                        characterBodyRef = prev?.characterBodyRef ?: ent.characterBodyRef,
+                        characterMorphTargetNames = meta?.morphTargetNames?.ifEmpty { prev?.characterMorphTargetNames.orEmpty() }
+                            ?: prev?.characterMorphTargetNames ?: ent.characterMorphTargetNames,
+                        characterMorphTargetWeights = prev?.characterMorphTargetWeights ?: ent.characterMorphTargetWeights,
+                        characterRootMotion = meta?.hasRootMotion ?: prev?.characterRootMotion ?: ent.characterRootMotion,
+                        characterLodLevel = prev?.characterLodLevel ?: ent.characterLodLevel,
+                        characterThumbnailPath = meta?.thumbnailPath?.ifBlank { prev?.characterThumbnailPath.orEmpty() }
+                            ?: prev?.characterThumbnailPath ?: ent.characterThumbnailPath,
+                        meshAssetRef = meta?.meshAssetRef ?: prev?.meshAssetRef ?: ent.meshAssetRef,
+                        meshPartRole = meta?.meshPartRole ?: prev?.meshPartRole ?: ent.meshPartRole,
+                        isImportedAsset = meta?.isImportedAsset ?: prev?.isImportedAsset ?: ent.isImportedAsset,
+                    )
+                }
+                val prevMatById = state.materials.associateBy { it.id }
+                val mergedMaterials = materials.map { mat ->
+                    val prev = prevMatById[mat.id]
+                    val extra = importedMaterialPbrCache[mat.id]
+                    mat.copy(
+                        metallicRoughnessTextureId = extra?.metallicRoughnessTextureId ?: prev?.metallicRoughnessTextureId ?: mat.metallicRoughnessTextureId,
+                        occlusionTextureId = extra?.occlusionTextureId ?: prev?.occlusionTextureId ?: mat.occlusionTextureId,
+                        emissiveTextureId = extra?.emissiveTextureId ?: prev?.emissiveTextureId ?: mat.emissiveTextureId,
+                        alphaCutoff = extra?.alphaCutoff ?: prev?.alphaCutoff ?: mat.alphaCutoff,
+                        doubleSided = extra?.doubleSided ?: prev?.doubleSided ?: mat.doubleSided,
+                    )
+                }
+                val validIds = mergedEntities.map { it.id }.toSet()
+                val resolvedSel = if (selectedId > 0 || mergedEntities.isEmpty()) selectedId else state.selectedEntityId
                 val updatedMulti = buildSet {
                     state.multiSelectIds.filterTo(this) { it in validIds }
                     if (resolvedSel > 0 && resolvedSel in validIds) add(resolvedSel)
                 }
                 state.copy(
-                    entities = entities,
-                    materials = materials,
+                    entities = mergedEntities,
+                    materials = mergedMaterials,
                     selectedEntityId = resolvedSel,
                     multiSelectIds = updatedMulti,
                 )
@@ -1821,6 +2400,81 @@ class EditorViewModel : ViewModel() {
             AstaNativeBridge.nativeResetVehicle(entityId)
         }
         setStatus("Vehicle reset upright with zero velocity")
+    }
+
+    // ======================== ASTA 0.11 Vehicle Editor Controls ========================
+    fun openVehicleEditor(entityId: Int = 0) {
+        val targetId = if (entityId > 0) entityId else {
+            _uiState.value.selectedEntity?.takeIf { it.vehicleEnabled || it.meshPartRole.isNotBlank() }?.id
+                ?: _uiState.value.entities.firstOrNull { it.vehicleEnabled }?.id
+                ?: 0
+        }
+        if (targetId > 0) selectEntity(targetId)
+        _uiState.update {
+            it.copy(
+                showVehicleEditor = true,
+                vehiclePreviewSteerDeg = 0f,
+                vehiclePreviewWheelSpinDeg = 0f,
+            )
+        }
+    }
+
+    fun closeVehicleEditor() {
+        _uiState.update { it.copy(showVehicleEditor = false) }
+    }
+
+    fun setVehiclePreviewSteer(steerDeg: Float, vehicleRootId: Int) {
+        val clamped = steerDeg.coerceIn(-45f, 45f)
+        _uiState.update { it.copy(vehiclePreviewSteerDeg = clamped) }
+        val state = _uiState.value
+        val frontWheels = state.entities.filter {
+            it.parentId == vehicleRootId && (it.meshPartRole == "WHEEL_FL" || it.meshPartRole == "WHEEL_FR")
+        }
+        if (frontWheels.isEmpty()) return
+        val spin = state.vehiclePreviewWheelSpinDeg
+        glView?.runOnGlThread(syncAfter = false) {
+            frontWheels.forEach { w ->
+                AstaNativeBridge.nativeSetEntityTransform(
+                    w.id,
+                    w.position.x, w.position.y, w.position.z,
+                    spin, clamped, w.rotation.z,
+                    w.scale.x, w.scale.y, w.scale.z,
+                )
+            }
+        }
+    }
+
+    fun setVehiclePreviewWheelSpin(spinDeg: Float, vehicleRootId: Int) {
+        val wrapped = spinDeg % 360f
+        _uiState.update { it.copy(vehiclePreviewWheelSpinDeg = wrapped) }
+        val state = _uiState.value
+        val wheels = state.entities.filter {
+            it.parentId == vehicleRootId && it.meshPartRole.startsWith("WHEEL_")
+        }
+        if (wheels.isEmpty()) return
+        val steer = state.vehiclePreviewSteerDeg
+        glView?.runOnGlThread(syncAfter = false) {
+            wheels.forEach { w ->
+                val yaw = if (w.meshPartRole == "WHEEL_FL" || w.meshPartRole == "WHEEL_FR") steer else w.rotation.y
+                AstaNativeBridge.nativeSetEntityTransform(
+                    w.id,
+                    w.position.x, w.position.y, w.position.z,
+                    wrapped, yaw, w.rotation.z,
+                    w.scale.x, w.scale.y, w.scale.z,
+                )
+            }
+        }
+    }
+
+    fun toggleVehiclePartVisibility(partId: Int) {
+        val ent = _uiState.value.entities.firstOrNull { it.id == partId } ?: return
+        val next = !ent.visible
+        _uiState.update { st ->
+            st.copy(entities = st.entities.map { if (it.id == partId) it.copy(visible = next) else it })
+        }
+        glView?.runOnGlThread(syncAfter = false) {
+            AstaNativeBridge.nativeSetEntityVisible(partId, next)
+        }
     }
 
     fun setVehicleCameraMode(mode: VehicleCameraModeUi) {
@@ -3400,6 +4054,7 @@ class EditorViewModel : ViewModel() {
                 mat.emissive.x, mat.emissive.y, mat.emissive.z,
                 mat.uvTiling, mat.useCheckerPattern, mat.alpha,
             )
+            AstaNativeBridge.nativeSetMaterialPbrExtras(mat.id, mat.alphaCutoff, mat.doubleSided)
         }
     }
 
@@ -4560,97 +5215,25 @@ class EditorViewModel : ViewModel() {
                 }
             } else if (ext in listOf("glb", "gltf")) {
                 val importer = GltfImporter(r)
-                val parsed = importer.parseModel(file)
+                val (parsed, parseErr) = importer.parseModelWithError(file)
                 if (parsed != null) {
                     val importResult = importer.processAndImport(parsed)
                     if (importResult.success) {
                         withContext(Dispatchers.Main) {
-                            val view = glView
-                            if (view != null && AstaNativeBridge.isLoaded()) {
-                                pushUndoSnapshot()
-                                view.runOnGlThread(syncAfter = true) {
-                                    var assignedTexId = 0
-                                    val tex = importResult.textureFile
-                                    if (tex != null) {
-                                        val decoded = r.decodeImageToRgba(tex)
-                                        if (decoded != null) {
-                                            assignedTexId = AstaNativeBridge.nativeUploadTextureRGBA(
-                                                decoded.name, decoded.rgbaBytes, decoded.width, decoded.height, false
-                                            )
-                                        }
-                                    }
-
-                                    val entityId = if (importResult.isCharacter && !importResult.skeletalMeshPayload.isNullOrBlank()) {
-                                        AstaNativeBridge.nativeImportSkeletalObjEntity(importResult.modelName, importResult.skeletalMeshPayload)
-                                    } else {
-                                        AstaNativeBridge.nativeImportObjEntity(
-                                            importResult.modelName,
-                                            importResult.staticMeshPayload ?: importResult.skeletalMeshPayload ?: ""
-                                        )
-                                    }
-
-                                    if (entityId > 0 && importResult.isCharacter) {
-                                        AstaNativeBridge.nativeSetEntityCharacterComponent(
-                                            entityId, true, 4.4f, 1.65f, 5.8f, true
-                                        )
-                                    }
-
-                                    var registeredSkel = importResult.skeletonAsset
-                                    if (registeredSkel != null && registeredSkel.bones.isNotEmpty()) {
-                                        val nativeSkelId = AstaNativeBridge.nativeRegisterSkeletonFromPayload(
-                                            registeredSkel.name, registeredSkel.toNativePayload()
-                                        )
-                                        if (nativeSkelId > 0) {
-                                            registeredSkel = registeredSkel.copy(nativeId = nativeSkelId)
-                                        }
-                                    }
-
-                                    if (assignedTexId > 0 && importResult.importedMaterials.isNotEmpty()) {
-                                        val matId = importResult.importedMaterials.first().id
-                                        AstaNativeBridge.nativeAssignMaterialTexture(matId, assignedTexId, false)
-                                    }
-
-                                    _uiState.update { st ->
-                                        val updatedSkels = if (registeredSkel != null) {
-                                            st.skeletonAssets.filterNot { it.id == registeredSkel.id } + registeredSkel
-                                        } else st.skeletonAssets
-                                        val updatedEntities = if (entityId > 0) {
-                                            st.entities.map { ent ->
-                                                if (ent.id == entityId) ent.copy(
-                                                    characterAvailableParts = importResult.meshParts,
-                                                    characterSkeletonRef = registeredSkel?.id ?: ent.characterSkeletonRef,
-                                                    characterMeshRef = "Content/Characters/${importResult.modelName}.achar",
-                                                ) else ent
-                                            }
-                                        } else st.entities
-                                        st.copy(
-                                            skeletonAssets = updatedSkels,
-                                            entities = updatedEntities,
-                                            studioLastError = importResult.warnings.joinToString(" · "),
-                                            statusMessage = if (entityId > 0) {
-                                                if (importResult.isCharacter) {
-                                                    "Imported 3D Character: ${file.name} (#$entityId, ${importResult.boneCount} bones, ${importResult.vertexCount} verts)"
-                                                } else {
-                                                    "Imported 3D Model: ${file.name} (#$entityId, ${importResult.vertexCount} verts, ${importResult.triangleCount} tris)"
-                                                }
-                                            } else {
-                                                "Failed uploading 3D geometry from '${file.name}'"
-                                            }
-                                        )
-                                    }
-                                }
-                            } else {
-                                setStatus("Imported 3D model '${file.name}' (${importResult.vertexCount} verts)")
-                            }
+                            spawnGltfImportResult(r, file.name, importResult)
                         }
                     } else {
                         withContext(Dispatchers.Main) {
-                            setStatus("Import error: ${importResult.errorMessage ?: "could not parse GLB/glTF"}")
+                            val err = importResult.errorMessage ?: "could not parse GLB/glTF"
+                            appendLog("ERR", "Import", err)
+                            setStatus("Import error: $err")
                         }
                     }
                 } else {
                     withContext(Dispatchers.Main) {
-                        setStatus("Import error: invalid or unsupported glTF/GLB in '${file.name}'")
+                        val err = parseErr ?: "invalid or unsupported glTF/GLB in '${file.name}'"
+                        appendLog("ERR", "Import", err)
+                        setStatus("Import error: $err")
                     }
                 }
             } else if (ext == "obj") {
@@ -4708,6 +5291,364 @@ class EditorViewModel : ViewModel() {
         }
     }
 
+    private data class ImportedEntityMeta(
+        val meshAssetRef: String = "",
+        val meshPartRole: String = "",
+        val isImportedAsset: Boolean = false,
+        val characterMeshRef: String? = null,
+        val characterSkeletonRef: String? = null,
+        val availableParts: List<String> = emptyList(),
+        val characterBodyType: String? = null,
+        val morphTargetNames: List<String> = emptyList(),
+        val hasRootMotion: Boolean? = null,
+        val thumbnailPath: String = "",
+    )
+
+    private data class ImportedMaterialPbrMeta(
+        val metallicRoughnessTextureId: Int = 0,
+        val occlusionTextureId: Int = 0,
+        val emissiveTextureId: Int = 0,
+        val alphaCutoff: Float = 0f,
+        val doubleSided: Boolean = false,
+    )
+
+    private val importedEntityMetaCache = java.util.concurrent.ConcurrentHashMap<Int, ImportedEntityMeta>()
+    private val importedMaterialPbrCache = java.util.concurrent.ConcurrentHashMap<Int, ImportedMaterialPbrMeta>()
+
+    private fun spawnGltfImportResult(
+        r: ContentBrowserRepository,
+        sourceFileName: String,
+        importResult: GltfImporter.ImportResult,
+    ) {
+        val view = glView
+        if (view == null || !AstaNativeBridge.isLoaded()) {
+            setStatus(
+                "Saved '${sourceFileName}' (${importResult.assetKind.label}, " +
+                    "${importResult.vertexCount} verts, ${importResult.triangleCount} tris, " +
+                    "${importResult.boneCount} bones, ${importResult.animationCount} clips) — open 3D viewport to spawn"
+            )
+            return
+        }
+        pushUndoSnapshot()
+        view.runOnGlThread(syncAfter = true) {
+            val uploadedTexNames = mutableMapOf<Int, String>()
+            val slotToNativeMatId = mutableMapOf<Int, Int>()
+
+            // 1. Create native materials for every glTF material slot and upload all PBR texture maps
+            importResult.importedMaterials.forEachIndexed { idx, matUi ->
+                val nativeMatId = AstaNativeBridge.nativeCreateMaterial(
+                    matUi.name,
+                    matUi.baseColor.x, matUi.baseColor.y, matUi.baseColor.z,
+                    matUi.metallic, matUi.roughness,
+                )
+                if (nativeMatId > 0) {
+                    slotToNativeMatId[idx] = nativeMatId
+                    AstaNativeBridge.nativeUpdateMaterial(
+                        nativeMatId,
+                        matUi.baseColor.x, matUi.baseColor.y, matUi.baseColor.z,
+                        matUi.metallic, matUi.roughness, matUi.normalStrength,
+                        matUi.emissive.x, matUi.emissive.y, matUi.emissive.z,
+                        matUi.uvTiling, matUi.useCheckerPattern, matUi.alpha,
+                    )
+                    AstaNativeBridge.nativeSetMaterialPbrExtras(nativeMatId, matUi.alphaCutoff, matUi.doubleSided)
+
+                    var mrTexId = 0
+                    var aoTexId = 0
+                    var emTexId = 0
+                    val texBundle = importResult.materialTextures.firstOrNull { it.materialIndex == idx }
+                    fun uploadSlot(file: java.io.File?, slot: Int, isNormal: Boolean): Int {
+                        if (file == null || !file.exists()) return 0
+                        val decoded = r.decodeImageToRgba(file) ?: return 0
+                        val texId = AstaNativeBridge.nativeUploadTextureRGBA(
+                            decoded.name, decoded.rgbaBytes, decoded.width, decoded.height, isNormal
+                        )
+                        if (texId > 0) {
+                            AstaNativeBridge.nativeAssignMaterialTextureSlot(nativeMatId, texId, slot)
+                            uploadedTexNames[texId] = decoded.name
+                        }
+                        return texId
+                    }
+                    if (texBundle != null) {
+                        uploadSlot(texBundle.albedoFile, 0, false)
+                        uploadSlot(texBundle.normalFile, 1, true)
+                        mrTexId = uploadSlot(texBundle.metallicRoughnessFile, 2, false)
+                        aoTexId = uploadSlot(texBundle.occlusionFile, 3, false)
+                        emTexId = uploadSlot(texBundle.emissiveFile, 4, false)
+                    } else if (idx == 0 && importResult.textureFile != null) {
+                        uploadSlot(importResult.textureFile, 0, false)
+                    }
+
+                    importedMaterialPbrCache[nativeMatId] = ImportedMaterialPbrMeta(
+                        metallicRoughnessTextureId = mrTexId,
+                        occlusionTextureId = aoTexId,
+                        emissiveTextureId = emTexId,
+                        alphaCutoff = matUi.alphaCutoff,
+                        doubleSided = matUi.doubleSided,
+                    )
+                }
+            }
+
+            // 2. Register real skeleton if present
+            var registeredSkel = importResult.skeletonAsset
+            var nativeSkelId = 0
+            if (registeredSkel != null && registeredSkel.bones.isNotEmpty()) {
+                nativeSkelId = AstaNativeBridge.nativeRegisterSkeletonFromPayload(
+                    registeredSkel.name, registeredSkel.toNativePayload()
+                )
+                if (nativeSkelId > 0) {
+                    registeredSkel = registeredSkel.copy(nativeId = nativeSkelId)
+                }
+            }
+
+            // 3. Register real skeletal animation clips decoded from glTF channels/samplers
+            val registeredClipIds = mutableListOf<Int>()
+            importResult.animations.forEach { clip ->
+                if (clip.nativeBoneTracksPayload.isNotBlank()) {
+                    val clipId = AstaNativeBridge.nativeRegisterBoneAnimationClip(
+                        clip.name, clip.durationSec, true, clip.nativeBoneTracksPayload
+                    )
+                    if (clipId > 0) registeredClipIds.add(clipId)
+                }
+            }
+
+            // 4. Spawn asset hierarchy preserving multi-primitive material slots & node transforms
+            val assetRef = when (importResult.assetKind) {
+                ImportedAssetKind.CHARACTER -> "Content/Characters/${importResult.modelName}.achar"
+                ImportedAssetKind.VEHICLE -> "Content/Vehicles/${importResult.modelName}.aveh"
+                ImportedAssetKind.STATIC_MESH -> "Content/StaticMeshes/${importResult.modelName}.obj"
+            }
+
+            var rootEntityId = 0
+            val bundles = importResult.primitiveBundles
+            if (bundles.isNotEmpty()) {
+                if (importResult.isVehicle) {
+                    rootEntityId = AstaNativeBridge.nativeCreateEntity(
+                        importResult.modelName, EntityType.GROUP.nativeValue, 0
+                    )
+                    if (rootEntityId > 0) {
+                        AstaNativeBridge.nativeSetEntityVehicle(
+                            rootEntityId, true, 1250f, 5600f, 8500f, 32f, 120f, 5, 0.36f, 28000f, 4200f
+                        )
+                        importedEntityMetaCache[rootEntityId] = ImportedEntityMeta(
+                            meshAssetRef = assetRef,
+                            meshPartRole = "VEHICLE_ROOT",
+                            isImportedAsset = true,
+                            availableParts = importResult.meshParts,
+                        )
+                        val wheelBound = BooleanArray(4)
+                        bundles.forEach { part ->
+                            val matId = slotToNativeMatId[part.materialSlotIndex] ?: 1
+                            val partId = AstaNativeBridge.nativeImportGltfPartEntity(
+                                part.name,
+                                rootEntityId,
+                                part.objPayload,
+                                part.isSkinned && nativeSkelId > 0,
+                                matId,
+                                part.localPosition.x, part.localPosition.y, part.localPosition.z,
+                                part.localRotationDeg.x, part.localRotationDeg.y, part.localRotationDeg.z,
+                                part.localScale.x, part.localScale.y, part.localScale.z,
+                                if (part.isSkinned) nativeSkelId else 0,
+                            )
+                            if (partId > 0) {
+                                importedEntityMetaCache[partId] = ImportedEntityMeta(
+                                    meshAssetRef = assetRef,
+                                    meshPartRole = part.vehiclePartRole.name,
+                                    isImportedAsset = true,
+                                )
+                                val wheelIdx = when (part.vehiclePartRole) {
+                                    VehiclePartRole.WHEEL_FL -> 0
+                                    VehiclePartRole.WHEEL_FR -> 1
+                                    VehiclePartRole.WHEEL_RL -> 2
+                                    VehiclePartRole.WHEEL_RR -> 3
+                                    VehiclePartRole.WHEEL_OTHER -> wheelBound.indexOfFirst { !it }
+                                    else -> -1
+                                }
+                                if (wheelIdx in 0..3 && !wheelBound[wheelIdx]) {
+                                    AstaNativeBridge.nativeBindVehicleWheelEntity(rootEntityId, wheelIdx, partId)
+                                    wheelBound[wheelIdx] = true
+                                }
+                            }
+                        }
+                    }
+                } else if (bundles.size > 1) {
+                    rootEntityId = AstaNativeBridge.nativeCreateEntity(
+                        importResult.modelName, EntityType.GROUP.nativeValue, 0
+                    )
+                    if (rootEntityId > 0) {
+                        importedEntityMetaCache[rootEntityId] = ImportedEntityMeta(
+                            meshAssetRef = assetRef,
+                            meshPartRole = if (importResult.isCharacter) "CHARACTER_ROOT" else "MODEL_ROOT",
+                            isImportedAsset = true,
+                            characterMeshRef = if (importResult.isCharacter) assetRef else null,
+                            characterSkeletonRef = registeredSkel?.id,
+                            availableParts = importResult.meshParts,
+                        )
+                        if (importResult.isCharacter) {
+                            AstaNativeBridge.nativeSetEntityCharacterComponent(
+                                rootEntityId, true, 4.4f, 1.65f, 5.8f, true
+                            )
+                        }
+                        bundles.forEach { part ->
+                            val matId = slotToNativeMatId[part.materialSlotIndex] ?: 1
+                            val partId = AstaNativeBridge.nativeImportGltfPartEntity(
+                                part.name,
+                                rootEntityId,
+                                part.objPayload,
+                                part.isSkinned && nativeSkelId > 0,
+                                matId,
+                                part.localPosition.x, part.localPosition.y, part.localPosition.z,
+                                part.localRotationDeg.x, part.localRotationDeg.y, part.localRotationDeg.z,
+                                part.localScale.x, part.localScale.y, part.localScale.z,
+                                if (part.isSkinned) nativeSkelId else 0,
+                            )
+                            if (partId > 0) {
+                                importedEntityMetaCache[partId] = ImportedEntityMeta(
+                                    meshAssetRef = assetRef,
+                                    meshPartRole = part.vehiclePartRole.name,
+                                    isImportedAsset = true,
+                                    characterMeshRef = if (importResult.isCharacter) assetRef else null,
+                                    characterSkeletonRef = registeredSkel?.id,
+                                )
+                                if (part.isSkinned && nativeSkelId > 0 && registeredClipIds.isNotEmpty()) {
+                                    AstaNativeBridge.nativeSetEntityAnimation(
+                                        partId, true, nativeSkelId, registeredClipIds.first(),
+                                        0, 0f, 1f, true, true, false, 0f, false,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val only = bundles.first()
+                    val matId = slotToNativeMatId[only.materialSlotIndex] ?: 1
+                    rootEntityId = AstaNativeBridge.nativeImportGltfPartEntity(
+                        importResult.modelName,
+                        0,
+                        only.objPayload,
+                        only.isSkinned && nativeSkelId > 0,
+                        matId,
+                        only.localPosition.x, only.localPosition.y, only.localPosition.z,
+                        only.localRotationDeg.x, only.localRotationDeg.y, only.localRotationDeg.z,
+                        only.localScale.x, only.localScale.y, only.localScale.z,
+                        if (only.isSkinned) nativeSkelId else 0,
+                    )
+                    if (rootEntityId > 0) {
+                        importedEntityMetaCache[rootEntityId] = ImportedEntityMeta(
+                            meshAssetRef = assetRef,
+                            meshPartRole = only.vehiclePartRole.name,
+                            isImportedAsset = true,
+                            characterMeshRef = if (importResult.isCharacter) assetRef else null,
+                            characterSkeletonRef = registeredSkel?.id,
+                            availableParts = importResult.meshParts,
+                            characterBodyType = if (importResult.isCharacter) importResult.characterBodyType.name else null,
+                            morphTargetNames = importResult.morphTargetNames,
+                            hasRootMotion = if (importResult.isCharacter) importResult.hasRootMotionClips else null,
+                            thumbnailPath = importResult.thumbnailFile?.let { "Content/Characters/${it.name}" }.orEmpty(),
+                        )
+                        if (importResult.isCharacter) {
+                            AstaNativeBridge.nativeSetEntityCharacterComponent(
+                                rootEntityId, true, 4.4f, 1.65f, 5.8f, true
+                            )
+                        }
+                        if (only.isSkinned && nativeSkelId > 0 && registeredClipIds.isNotEmpty()) {
+                            AstaNativeBridge.nativeSetEntityAnimation(
+                                rootEntityId, true, nativeSkelId, registeredClipIds.first(),
+                                0, 0f, 1f, true, true, false, 0f, false,
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Legacy single-payload fallback
+                val fallbackMatId = slotToNativeMatId[0] ?: 1
+                rootEntityId = if (importResult.isCharacter && !importResult.skeletalMeshPayload.isNullOrBlank()) {
+                    AstaNativeBridge.nativeImportSkeletalObjEntity(importResult.modelName, importResult.skeletalMeshPayload)
+                } else {
+                    AstaNativeBridge.nativeImportObjEntity(
+                        importResult.modelName,
+                        importResult.staticMeshPayload ?: importResult.skeletalMeshPayload ?: ""
+                    )
+                }
+                if (rootEntityId > 0) {
+                    AstaNativeBridge.nativeSetEntityMaterial(rootEntityId, fallbackMatId)
+                    importedEntityMetaCache[rootEntityId] = ImportedEntityMeta(
+                        meshAssetRef = assetRef,
+                        isImportedAsset = true,
+                        characterMeshRef = if (importResult.isCharacter) assetRef else null,
+                        characterSkeletonRef = registeredSkel?.id,
+                        availableParts = importResult.meshParts,
+                    )
+                    if (importResult.isCharacter) {
+                        AstaNativeBridge.nativeSetEntityCharacterComponent(
+                            rootEntityId, true, 4.4f, 1.65f, 5.8f, true
+                        )
+                    }
+                }
+            }
+
+            if (rootEntityId > 0) {
+                AstaNativeBridge.nativeSelectEntity(rootEntityId)
+            }
+
+            val warningSummary = buildList {
+                if (importResult.skeletonValidationSummary.isNotBlank()) add(importResult.skeletonValidationSummary)
+                addAll(importResult.warnings)
+            }.joinToString(" · ")
+
+            val importedCharAsset = if (importResult.isCharacter && rootEntityId > 0) {
+                CharacterAssetDef(
+                    id = importResult.modelName,
+                    name = importResult.modelName,
+                    meshRef = assetRef,
+                    skeletonRef = registeredSkel?.id.orEmpty(),
+                    availableMeshParts = importResult.meshParts,
+                    boneCount = importResult.boneCount,
+                    sourceFormat = "GLTF/GLB",
+                    bodyType = importResult.characterBodyType,
+                    partCategory = importResult.characterPartCategory,
+                    morphTargetNames = importResult.morphTargetNames,
+                    rootMotionEnabled = importResult.hasRootMotionClips,
+                    thumbnailPath = importResult.thumbnailFile?.let { "Content/Characters/${it.name}" }.orEmpty(),
+                    isImportedAsset = true,
+                )
+            } else null
+
+            _uiState.update { st ->
+                val updatedSkels = if (registeredSkel != null) {
+                    st.skeletonAssets.filterNot { it.id == registeredSkel.id } + registeredSkel
+                } else st.skeletonAssets
+                val updatedChars = if (importedCharAsset != null) {
+                    st.characterAssets.filterNot { it.id == importedCharAsset.id } + importedCharAsset
+                } else st.characterAssets
+                val statusMsg = if (rootEntityId > 0) {
+                    "Imported ${importResult.assetKind.label}: $sourceFileName (#$rootEntityId, " +
+                        "${importResult.vertexCount} verts, ${importResult.triangleCount} tris, " +
+                        "${importResult.materialCount} mats, ${bundles.size} parts, " +
+                        "${importResult.boneCount} bones, ${registeredClipIds.size} clips, " +
+                        "${importResult.morphTargetNames.size} morphs)"
+                } else {
+                    "Failed uploading 3D geometry from '$sourceFileName'"
+                }
+                st.copy(
+                    skeletonAssets = updatedSkels,
+                    characterAssets = updatedChars,
+                    uploadedTextures = st.uploadedTextures + uploadedTexNames,
+                    studioLastError = warningSummary,
+                    statusMessage = statusMsg,
+                )
+            }
+            appendLog(
+                if (rootEntityId > 0) "INFO" else "ERR",
+                "Import",
+                if (rootEntityId > 0) {
+                    "Spawned '${importResult.modelName}' (${importResult.assetKind.label}) parts=${bundles.size} mats=${slotToNativeMatId.size} clips=${registeredClipIds.size}"
+                } else {
+                    "Failed to upload GLB/glTF geometry for '$sourceFileName'"
+                }
+            )
+        }
+    }
+
     fun activateAsset(entry: com.example.engine.AssetEntry) {
         if (entry.isDirectory) {
             openFolder(entry.path)
@@ -4729,28 +5670,24 @@ class EditorViewModel : ViewModel() {
             }
             "glb", "gltf" -> {
                 val r = repo ?: return
-                val file = r.resolveFile(entry.path)
-                val importer = GltfImporter(r)
-                val parsed = importer.parseModel(file)
-                if (parsed != null) {
-                    val res = importer.processAndImport(parsed)
-                    if (res.success) {
-                        val view = glView
-                        if (view != null && AstaNativeBridge.isLoaded()) {
-                            pushUndoSnapshot()
-                            view.runOnGlThread(syncAfter = true) {
-                                val entityId = if (res.isCharacter && !res.skeletalMeshPayload.isNullOrBlank()) {
-                                    AstaNativeBridge.nativeImportSkeletalObjEntity(res.modelName, res.skeletalMeshPayload)
-                                } else {
-                                    AstaNativeBridge.nativeImportObjEntity(res.modelName, res.staticMeshPayload ?: res.skeletalMeshPayload ?: "")
-                                }
-                                if (entityId > 0 && res.isCharacter) {
-                                    AstaNativeBridge.nativeSetEntityCharacterComponent(entityId, true, 4.4f, 1.65f, 5.8f, true)
-                                }
-                                setStatus("Spawned ${res.modelName} in level (${res.vertexCount} verts)")
+                viewModelScope.launch(Dispatchers.IO) {
+                    val file = r.resolveFile(entry.path)
+                    val importer = GltfImporter(r)
+                    val (parsed, parseErr) = importer.parseModelWithError(file)
+                    if (parsed != null) {
+                        val res = importer.processAndImport(parsed)
+                        if (res.success) {
+                            withContext(Dispatchers.Main) {
+                                spawnGltfImportResult(r, entry.name, res)
                             }
                         } else {
-                            createPlayableCharacter()
+                            withContext(Dispatchers.Main) {
+                                setStatus("Import error: ${res.errorMessage ?: "could not decode '${entry.name}'"}")
+                            }
+                        }
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            setStatus("Import error: ${parseErr ?: "invalid glTF/GLB '${entry.name}'"}")
                         }
                     }
                 }
@@ -5456,6 +6393,17 @@ class EditorViewModel : ViewModel() {
             hiddenMeshParts = sel.characterHiddenParts,
             availableMeshParts = sel.characterAvailableParts,
             materialSlotRefs = sel.characterMaterialSlotRefs,
+            bodyType = runCatching { CharacterBodyType.valueOf(sel.characterBodyType) }.getOrDefault(CharacterBodyType.UNSPECIFIED),
+            clothingRef = sel.characterClothingRef,
+            hairRef = sel.characterHairRef,
+            headRef = sel.characterHeadRef,
+            bodyRef = sel.characterBodyRef,
+            morphTargetNames = sel.characterMorphTargetNames,
+            morphTargetWeights = sel.characterMorphTargetWeights,
+            rootMotionEnabled = sel.characterRootMotion,
+            lodLevel = sel.characterLodLevel,
+            thumbnailPath = sel.characterThumbnailPath,
+            isImportedAsset = sel.isImportedAsset,
         )
         _uiState.update { st ->
             st.copy(characterAssets = st.characterAssets.filterNot { it.id == def.id } + def)
@@ -5468,6 +6416,140 @@ class EditorViewModel : ViewModel() {
         }
         setStatus("Saved character asset '${def.name}.achar.json'")
     }
+
+    // ==================== ASTA 0.11 Realistic Human Character Actions ====================
+    fun exportSelectedCharacterAsset() {
+        val sel = _uiState.value.selectedEntity ?: run {
+            setStatus("Select a character before exporting")
+            return
+        }
+        val r = repo ?: run {
+            setStatus("Storage repository unavailable — export cancelled")
+            return
+        }
+        val def = CharacterAssetDef(
+            id = sel.name.replace(Regex("[^A-Za-z0-9_\\-]"), "_").ifBlank { "Character_${sel.id}" },
+            name = sel.name,
+            meshRef = sel.characterMeshRef,
+            skeletonRef = sel.characterSkeletonRef,
+            animBlueprintRef = sel.characterAnimBlueprintRef,
+            scale = sel.scale,
+            location = sel.position,
+            rotationDeg = sel.rotation,
+            walkSpeed = sel.characterMoveSpeed,
+            runMult = sel.characterRunMult,
+            crouchSpeedMult = sel.characterCrouchSpeedMult,
+            jumpVelocity = sel.characterJumpVel,
+            gravityScale = sel.characterGravityScale,
+            cameraMode = sel.characterCameraMode,
+            hiddenMeshParts = sel.characterHiddenParts,
+            availableMeshParts = sel.characterAvailableParts,
+            materialSlotRefs = sel.characterMaterialSlotRefs,
+            bodyType = runCatching { CharacterBodyType.valueOf(sel.characterBodyType) }.getOrDefault(CharacterBodyType.UNSPECIFIED),
+            clothingRef = sel.characterClothingRef,
+            hairRef = sel.characterHairRef,
+            headRef = sel.characterHeadRef,
+            bodyRef = sel.characterBodyRef,
+            morphTargetNames = sel.characterMorphTargetNames,
+            morphTargetWeights = sel.characterMorphTargetWeights,
+            rootMotionEnabled = sel.characterRootMotion,
+            lodLevel = sel.characterLodLevel,
+            thumbnailPath = sel.characterThumbnailPath,
+            isImportedAsset = sel.isImportedAsset,
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val outFile = r.exportCharacterBundle(def)
+            withContext(Dispatchers.Main) {
+                if (outFile != null) {
+                    appendLog("INFO", "CharacterStudio", "Exported '${def.name}' -> Saved/Exports/${outFile.name}")
+                    setStatus("Exported character -> Saved/Exports/${outFile.name}")
+                } else {
+                    setStatus("Export error: failed writing '${def.name}'")
+                }
+            }
+        }
+    }
+
+    fun resetCharacterToDefaults(entityId: Int) {
+        val ent = _uiState.value.entities.firstOrNull { it.id == entityId } ?: return
+        resetSkeletonPose(entityId)
+        val resetEnt = ent.copy(
+            scale = Vec3Data(1f, 1f, 1f),
+            characterHiddenParts = emptySet(),
+            characterMorphTargetWeights = emptyMap(),
+            characterLodLevel = 0,
+            characterMoveSpeed = 4.4f,
+            characterRunMult = 1.65f,
+            characterJumpVel = 5.8f,
+            characterGravityScale = 1.0f,
+        )
+        _uiState.update { st ->
+            st.copy(entities = st.entities.map { if (it.id == entityId) resetEnt else it })
+        }
+        updateEntityTransform(resetEnt, resetEnt.position, resetEnt.rotation, resetEnt.scale, recordUndo = true)
+        updateCharacterComponent(resetEnt, recordUndo = false)
+        setStatus("Reset character '${ent.name}' to default pose, scale, visibility, and movement")
+    }
+
+    fun updateCharacterMorphWeight(entityId: Int, morphName: String, weight: Float) {
+        val w = weight.coerceIn(0f, 1f)
+        _uiState.update { st ->
+            st.copy(
+                entities = st.entities.map { ent ->
+                    if (ent.id == entityId) {
+                        ent.copy(characterMorphTargetWeights = ent.characterMorphTargetWeights + (morphName to w))
+                    } else ent
+                }
+            )
+        }
+    }
+
+    fun updateCharacterLodLevel(entityId: Int, lod: Int) {
+        val clamped = lod.coerceIn(0, 3)
+        _uiState.update { st ->
+            st.copy(entities = st.entities.map { if (it.id == entityId) it.copy(characterLodLevel = clamped) else it })
+        }
+        setStatus("Character LOD set to LOD$clamped")
+    }
+
+    fun toggleCharacterRootMotion(entityId: Int) {
+        val cur = _uiState.value.entities.firstOrNull { it.id == entityId } ?: return
+        val next = !cur.characterRootMotion
+        _uiState.update { st ->
+            st.copy(entities = st.entities.map { if (it.id == entityId) it.copy(characterRootMotion = next) else it })
+        }
+        setStatus("Root Motion ${if (next) "enabled" else "disabled"} for ${cur.name}")
+    }
+
+    fun updateCharacterCustomization(
+        entityId: Int,
+        bodyType: String? = null,
+        clothingRef: String? = null,
+        hairRef: String? = null,
+        headRef: String? = null,
+        bodyRef: String? = null,
+    ) {
+        _uiState.update { st ->
+            st.copy(
+                entities = st.entities.map { ent ->
+                    if (ent.id == entityId) ent.copy(
+                        characterBodyType = bodyType ?: ent.characterBodyType,
+                        characterClothingRef = clothingRef ?: ent.characterClothingRef,
+                        characterHairRef = hairRef ?: ent.characterHairRef,
+                        characterHeadRef = headRef ?: ent.characterHeadRef,
+                        characterBodyRef = bodyRef ?: ent.characterBodyRef,
+                    ) else ent
+                }
+            )
+        }
+    }
+
+    fun toggleCharacterPreviewMode() {
+        _uiState.update { it.copy(characterPreviewMode = !it.characterPreviewMode) }
+    }
+
+    fun loadAssetThumbnailBitmap(path: String): android.graphics.Bitmap? =
+        repo?.loadAssetThumbnail(path)
 
     fun assignSkeletonToEntity(entityId: Int, skeletonId: String) {
         val skel = _uiState.value.skeletonAssets.firstOrNull { it.id == skeletonId } ?: return

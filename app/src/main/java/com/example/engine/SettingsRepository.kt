@@ -70,6 +70,16 @@ class SettingsRepository(
                         put("lastModified", p.lastModified)
                         put("templateType", p.templateType)
                         put("thumbnailName", p.thumbnailName)
+                        put("description", p.description)
+                        put("projectVersion", p.projectVersion)
+                        put("defaultMap", p.defaultMap)
+                        put("renderingBackend", p.renderingBackend)
+                        put("targetPlatform", p.targetPlatform)
+                        put("graphicsQuality", p.graphicsQuality)
+                        put("templateId", p.templateId)
+                        put("createdAt", p.createdAt)
+                        put("status", p.status)
+                        put("schemaVersion", p.schemaVersion)
                     }
                 )
             }
@@ -85,14 +95,25 @@ class SettingsRepository(
             val arr = JSONArray(file.readText(Charsets.UTF_8))
             List(arr.length()) { idx ->
                 val obj = arr.getJSONObject(idx)
+                val lastMod = obj.optLong("lastModified", System.currentTimeMillis())
                 ProjectItem(
                     id = obj.optString("id", "p_$idx"),
                     name = obj.optString("name", "Project"),
                     path = obj.optString("path", ""),
                     engineVersion = obj.optString("engineVersion", "ASTA 0.6.5"),
-                    lastModified = obj.optLong("lastModified", System.currentTimeMillis()),
+                    lastModified = lastMod,
                     templateType = obj.optString("templateType", "Blank 3D Scene"),
                     thumbnailName = obj.optString("thumbnailName", "showcase"),
+                    description = obj.optString("description", ""),
+                    projectVersion = obj.optString("projectVersion", "1.0.0"),
+                    defaultMap = obj.optString("defaultMap", "MainLevel"),
+                    renderingBackend = obj.optString("renderingBackend", "OpenGL ES 3.0"),
+                    targetPlatform = obj.optString("targetPlatform", "Android Mobile"),
+                    graphicsQuality = obj.optString("graphicsQuality", "High"),
+                    templateId = obj.optString("templateId", "BLANK"),
+                    createdAt = obj.optLong("createdAt", lastMod),
+                    status = obj.optString("status", "Ready"),
+                    schemaVersion = obj.optInt("schemaVersion", 1),
                 )
             }
         }.getOrNull()

@@ -1041,6 +1041,88 @@ Java_com_example_engine_AstaNativeBridge_nativeImportObjEntity(
     return 0;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeAssignMaterialTextureSlot(
+    JNIEnv*, jobject, jint matId, jint texId, jint slot
+) {
+    if (auto engine = AcquireEngine()) {
+        return engine->AssignMaterialTextureSlot(
+            static_cast<asta::u32>(matId),
+            static_cast<asta::u32>(texId),
+            static_cast<asta::i32>(slot)
+        ) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetMaterialPbrExtras(
+    JNIEnv*, jobject, jint matId, jfloat alphaCutoff, jboolean doubleSided
+) {
+    if (auto engine = AcquireEngine()) {
+        return engine->SetMaterialPbrExtras(
+            static_cast<asta::u32>(matId),
+            alphaCutoff,
+            doubleSided == JNI_TRUE
+        ) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeRegisterBoneAnimationClip(
+    JNIEnv* env, jobject, jstring name, jfloat durationSec, jboolean loop, jstring boneTracksPayload
+) {
+    if (auto engine = AcquireEngine()) {
+        return static_cast<jint>(engine->RegisterBoneAnimationClip(
+            JStringToStd(env, name),
+            durationSec,
+            loop == JNI_TRUE,
+            JStringToStd(env, boneTracksPayload)
+        ));
+    }
+    return 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeImportGltfPartEntity(
+    JNIEnv* env, jobject,
+    jstring name, jint parentId, jstring objSource, jboolean isSkinned, jint materialId,
+    jfloat px, jfloat py, jfloat pz,
+    jfloat rx, jfloat ry, jfloat rz,
+    jfloat sx, jfloat sy, jfloat sz,
+    jint skeletonId
+) {
+    if (auto engine = AcquireEngine()) {
+        return static_cast<jint>(engine->ImportGltfPartEntity(
+            JStringToStd(env, name),
+            static_cast<asta::u32>(parentId),
+            JStringToStd(env, objSource),
+            isSkinned == JNI_TRUE,
+            static_cast<asta::u32>(materialId),
+            {px, py, pz},
+            {rx, ry, rz},
+            {sx, sy, sz},
+            static_cast<asta::u32>(skeletonId)
+        ));
+    }
+    return 0;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeBindVehicleWheelEntity(
+    JNIEnv*, jobject, jint vehicleId, jint wheelIndex, jint wheelEntityId
+) {
+    if (auto engine = AcquireEngine()) {
+        return engine->BindVehicleWheelEntity(
+            static_cast<asta::u32>(vehicleId),
+            static_cast<asta::i32>(wheelIndex),
+            static_cast<asta::u32>(wheelEntityId)
+        ) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeResetDefaultScene(JNIEnv*, jobject) {
     if (auto engine = AcquireEngine()) engine->ResetDefaultScene();

@@ -20,6 +20,16 @@ data class ProjectItem(
     val lastModified: Long = System.currentTimeMillis(),
     val templateType: String = "Blank 3D Scene",
     val thumbnailName: String = "showcase",
+    val description: String = "",
+    val projectVersion: String = "1.0.0",
+    val defaultMap: String = "MainLevel",
+    val renderingBackend: String = "OpenGL ES 3.0",
+    val targetPlatform: String = "Android Mobile",
+    val graphicsQuality: String = "High",
+    val templateId: String = "BLANK",
+    val createdAt: Long = lastModified,
+    val status: String = "Ready",
+    val schemaVersion: Int = 1,
 )
 
 enum class NewsCategory(val displayName: String, val badgeCode: String) {

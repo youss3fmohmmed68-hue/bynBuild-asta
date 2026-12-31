@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
                 cacheDir = applicationContext.cacheDir,
             )
         )
+        viewModel.attachProjectsRoot(applicationContext.filesDir)
 
         setContent {
             AstaEngineTheme {
@@ -107,6 +108,16 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) {
                         val displayName = resolveDisplayName(uri)
                         viewModel.importExternalFile(uri, displayName)
+                    }
+                }
+
+                // Zero-permission SAF importer specifically for ASTA projects (.astaproj / .asta)
+                val projectImporter = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri: Uri? ->
+                    if (uri != null) {
+                        val displayName = resolveDisplayName(uri)
+                        viewModel.importProjectFromContentUri(applicationContext, uri, displayName)
                     }
                 }
 
@@ -154,13 +165,20 @@ class MainActivity : ComponentActivity() {
 
                 if (uiState.isInLauncher) {
                     BackHandler {
-                        viewModel.requestExitLauncher { finish() }
+                        if (uiState.showProjectBrowser) {
+                            viewModel.navigateProjectBrowserBack()
+                        } else {
+                            viewModel.requestExitLauncher { finish() }
+                        }
                     }
                     AstaLauncherScreen(
                         uiState = uiState,
                         viewModel = viewModel,
                         onImportClicked = {
                             fileImporter.launch(arrayOf("*/*"))
+                        },
+                        onImportProjectClicked = {
+                            projectImporter.launch(arrayOf("*/*"))
                         },
                         onConfirmExitApp = {
                             viewModel.dismissExitConfirmation()

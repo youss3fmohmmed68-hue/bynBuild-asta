@@ -13,6 +13,22 @@ enum class CharacterStudioMode(val title: String) {
     RETARGET_ANIMATION("Retarget Animation"),
 }
 
+enum class CharacterBodyType(val label: String) {
+    UNSPECIFIED("Custom / Unspecified"),
+    MALE("Male"),
+    FEMALE("Female"),
+    CUSTOM("Custom"),
+}
+
+enum class CharacterPartCategory(val label: String, val folderName: String) {
+    FULL_CHARACTER("Full Character", "Characters"),
+    BODY("Body", "Characters/Bodies"),
+    HEAD("Head", "Characters/Heads"),
+    HAIR("Hair", "Characters/Hair"),
+    CLOTHING("Clothing", "Characters/Clothing"),
+    OTHER("Part", "Characters"),
+}
+
 data class SkeletonBoneDef(
     val index: Int,
     val name: String,
@@ -101,6 +117,19 @@ data class CharacterAssetDef(
     val cameraMode: CharacterCameraModeUi = CharacterCameraModeUi.THIRD_PERSON,
     val boneCount: Int = 12,
     val sourceFormat: String = "Built-in",
+    // ASTA 0.11 Realistic Human Character System
+    val bodyType: CharacterBodyType = CharacterBodyType.UNSPECIFIED,
+    val partCategory: CharacterPartCategory = CharacterPartCategory.FULL_CHARACTER,
+    val clothingRef: String = "",
+    val hairRef: String = "",
+    val headRef: String = "",
+    val bodyRef: String = "",
+    val morphTargetNames: List<String> = emptyList(),
+    val morphTargetWeights: Map<String, Float> = emptyMap(),
+    val rootMotionEnabled: Boolean = false,
+    val lodLevel: Int = 0,
+    val thumbnailPath: String = "",
+    val isImportedAsset: Boolean = false,
 )
 
 enum class AnimCondParam(val label: String) {
@@ -493,6 +522,16 @@ object CharacterStudioSerializers {
             .put("cameraMode", def.cameraMode.nativeValue)
             .put("boneCount", def.boneCount)
             .put("sourceFormat", def.sourceFormat)
+            .put("bodyType", def.bodyType.name)
+            .put("partCategory", def.partCategory.name)
+            .put("clothingRef", def.clothingRef)
+            .put("hairRef", def.hairRef)
+            .put("headRef", def.headRef)
+            .put("bodyRef", def.bodyRef)
+            .put("rootMotionEnabled", def.rootMotionEnabled)
+            .put("lodLevel", def.lodLevel)
+            .put("thumbnailPath", def.thumbnailPath)
+            .put("isImportedAsset", def.isImportedAsset)
         val matsObj = JSONObject()
         def.materialSlotRefs.forEach { (k, v) -> matsObj.put(k, v) }
         root.put("materialSlotRefs", matsObj)
@@ -502,6 +541,12 @@ object CharacterStudioSerializers {
         val availArr = JSONArray()
         def.availableMeshParts.forEach { availArr.put(it) }
         root.put("availableMeshParts", availArr)
+        val morphNamesArr = JSONArray()
+        def.morphTargetNames.forEach { morphNamesArr.put(it) }
+        root.put("morphTargetNames", morphNamesArr)
+        val morphWeightsObj = JSONObject()
+        def.morphTargetWeights.forEach { (k, v) -> morphWeightsObj.put(k, v.toDouble()) }
+        root.put("morphTargetWeights", morphWeightsObj)
         return root.toString(2)
     }
 
@@ -540,6 +585,29 @@ object CharacterStudioSerializers {
             cameraMode = CharacterCameraModeUi.fromNative(root.optInt("cameraMode", 0)),
             boneCount = root.optInt("boneCount", 12),
             sourceFormat = root.optString("sourceFormat", "ASTA"),
+            bodyType = runCatching { CharacterBodyType.valueOf(root.optString("bodyType", "UNSPECIFIED")) }.getOrDefault(CharacterBodyType.UNSPECIFIED),
+            partCategory = runCatching { CharacterPartCategory.valueOf(root.optString("partCategory", "FULL_CHARACTER")) }.getOrDefault(CharacterPartCategory.FULL_CHARACTER),
+            clothingRef = root.optString("clothingRef", ""),
+            hairRef = root.optString("hairRef", ""),
+            headRef = root.optString("headRef", ""),
+            bodyRef = root.optString("bodyRef", ""),
+            morphTargetNames = buildList {
+                root.optJSONArray("morphTargetNames")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i, "")
+                        if (s.isNotBlank()) add(s)
+                    }
+                }
+            },
+            morphTargetWeights = buildMap {
+                root.optJSONObject("morphTargetWeights")?.let { o ->
+                    o.keys().forEach { k -> put(k, o.optDouble(k, 0.0).toFloat().coerceIn(0f, 1f)) }
+                }
+            },
+            rootMotionEnabled = root.optBoolean("rootMotionEnabled", false),
+            lodLevel = root.optInt("lodLevel", 0).coerceIn(0, 3),
+            thumbnailPath = root.optString("thumbnailPath", ""),
+            isImportedAsset = root.optBoolean("isImportedAsset", false),
         )
     }.getOrNull()
 

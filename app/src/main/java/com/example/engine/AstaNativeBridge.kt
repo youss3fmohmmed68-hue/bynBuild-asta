@@ -277,6 +277,21 @@ object AstaNativeBridge {
         er: Float, eg: Float, eb: Float, uvTiling: Float, useChecker: Boolean, alpha: Float,
     ): Boolean
     external fun nativeAssignMaterialTexture(matId: Int, texId: Int, isNormalMap: Boolean): Boolean
+    external fun nativeAssignMaterialTextureSlot(matId: Int, texId: Int, slot: Int): Boolean
+    external fun nativeSetMaterialPbrExtras(matId: Int, alphaCutoff: Float, doubleSided: Boolean): Boolean
+    external fun nativeRegisterBoneAnimationClip(name: String, durationSec: Float, loop: Boolean, boneTracksPayload: String): Int
+    external fun nativeImportGltfPartEntity(
+        name: String,
+        parentId: Int,
+        objSource: String,
+        isSkinned: Boolean,
+        materialId: Int,
+        px: Float, py: Float, pz: Float,
+        rx: Float, ry: Float, rz: Float,
+        sx: Float, sy: Float, sz: Float,
+        skeletonId: Int,
+    ): Int
+    external fun nativeBindVehicleWheelEntity(vehicleId: Int, wheelIndex: Int, wheelEntityId: Int): Boolean
     external fun nativeDeleteMaterial(id: Int): Boolean
     external fun nativeUploadTextureRGBA(name: String, rgbaBytes: ByteArray, width: Int, height: Int, isNormalMap: Boolean): Int
     external fun nativeImportObjEntity(name: String, objSource: String): Int

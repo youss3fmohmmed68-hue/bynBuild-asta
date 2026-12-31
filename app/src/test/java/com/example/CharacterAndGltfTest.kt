@@ -161,9 +161,16 @@ class CharacterAndGltfTest {
         )
         viewModel.activateAsset(entry)
 
-        // Verify status message indicates spawning
+        // Wait for background IO parse & main-thread status update
+        val deadline = System.currentTimeMillis() + 3000L
+        while (System.currentTimeMillis() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val cur = viewModel.uiState.value.statusMessage
+            if (cur.contains("GlbHero") || cur.contains("Created Playable Character")) break
+            Thread.sleep(20)
+        }
         val st = viewModel.uiState.value.statusMessage
-        assertTrue(st.contains("GlbHero") || st.contains("Created Playable Character"))
+        assertTrue("Expected status to mention GlbHero, got: $st", st.contains("GlbHero") || st.contains("Created Playable Character"))
     }
 
     private fun buildSampleGlb(

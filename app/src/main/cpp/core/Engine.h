@@ -247,6 +247,21 @@ public:
         f32 alpha = 1.0f
     );
     bool AssignMaterialTexture(u32 materialId, u32 textureId, bool isNormalMap);
+    bool AssignMaterialTextureSlot(u32 materialId, u32 textureId, i32 slot);
+    bool SetMaterialPbrExtras(u32 materialId, f32 alphaCutoff, bool doubleSided);
+    u32 RegisterBoneAnimationClip(const std::string& name, f32 durationSec, bool loop, const std::string& boneTracksPayload);
+    u32 ImportGltfPartEntity(
+        const std::string& name,
+        u32 parentId,
+        const std::string& objSource,
+        bool isSkinned,
+        u32 materialId,
+        const Vec3& pos,
+        const Vec3& rotDeg,
+        const Vec3& scale,
+        u32 skeletonId
+    );
+    bool BindVehicleWheelEntity(u32 vehicleId, i32 wheelIndex, u32 wheelEntityId);
     bool DeleteMaterial(u32 id);
     u32 UploadTextureRGBA(const std::string& name, const u8* rgba, i32 width, i32 height, bool isNormalMap);
     u32 ImportObjEntity(const std::string& name, const std::string& objSource);

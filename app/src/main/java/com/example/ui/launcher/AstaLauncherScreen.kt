@@ -80,8 +80,18 @@ fun AstaLauncherScreen(
     uiState: EditorUiState,
     viewModel: EditorViewModel,
     onImportClicked: () -> Unit,
+    onImportProjectClicked: () -> Unit = onImportClicked,
     onConfirmExitApp: () -> Unit = {},
 ) {
+    if (uiState.showProjectBrowser) {
+        ProjectBrowserScreen(
+            uiState = uiState,
+            viewModel = viewModel,
+            onImportProjectClicked = onImportProjectClicked,
+        )
+        return
+    }
+
     val realDensity = LocalDensity.current
     val strings = remember(uiState.launcherSettings.language) {
         LauncherLocalization.forLanguage(uiState.launcherSettings.language)
@@ -294,7 +304,7 @@ fun AstaLauncherScreen(
                             uiState = uiState,
                             strings = strings,
                             viewModel = viewModel,
-                            onImportClicked = onImportClicked,
+                            onImportClicked = onImportProjectClicked,
                         )
                     }
 
@@ -309,7 +319,7 @@ fun AstaLauncherScreen(
                             LauncherTab.NEWS -> HomeTab(uiState, viewModel)
                             LauncherTab.SAMPLES -> SamplesCenterScreen(uiState, viewModel)
                             LauncherTab.MARKETPLACE -> MarketplaceTab(uiState, viewModel)
-                            LauncherTab.LIBRARY -> EpicLibraryTab(uiState, viewModel, onImportClicked)
+                            LauncherTab.LIBRARY -> EpicLibraryTab(uiState, viewModel, onImportProjectClicked)
                             LauncherTab.TWINMOTION -> TwinmotionStudioTab(uiState, viewModel)
                             LauncherTab.REALITY_CAPTURE -> RealityCaptureTab(uiState, viewModel, onImportClicked)
                             LauncherTab.PLUGINS -> EngineTab(uiState, viewModel)
@@ -335,12 +345,66 @@ fun AstaLauncherScreen(
     }
 
     // Dialogs
-    if (uiState.showNewProjectDialog) {
-        NewProjectDialog(viewModel, onDismiss = { viewModel.setShowNewProjectDialog(false) })
+    androidx.compose.runtime.LaunchedEffect(uiState.showNewProjectDialog) {
+        if (uiState.showNewProjectDialog) {
+            viewModel.openProjectBrowser()
+        }
+    }
+
+    if (uiState.showOpenProjectDialog) {
+        OpenProjectDialog(
+            projects = uiState.projects,
+            selectedId = uiState.selectedExistingProjectId,
+            onSelect = { viewModel.setSelectedExistingProject(it) },
+            onOpen = { viewModel.openProject(it) },
+            onImportClicked = {
+                viewModel.closeOpenProjectDialog()
+                onImportProjectClicked()
+            },
+            onDismiss = { viewModel.closeOpenProjectDialog() },
+        )
+    }
+
+    uiState.editingProjectSettingsTarget?.let { proj ->
+        ProjectSettingsEditorDialog(
+            project = proj,
+            onSave = { updated -> viewModel.saveProjectSettingsFor(proj, updated) },
+            onDismiss = { viewModel.closeProjectSettingsDialog() },
+        )
+    }
+
+    uiState.renamingProjectTarget?.let { proj ->
+        RenameProjectDialog(
+            project = proj,
+            onRename = { newName -> viewModel.commitRenameProject(proj, newName) },
+            onDismiss = { viewModel.startRenameProject(null) },
+        )
+    }
+
+    uiState.duplicatingProjectTarget?.let { proj ->
+        DuplicateProjectDialog(
+            project = proj,
+            onDuplicate = { newName -> viewModel.commitDuplicateProject(proj, newName) },
+            onDismiss = { viewModel.startDuplicateProject(null) },
+        )
+    }
+
+    uiState.inspectingProjectFolderTarget?.let { proj ->
+        ShowInFolderDialog(
+            project = proj,
+            treeEntries = uiState.inspectedProjectTree,
+            onDismiss = { viewModel.closeInspectProjectFolder() },
+        )
     }
 
     uiState.deletingProject?.let { proj ->
-        DeleteProjectDialog(proj, viewModel, onDismiss = { viewModel.setDeletingProject(null) })
+        ProjectDeleteConfirmDialog(
+            project = proj,
+            deleteFromDisk = uiState.deleteProjectFromDiskOption,
+            onToggleDeleteFromDisk = { viewModel.setDeleteProjectFromDiskOption(it) },
+            onConfirm = { viewModel.confirmDeleteProject(proj) },
+            onDismiss = { viewModel.setDeletingProject(null) },
+        )
     }
 
     if (uiState.showExitConfirmationDialog) {
@@ -549,7 +613,7 @@ private fun EpicEngineTopBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(strings.launch, color = Color(0xFF141414), fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                        Text("ASTA Engine 0.6.5", color = Color(0xFF282200), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                        Text("ASTA Engine 0.11", color = Color(0xFF282200), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
                     }
                     Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFFC49200)))
                     Box(
@@ -573,14 +637,21 @@ private fun EpicEngineTopBar(
                     modifier = Modifier.background(Color(0xFF242424)),
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Create New Project...", color = EpicTextPrimary) },
+                        text = { Text("New Project (Project Browser)...", color = EpicTextPrimary) },
                         onClick = {
                             launchMenuOpen = false
-                            viewModel.setShowNewProjectDialog(true)
+                            viewModel.openProjectBrowser()
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("Import Project / Asset...", color = EpicTextPrimary) },
+                        text = { Text("Open Project...", color = EpicTextPrimary) },
+                        onClick = {
+                            launchMenuOpen = false
+                            viewModel.openOpenProjectDialog()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Import Project (.astaproj / .asta)...", color = EpicTextPrimary) },
                         onClick = {
                             launchMenuOpen = false
                             onImportClicked()

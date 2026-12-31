@@ -11,7 +11,7 @@
 
 namespace asta {
 
-inline constexpr u32 kMaxSkinBones = 32;
+inline constexpr u32 kMaxSkinBones = 48;
 
 enum class AnimInterpMode : i32 {
     Linear = 0,

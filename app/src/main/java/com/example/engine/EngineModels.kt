@@ -390,12 +390,27 @@ data class SceneEntityUi(
     val characterHiddenParts: Set<String> = emptySet(),
     val characterAvailableParts: List<String> = emptyList(),
     val characterMaterialSlotRefs: Map<String, String> = emptyMap(),
+    // ASTA 0.11 Realistic Human Character System
+    val characterBodyType: String = "UNSPECIFIED",
+    val characterClothingRef: String = "",
+    val characterHairRef: String = "",
+    val characterHeadRef: String = "",
+    val characterBodyRef: String = "",
+    val characterMorphTargetNames: List<String> = emptyList(),
+    val characterMorphTargetWeights: Map<String, Float> = emptyMap(),
+    val characterRootMotion: Boolean = false,
+    val characterLodLevel: Int = 0,
+    val characterThumbnailPath: String = "",
     val movementEnabled: Boolean = false,
     val movementLinearSpeed: Float = 2.0f,
     val movementRotateY: Float = 25f,
     // Editor Upgrade: lock state & actor mobility
     val locked: Boolean = false,
     val mobility: ActorMobility = ActorMobility.MOVABLE,
+    // ASTA 0.11 Imported GLB/GLTF Asset Metadata
+    val meshAssetRef: String = "",
+    val meshPartRole: String = "",
+    val isImportedAsset: Boolean = false,
 ) {
     fun effectiveMobility(): ActorMobility = when {
         isStatic -> ActorMobility.STATIC
@@ -425,9 +440,14 @@ data class MaterialUi(
     val emissive: Vec3Data = Vec3Data(0f, 0f, 0f),
     val albedoTextureId: Int = 0,
     val normalTextureId: Int = 0,
+    val metallicRoughnessTextureId: Int = 0,
+    val occlusionTextureId: Int = 0,
+    val emissiveTextureId: Int = 0,
     val useCheckerPattern: Boolean = false,
     val uvTiling: Float = 1f,
     val alpha: Float = 1f,
+    val alphaCutoff: Float = 0f,
+    val doubleSided: Boolean = false,
 )
 
 data class EngineTelemetrySnapshot(
@@ -698,6 +718,29 @@ data class EditorUiState(
     val showNewProjectDialog: Boolean = false,
     val showImportProjectDialog: Boolean = false,
     val deletingProject: ProjectItem? = null,
+    // ASTA 0.11 Professional Project Browser
+    val showProjectBrowser: Boolean = false,
+    val showOpenProjectDialog: Boolean = false,
+    val projectBrowserDraft: ProjectBrowserDraft = ProjectBrowserDraft(),
+    val projectBrowserValidation: ProjectValidationResult = ProjectValidationResult(isValid = false),
+    val projectBrowserHistoryStack: List<ProjectBrowserCategory> = emptyList(),
+    val isCreatingProject: Boolean = false,
+    val projectCreationProgress: Float = 0f,
+    val projectCreationStage: String = "",
+    val projectBrowserError: String? = null,
+    val projectsRootPath: String = "",
+    val selectedExistingProjectId: String? = null,
+    val editingProjectSettingsTarget: ProjectItem? = null,
+    val renamingProjectTarget: ProjectItem? = null,
+    val duplicatingProjectTarget: ProjectItem? = null,
+    val inspectingProjectFolderTarget: ProjectItem? = null,
+    val inspectedProjectTree: List<String> = emptyList(),
+    val deleteProjectFromDiskOption: Boolean = true,
+    val myProjectsSearchQuery: String = "",
+    val myProjectsSortMode: ProjectSortMode = ProjectSortMode.DATE_NEWEST,
+    val myProjectsVersionFilter: String = "All",
+    val myProjectsViewMode: ProjectViewMode = ProjectViewMode.GRID,
+    val activeProjectItem: ProjectItem? = null,
     val gameResolution: GameResolutionProfile = GameResolutionProfile.PC_1080P,
     val showGameResolutionMenu: Boolean = false,
     val isGamePreviewMode: Boolean = false,
@@ -752,6 +795,12 @@ data class EditorUiState(
     val audioMasterVolume: Float = 1.0f,
     val activeAudioSourceIds: Set<String> = emptySet(),
     val lastBlueprintCompileResult: BlueprintCompileResult? = null,
+    // ASTA 0.11 Vehicle Editor State
+    val showVehicleEditor: Boolean = false,
+    val vehiclePreviewSteerDeg: Float = 0f,
+    val vehiclePreviewWheelSpinDeg: Float = 0f,
+    // ASTA 0.11 Realistic Human Character Preview State
+    val characterPreviewMode: Boolean = false,
 ) {
     val selectedEntity: SceneEntityUi?
         get() = entities.firstOrNull { it.id == selectedEntityId }

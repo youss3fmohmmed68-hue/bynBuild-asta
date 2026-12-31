@@ -239,7 +239,7 @@ fun EpicLibraryTab(
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         Text(
-                            text = "0.6.5",
+                            text = "0.11",
                             color = Color.White,
                             fontSize = 27.sp,
                             fontWeight = FontWeight.Light,
@@ -257,7 +257,7 @@ fun EpicLibraryTab(
                                         .clickable {
                                             val first = uiState.projects.firstOrNull()
                                             if (first != null) viewModel.openProject(first)
-                                            else viewModel.setShowNewProjectDialog(true)
+                                            else viewModel.openProjectBrowser()
                                         }
                                         .padding(horizontal = 14.dp, vertical = 4.dp)
                                         .testTag("library_card_launch_button"),
@@ -282,14 +282,21 @@ fun EpicLibraryTab(
                                 modifier = Modifier.background(Color(0xFF242424)),
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Create New Project...", color = EpicTextPrimary) },
+                                    text = { Text("New Project (Project Browser)...", color = EpicTextPrimary) },
                                     onClick = {
                                         cardLaunchMenuOpen = false
-                                        viewModel.setShowNewProjectDialog(true)
+                                        viewModel.openProjectBrowser()
                                     },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Import Asset / Project...", color = EpicTextPrimary) },
+                                    text = { Text("Open Project...", color = EpicTextPrimary) },
+                                    onClick = {
+                                        cardLaunchMenuOpen = false
+                                        viewModel.openOpenProjectDialog()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Import Project...", color = EpicTextPrimary) },
                                     onClick = {
                                         cardLaunchMenuOpen = false
                                         onImportClicked()
@@ -322,161 +329,12 @@ fun EpicLibraryTab(
 
         Spacer(Modifier.height(44.dp))
 
-        // ==================== MY PROJECTS HEADER ====================
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(
-                text = "MY PROJECTS",
-                color = EpicTextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.6.sp,
-            )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(1.dp)
-                    .background(EpicDivider)
-            )
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // Search Projects bar right-aligned + compact Import shortcut
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Color(0xFF282828))
-                    .clickable { onImportClicked() }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(Icons.Outlined.UploadFile, null, tint = EpicTextSecondary, modifier = Modifier.size(16.dp))
-                Text("Import", color = EpicTextSecondary, fontSize = 12.5.sp)
-            }
-            Spacer(Modifier.width(12.dp))
-            Row(
-                modifier = Modifier
-                    .width(290.dp)
-                    .height(36.dp)
-                    .background(Color(0xFF2A2A2A), RoundedCornerShape(3.dp))
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Outlined.Search, null, tint = EpicTextMuted, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(8.dp))
-                BasicTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    singleLine = true,
-                    textStyle = TextStyle(color = EpicTextPrimary, fontSize = 13.sp),
-                    cursorBrush = SolidColor(EpicGold),
-                    decorationBox = { inner ->
-                        if (searchQuery.isEmpty()) Text("Search Projects", color = EpicTextMuted, fontSize = 13.sp)
-                        inner()
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("library_search_projects"),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(22.dp))
-
-        // ==================== 5-ACROSS PROJECT THUMBNAIL GRID ====================
-        if (!uiState.launcherSettings.showRecentProjects) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp)
-                    .background(Color(0xFF202020), RoundedCornerShape(6.dp))
-                    .border(1.dp, EpicDivider, RoundedCornerShape(6.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Recent Projects are hidden by Settings > Projects.", color = EpicTextSecondary, fontSize = 14.sp)
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.setActiveSettingsSection(com.example.engine.SettingsSection.PROJECTS)
-                            viewModel.setLauncherTab(LauncherTab.SETTINGS)
-                        },
-                        shape = RoundedCornerShape(4.dp),
-                    ) {
-                        Text("Open Project Settings", color = EpicGold, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        } else if (filteredProjects.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp)
-                    .background(Color(0xFF202020), RoundedCornerShape(6.dp))
-                    .border(1.dp, EpicDivider, RoundedCornerShape(6.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = if (uiState.projects.isEmpty()) {
-                            "No projects yet. Create a new project or clone one from Samples."
-                        } else {
-                            "No projects match your search."
-                        },
-                        color = EpicTextSecondary,
-                        fontSize = 14.sp,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { viewModel.setShowNewProjectDialog(true) },
-                            colors = ButtonDefaults.buttonColors(containerColor = EpicGold),
-                            shape = RoundedCornerShape(4.dp),
-                        ) {
-                            Text("+ Create Project", color = Color(0xFF141414), fontWeight = FontWeight.Bold)
-                        }
-                        if (uiState.projects.isEmpty()) {
-                            OutlinedButton(
-                                onClick = { viewModel.setLauncherTab(LauncherTab.SAMPLES) },
-                                shape = RoundedCornerShape(4.dp),
-                            ) {
-                                Text("Browse Samples", color = EpicTextPrimary, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            val rows = filteredProjects.chunked(5)
-            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                rows.forEach { rowItems ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                    ) {
-                        rowItems.forEachIndexed { idx, proj ->
-                            EpicProjectThumbnailTile(
-                                project = proj,
-                                variantIndex = idx,
-                                onOpen = { viewModel.openProject(proj) },
-                                onDelete = { viewModel.requestDeleteProject(proj) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        repeat(5 - rowItems.size) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
+        // ==================== MY PROJECTS MANAGEMENT SECTION ====================
+        MyProjectsManagementSection(
+            uiState = uiState,
+            viewModel = viewModel,
+            onImportClicked = onImportClicked,
+        )
     }
 }
 

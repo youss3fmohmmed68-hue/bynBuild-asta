@@ -47,6 +47,13 @@ public:
     u32 AddOrUpdateObjectKeyframe(Scene& scene, u32 entityId, f32 timeSec, AnimInterpMode interp);
     bool RemoveObjectKeyframe(Scene& scene, u32 entityId, f32 timeSec);
     bool CreateCustomClipFromPayload(const std::string& pipeSerializedClip, u32& outClipId);
+    bool RegisterBoneAnimationClipFromPayload(
+        const std::string& name,
+        f32 durationSec,
+        bool loop,
+        const std::string& boneTracksPayload,
+        u32& outClipId
+    );
 
     // ASTA 0.9 Skeleton Editor, State Machine Blueprint & Retargeting
     void SetEntitySelectedBone(Scene& scene, u32 entityId, i32 boneIndex);

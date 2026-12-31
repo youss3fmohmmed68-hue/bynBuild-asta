@@ -932,6 +932,13 @@ private fun ObjectDetailsAccordions(
                             .clickable { viewModel.resetActiveVehicle(entity.id) },
                         contentAlignment = Alignment.Center,
                     ) { Text("Reset", fontSize = 8.sp, color = AmberTertiary) }
+                    Box(
+                        Modifier.weight(1f).height(18.dp).background(CyanPrimary.copy(alpha = 0.25f), RoundedCornerShape(2.dp))
+                            .border(1.dp, CyanPrimary, RoundedCornerShape(2.dp))
+                            .clickable { viewModel.openVehicleEditor(entity.id) }
+                            .testTag("open_vehicle_editor_button"),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Vehicle Ed", fontSize = 7.5.sp, color = CyanBright) }
                 }
             }
         }
@@ -1031,14 +1038,14 @@ private fun ObjectDetailsAccordions(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "Anim Clips: Idle / Walk / Run / Jump (12-bone GPU)",
+                        text = "Anim Clips: Idle / Walk / Run / Jump (imported GLB/GLTF matching active)",
                         fontSize = 7.5.sp,
                         color = StatusLive,
                     )
                     Text(
-                        text = "Crouch: Physical capsule height only (no skeletal clip yet)",
+                        text = "Morph Targets: ${entity.characterMorphTargetNames.size} · Root Motion: ${if (entity.characterRootMotion) "ON" else "OFF"}",
                         fontSize = 7.5.sp,
-                        color = AmberTertiary,
+                        color = if (entity.characterMorphTargetNames.isNotEmpty()) CyanBright else TextSecondary,
                     )
                 }
                 Row(
@@ -1077,64 +1084,45 @@ private fun ObjectDetailsAccordions(
             ?: uiState.skeletonAssets.firstOrNull()
         val assignedBp = uiState.animBlueprints.firstOrNull { it.id == entity.characterAnimBlueprintRef }
         val boneCount = assignedSkel?.bones?.size ?: 0
+        val activeClipName = uiState.animClips.firstOrNull { it.id == entity.animClipId }?.name
+            ?: when (entity.animClipId) {
+                1 -> "Idle"
+                2 -> "Walk"
+                3 -> "Run"
+                4 -> "Jump"
+                else -> "None"
+            }
+        val activeMatName = uiState.materials.firstOrNull { it.id == entity.materialId }?.name ?: "Default"
+        val matSlotCount = entity.characterMaterialSlotRefs.size.coerceAtLeast(1)
+        val runSpeed = entity.characterMoveSpeed * entity.characterRunMult
         UeAccordion("Skeletal Mesh", initiallyExpanded = true) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(20.dp)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("Mesh Ref", fontSize = 8.5.sp, color = TextSecondary)
-                Text(entity.characterMeshRef.ifBlank { "Procedural Humanoid" }, fontSize = 8.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(20.dp)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("Skeleton Rig", fontSize = 8.5.sp, color = TextSecondary)
-                Text(
-                    "${assignedSkel?.name ?: "None"} ($boneCount bones)",
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (boneCount > 0) CyanBright else AmberTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(20.dp)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("Anim Blueprint", fontSize = 8.5.sp, color = TextSecondary)
-                Text(
-                    assignedBp?.name ?: "Default State Machine",
-                    fontSize = 8.sp,
-                    color = CyanBright,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(20.dp)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("GPU Skinning", fontSize = 8.5.sp, color = TextSecondary)
-                Text(if (boneCount > 0) "GLES 3.0 Active" else "No Skin Data", fontSize = 8.sp, color = if (boneCount > 0) StatusLive else AmberTertiary)
-            }
+            DetailInfoRow("Character Mesh", entity.characterMeshRef.ifBlank { "No imported mesh" })
+            DetailInfoRow("Body Type", entity.characterBodyType.ifBlank { "UNSPECIFIED" })
+            DetailInfoRow(
+                "Skeleton Rig",
+                "${assignedSkel?.name ?: "None"} ($boneCount bones)",
+                valueColor = if (boneCount > 0) CyanBright else AmberTertiary,
+            )
+            DetailInfoRow("Anim Blueprint", assignedBp?.name ?: "Default State Machine", valueColor = CyanBright)
+            DetailInfoRow("Active Animation", activeClipName, valueColor = StatusLive)
+            DetailInfoRow("Material Slots", "$matSlotCount ($activeMatName)")
+            DetailInfoRow(
+                "GPU Skinning",
+                if (boneCount > 0) "GLES 3.0 · LOD${entity.characterLodLevel}" else "No Skin Data",
+                valueColor = if (boneCount > 0) StatusLive else AmberTertiary,
+            )
+            DetailInfoRow(
+                "Movement",
+                String.format(java.util.Locale.US, "Walk %.1f · Run %.1f · Jump %.1f", entity.characterMoveSpeed, runSpeed, entity.characterJumpVel),
+            )
+            DetailInfoRow(
+                "Capsule / Gravity",
+                String.format(java.util.Locale.US, "R%.2f H%.2f · G%.2f", entity.characterCapsuleRadius, entity.characterCapsuleHeight, entity.characterGravityScale),
+            )
+            DetailInfoRow(
+                "Camera",
+                String.format(java.util.Locale.US, "%s · D%.1f H%.1f", entity.characterCameraMode.label, entity.characterFollowDistance, entity.characterFollowHeight),
+            )
             if (entity.characterAvailableParts.isNotEmpty()) {
                 Text("Mesh Parts", fontSize = 8.sp, color = TextSecondary, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                 entity.characterAvailableParts.forEach { part ->
@@ -1987,3 +1975,31 @@ private fun UeSliderRow(
         Text(String.format(Locale.US, "%.${decimals}f", value), fontSize = 8.sp, color = TextPrimary, modifier = Modifier.width(34.dp))
     }
 }
+
+@Composable
+private fun DetailInfoRow(
+    label: String,
+    value: String,
+    valueColor: Color = TextPrimary,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(20.dp)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, fontSize = 8.5.sp, color = TextSecondary, maxLines = 1)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = value,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.Medium,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+

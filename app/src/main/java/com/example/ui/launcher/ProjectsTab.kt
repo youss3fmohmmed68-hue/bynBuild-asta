@@ -36,78 +36,14 @@ fun ProjectsTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF14171C))
+            .background(EpicContentBg)
             .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Top Action Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("My Projects (${uiState.projects.size})", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    onClick = onImportClicked,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A303C)),
-                    modifier = Modifier.height(44.dp),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Import Project", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-                Button(
-                    onClick = { viewModel.setShowNewProjectDialog(true) },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB800)),
-                    modifier = Modifier.height(44.dp),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("New Project", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-            }
-        }
-
-        // Search Bar
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search projects...", color = Color(0xFF78909C)) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF78909C)) },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Color(0xFFFFB800),
-                unfocusedBorderColor = Color(0xFF2A303C),
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-            ),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(10.dp)
+        MyProjectsManagementSection(
+            uiState = uiState,
+            viewModel = viewModel,
+            onImportClicked = onImportClicked,
         )
-
-        // Projects Grid
-        if (filteredProjects.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("No projects found", color = Color(0xFF78909C), fontSize = 16.sp)
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(260.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(filteredProjects) { proj ->
-                    ProjectGridCard(proj, viewModel)
-                }
-            }
-        }
     }
 }
 

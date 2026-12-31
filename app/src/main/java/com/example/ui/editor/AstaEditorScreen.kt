@@ -137,7 +137,8 @@ fun AstaEditorScreen(
             ) {
                 val inCharStudio = uiState.characterStudioMode != CharacterStudioMode.NONE
                 val inWorldStudio = uiState.worldStudioMode != com.example.engine.WorldStudioMode.NONE
-                val inStudio = inCharStudio || inWorldStudio
+                val inVehicleEditor = uiState.showVehicleEditor
+                val inStudio = inCharStudio || inWorldStudio || inVehicleEditor
                 Column(modifier = Modifier.fillMaxSize()) {
                 // ==================== TOP 3-TIER UE5 CHROME ====================
                 if (!inStudio) {
@@ -333,6 +334,13 @@ fun AstaEditorScreen(
                     WorldStudioOverlay(
                         uiState = uiState,
                         viewModel = viewModel,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else if (inVehicleEditor) {
+                    VehicleEditorOverlay(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        onImportFile = onImportFile,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

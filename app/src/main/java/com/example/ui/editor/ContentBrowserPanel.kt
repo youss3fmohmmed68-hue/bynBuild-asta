@@ -1,6 +1,7 @@
 package com.example.ui.editor
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,11 +18,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -66,6 +69,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
@@ -303,6 +308,7 @@ fun ContentBrowserPanel(
                                 items = listOf(
                                     InWindowMenuEntry.Action("New Folder...") { viewModel.openDialog(EditorDialogType.CREATE_FOLDER) },
                                     InWindowMenuEntry.Action("Create Character...") { viewModel.openCharacterStudio(CharacterStudioMode.CREATE_CHARACTER) },
+                                    InWindowMenuEntry.Action("Open Vehicle Editor...") { viewModel.openVehicleEditor() },
                                     InWindowMenuEntry.Action("New Third Person Character") { viewModel.createPlayableCharacter() },
                                     InWindowMenuEntry.Action("New Skeleton (.askel)") {
                                         viewModel.createNewSkeletonAsset("Skel_Custom_${uiState.skeletonAssets.size + 1}")
@@ -540,7 +546,9 @@ fun ContentBrowserPanel(
                                 items = listOf(
                                     "All",
                                     "Characters",
+                                    "Vehicles",
                                     "Skeletal Meshes",
+                                    "Static Meshes",
                                     "Skeletons",
                                     "Animations",
                                     "Animation Blueprints",
@@ -612,6 +620,59 @@ fun ContentBrowserPanel(
                 }
             }
 
+            // ASTA 0.11 Quick Asset Categories Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF1A1A1A))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val quickCats = listOf(
+                    "Characters" to "Content/Characters",
+                    "Male" to "Content/Characters/Male",
+                    "Female" to "Content/Characters/Female",
+                    "Clothing" to "Content/Characters/Clothing",
+                    "Hair" to "Content/Characters/Hair",
+                    "Heads" to "Content/Characters/Heads",
+                    "Bodies" to "Content/Characters/Bodies",
+                    "Skeletons" to "Content/Skeletons",
+                    "Animations" to "Content/Animations",
+                    "Character Materials" to "Content/Characters/Materials",
+                    "Materials" to "Content/Materials",
+                    "Textures" to "Content/Textures",
+                )
+                quickCats.forEach { (label, folder) ->
+                    val selected = uiState.currentFolder.equals(folder, ignoreCase = true)
+                    Box(
+                        modifier = Modifier
+                            .height(20.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(if (selected) CyanPrimary.copy(alpha = 0.25f) else SurfaceChip)
+                            .border(
+                                1.dp,
+                                if (selected) CyanBright else BorderSubtle,
+                                RoundedCornerShape(3.dp),
+                            )
+                            .clickable { viewModel.openFolder(folder) }
+                            .padding(horizontal = 7.dp)
+                            .testTag("cb_cat_${label.lowercase().replace(' ', '_')}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 8.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) CyanBright else TextSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(BorderHairline))
+
             // Asset / Folder Grid
             if (displayedEntries.isEmpty()) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -633,6 +694,7 @@ fun ContentBrowserPanel(
                         UeAssetTile(
                             entry = entry,
                             selected = uiState.selectedAssetPath == entry.path,
+                            thumbnailLoader = { path -> viewModel.loadAssetThumbnailBitmap(path) },
                             onSelect = { viewModel.selectAsset(entry.path) },
                             onActivate = { viewModel.activateAsset(entry) },
                         )
@@ -789,6 +851,7 @@ private fun CbToolbarButton(
 private fun UeAssetTile(
     entry: AssetEntry,
     selected: Boolean,
+    thumbnailLoader: ((String) -> android.graphics.Bitmap?)? = null,
     onSelect: () -> Unit,
     onActivate: () -> Unit,
 ) {
@@ -829,6 +892,9 @@ private fun UeAssetTile(
                 )
             }
         } else {
+            val thumbnailBitmap = remember(entry.path) {
+                thumbnailLoader?.invoke(entry.path)?.asImageBitmap()
+            }
             val (icon, tint) = when {
                 entry.extension in listOf("png", "jpg", "jpeg", "webp") -> Icons.Outlined.Image to TealSecondary
                 entry.extension in listOf("amesh", "obj", "gltf", "glb") -> Icons.Outlined.ViewInAr to CyanBright
@@ -845,11 +911,21 @@ private fun UeAssetTile(
             Box(
                 modifier = Modifier
                     .size(width = 58.dp, height = 46.dp)
-                    .background(Color(0xFF141414), RoundedCornerShape(3.dp))
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color(0xFF141414))
                     .border(1.dp, BorderSubtle, RoundedCornerShape(3.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, entry.name, tint = tint, modifier = Modifier.size(26.dp))
+                if (thumbnailBitmap != null) {
+                    Image(
+                        bitmap = thumbnailBitmap,
+                        contentDescription = entry.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(icon, entry.name, tint = tint, modifier = Modifier.size(26.dp))
+                }
             }
         }
         Spacer(Modifier.height(4.dp))

@@ -27,20 +27,26 @@ import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Grid4x4
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -60,10 +66,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.CharacterBodyType
+import com.example.engine.CharacterPartCategory
 import com.example.engine.CharacterStudioMode
 import com.example.engine.EditorUiState
 import com.example.engine.EntityType
 import com.example.engine.SceneEntityUi
+import com.example.engine.SkeletonAssetDef
+import com.example.engine.SkeletonRetargetValidator
 import com.example.engine.Vec3Data
 import com.example.ui.EditorViewModel
 import com.example.ui.theme.AmberTertiary
@@ -101,11 +111,14 @@ fun CharacterStudioOverlay(
     BackHandler { viewModel.closeCharacterStudio() }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Top Studio Chrome Bar
+        val activeCharEntity: SceneEntityUi? = uiState.selectedEntity
+            ?.takeIf { it.characterEnabled || it.type == EntityType.SKINNED_MESH }
+            ?: uiState.entities.firstOrNull { it.characterEnabled || it.type == EntityType.SKINNED_MESH }
+        // Top Studio Chrome Bar with all 11 Character Editor actions
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .height(48.dp)
                 .background(EditorBarBg)
                 .border(0.5.dp, BorderHairline)
                 .padding(horizontal = 8.dp),
@@ -113,7 +126,7 @@ fun CharacterStudioOverlay(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = "ASTA CHARACTER STUDIO",
+                text = "CHARACTER STUDIO",
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 color = CyanBright,
@@ -124,38 +137,47 @@ fun CharacterStudioOverlay(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StudioTabButton(Icons.Outlined.PersonAdd, "Create Character", mode == CharacterStudioMode.CREATE_CHARACTER, "studio_tab_create") {
+                StudioTabButton(Icons.Outlined.PersonAdd, "Add Character", mode == CharacterStudioMode.CREATE_CHARACTER, "studio_tab_create") {
                     viewModel.openCharacterStudio(CharacterStudioMode.CREATE_CHARACTER)
                 }
-                StudioTabButton(Icons.Outlined.AccessibilityNew, "Character Editor", mode == CharacterStudioMode.CHARACTER_EDITOR, "studio_tab_editor") {
+                StudioTabButton(Icons.Outlined.FolderOpen, "Import Character", false, "studio_import_glb_button", tintOverride = AmberTertiary) {
+                    onImportFile()
+                }
+                StudioTabButton(Icons.Outlined.AccessibilityNew, "Edit Character", mode == CharacterStudioMode.CHARACTER_EDITOR && !uiState.characterPreviewMode, "studio_tab_editor") {
+                    if (uiState.characterPreviewMode) viewModel.toggleCharacterPreviewMode()
                     viewModel.openCharacterStudio(CharacterStudioMode.CHARACTER_EDITOR)
                 }
-                StudioTabButton(Icons.Outlined.AutoFixHigh, "Skeleton", mode == CharacterStudioMode.SKELETON_EDITOR, "studio_tab_skeleton") {
+                StudioTabButton(Icons.Outlined.Visibility, "Character Preview", uiState.characterPreviewMode, "studio_tab_preview") {
+                    viewModel.toggleCharacterPreviewMode()
+                }
+                StudioTabButton(Icons.Outlined.ViewInAr, "Mesh Editor", mode == CharacterStudioMode.CHARACTER_EDITOR, "studio_tab_mesh_editor", enabled = activeCharEntity != null) {
+                    if (uiState.characterPreviewMode) viewModel.toggleCharacterPreviewMode()
+                    viewModel.openCharacterStudio(CharacterStudioMode.CHARACTER_EDITOR)
+                }
+                StudioTabButton(Icons.Outlined.AutoFixHigh, "Skeleton Editor", mode == CharacterStudioMode.SKELETON_EDITOR, "studio_tab_skeleton") {
+                    if (uiState.characterPreviewMode) viewModel.toggleCharacterPreviewMode()
                     viewModel.openCharacterStudio(CharacterStudioMode.SKELETON_EDITOR)
                 }
-                StudioTabButton(Icons.Outlined.Animation, "Anim Blueprint", mode == CharacterStudioMode.ANIMATION_BLUEPRINT, "studio_tab_blueprint") {
+                StudioTabButton(Icons.Outlined.Animation, "Animation Editor", mode == CharacterStudioMode.ANIMATION_BLUEPRINT, "studio_tab_blueprint") {
+                    if (uiState.characterPreviewMode) viewModel.toggleCharacterPreviewMode()
                     viewModel.openCharacterStudio(CharacterStudioMode.ANIMATION_BLUEPRINT)
                 }
-                StudioTabButton(Icons.Outlined.Repeat, "Retarget", mode == CharacterStudioMode.RETARGET_ANIMATION, "studio_tab_retarget") {
-                    viewModel.openCharacterStudio(CharacterStudioMode.RETARGET_ANIMATION)
+                StudioTabButton(Icons.Outlined.Palette, "Material Editor", false, "studio_tab_material_editor") {
+                    viewModel.setBottomDockTab(3)
+                    viewModel.closeCharacterStudio()
                 }
-            }
-            Surface(
-                color = SurfaceChip,
-                shape = RoundedCornerShape(4.dp),
-                border = BorderStroke(1.dp, BorderSubtle),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clickable { onImportFile() }
-                    .testTag("studio_import_glb_button"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(Icons.Outlined.FolderOpen, contentDescription = "Import GLB/GLTF", tint = AmberTertiary, modifier = Modifier.size(14.dp))
-                    Text("Import GLB/GLTF", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = AmberTertiary)
+                StudioTabButton(Icons.Outlined.Restore, "Reset Character", false, "studio_btn_reset_character", enabled = activeCharEntity != null, tintOverride = AmberTertiary) {
+                    if (activeCharEntity != null) viewModel.resetCharacterToDefaults(activeCharEntity.id)
+                }
+                StudioTabButton(Icons.Outlined.Save, "Save Character", false, "studio_btn_save_character", enabled = activeCharEntity != null, tintOverride = StatusLive) {
+                    viewModel.saveSelectedCharacterAsset()
+                }
+                StudioTabButton(Icons.Outlined.Download, "Export Character", false, "studio_btn_export_character", enabled = activeCharEntity != null) {
+                    viewModel.exportSelectedCharacterAsset()
+                }
+                StudioTabButton(Icons.Outlined.Repeat, "Retarget", mode == CharacterStudioMode.RETARGET_ANIMATION, "studio_tab_retarget") {
+                    if (uiState.characterPreviewMode) viewModel.toggleCharacterPreviewMode()
+                    viewModel.openCharacterStudio(CharacterStudioMode.RETARGET_ANIMATION)
                 }
             }
             Surface(
@@ -238,15 +260,27 @@ private fun StudioTabButton(
     label: String,
     active: Boolean,
     testTag: String,
+    enabled: Boolean = true,
+    tintOverride: Color? = null,
     onClick: () -> Unit,
 ) {
+    val contentTint = when {
+        !enabled -> TextMuted.copy(alpha = 0.45f)
+        active -> CyanBright
+        tintOverride != null -> tintOverride
+        else -> TextSecondary
+    }
     Surface(
-        color = if (active) CyanPrimary.copy(alpha = 0.25f) else SurfaceChip.copy(alpha = 0.65f),
+        color = when {
+            !enabled -> SurfaceChip.copy(alpha = 0.3f)
+            active -> CyanPrimary.copy(alpha = 0.25f)
+            else -> SurfaceChip.copy(alpha = 0.65f)
+        },
         shape = RoundedCornerShape(4.dp),
-        border = BorderStroke(1.dp, if (active) CyanPrimary else BorderSubtle),
+        border = BorderStroke(1.dp, if (active && enabled) CyanPrimary else BorderSubtle),
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag),
     ) {
         Row(
@@ -254,12 +288,12 @@ private fun StudioTabButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Icon(icon, contentDescription = label, tint = if (active) CyanBright else TextSecondary, modifier = Modifier.size(13.dp))
+            Icon(icon, contentDescription = label, tint = contentTint, modifier = Modifier.size(13.dp))
             Text(
                 text = label,
                 fontSize = 9.sp,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                color = if (active) CyanBright else TextSecondary,
+                color = contentTint,
                 maxLines = 1,
             )
         }
@@ -283,7 +317,11 @@ private fun CreateCharacterPane(
     var selectedAbpId by remember(uiState.animBlueprints) { mutableStateOf(uiState.animBlueprints.firstOrNull()?.id ?: "ABP_Humanoid_Default") }
     var selectedMatId by remember(uiState.materials) { mutableIntStateOf(uiState.materials.firstOrNull()?.id ?: 1) }
 
+    var selectedBodyType by remember { mutableStateOf(CharacterBodyType.MALE) }
+    val hasImportedHuman = remember(uiState.characterAssets) { uiState.characterAssets.any { it.isImportedAsset } }
+
     Row(modifier = modifier.fillMaxWidth()) {
+        if (!uiState.characterPreviewMode) {
         // Left Form Panel
         Column(
             modifier = Modifier
@@ -296,14 +334,29 @@ private fun CreateCharacterPane(
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Text("CREATE NEW CHARACTER", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CyanBright)
-            Text(
-                "Supports GLB & GLTF skeletal models. FBX is not supported without a dedicated parser.",
-                fontSize = 8.sp,
-                color = TextMuted,
-            )
+            if (!hasImportedHuman) {
+                Text(
+                    "No realistic human GLB/GLTF imported yet. Import a rigged humanoid model below — primitive shapes are not used as final human appearances.",
+                    fontSize = 8.sp,
+                    color = AmberTertiary,
+                )
+            } else {
+                Text(
+                    "Supports GLB & GLTF skeletal models with embedded textures, multi-material slots, and morph targets.",
+                    fontSize = 8.sp,
+                    color = TextMuted,
+                )
+            }
             StudioTextField("Character Name", charName, "creator_char_name_input") { charName = it }
 
-            StudioMiniActionButton("Import GLB / GLTF Model", AmberTertiary, "creator_import_model_button") {
+            Text("Body Type", fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(CharacterBodyType.MALE, CharacterBodyType.FEMALE, CharacterBodyType.CUSTOM).forEach { bt ->
+                    StudioChip(bt.label, selectedBodyType == bt) { selectedBodyType = bt }
+                }
+            }
+
+            StudioMiniActionButton("Import Real Human GLB / GLTF", AmberTertiary, "creator_import_model_button") {
                 onImportFile()
             }
 
@@ -384,6 +437,7 @@ private fun CreateCharacterPane(
                 }
             }
         }
+        }
 
         // Transparent Live 3D Preview Viewport Area
         LivePreviewViewportFrame(
@@ -408,6 +462,7 @@ private fun CharacterEditorPane(
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (!uiState.characterPreviewMode) {
             // LEFT PANEL: Assets Browser
             Column(
                 modifier = Modifier
@@ -489,20 +544,22 @@ private fun CharacterEditorPane(
                     }
                 }
             }
+            }
 
             // CENTER: Live 3D OpenGL ES 3.0 Viewport Window
             LivePreviewViewportFrame(
                 uiState = uiState,
                 viewModel = viewModel,
-                title = activeEntity?.let { "${it.name} · ${it.characterSkeletonRef} · Live GPU Skinning" }
+                title = activeEntity?.let { "${it.name} · ${it.characterSkeletonRef} · LOD${it.characterLodLevel} · Live GPU Skinning" }
                     ?: "No Character Selected",
                 modifier = Modifier.weight(1f).fillMaxHeight(),
             )
 
+            if (!uiState.characterPreviewMode) {
             // RIGHT PANEL: Character, Customization & Physics Properties
             Column(
                 modifier = Modifier
-                    .width(235.dp)
+                    .width(250.dp)
                     .fillMaxHeight()
                     .background(SurfacePanel.copy(alpha = 0.95f))
                     .border(0.5.dp, BorderHairline)
@@ -524,15 +581,142 @@ private fun CharacterEditorPane(
                     StudioMiniActionButton("Import Mesh (GLB/GLTF)", AmberTertiary, "char_editor_import_mesh") {
                         onImportFile()
                     }
-                    Text("CUSTOMIZATION", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = CyanBright)
+                    // Honest imported model status & skeleton compatibility check
+                    val activeSkel = uiState.skeletonAssets.firstOrNull { it.id == activeEntity.characterSkeletonRef }
+                    val compatReport = remember(activeSkel) {
+                        if (activeSkel != null && activeSkel.bones.isNotEmpty()) {
+                            SkeletonRetargetValidator.analyze(activeSkel, SkeletonAssetDef.defaultHumanoid12())
+                        } else null
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                if (activeEntity.isImportedAsset) StatusLive.copy(alpha = 0.14f) else AmberTertiary.copy(alpha = 0.14f),
+                                RoundedCornerShape(4.dp),
+                            )
+                            .border(
+                                1.dp,
+                                if (activeEntity.isImportedAsset) StatusLive.copy(alpha = 0.45f) else AmberTertiary.copy(alpha = 0.45f),
+                                RoundedCornerShape(4.dp),
+                            )
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = if (activeEntity.isImportedAsset) {
+                                "Imported GLB/GLTF · ${activeEntity.meshAssetRef.ifBlank { "Custom Mesh" }}"
+                            } else {
+                                "Placeholder Rig · Import a real humanoid .glb/.gltf"
+                            },
+                            fontSize = 7.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (activeEntity.isImportedAsset) StatusLive else AmberTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (compatReport != null) {
+                            Text(
+                                text = "Rig: ${activeSkel?.bones?.size ?: 0} bones · Humanoid12 match ${compatReport.compatibilityPercent}%",
+                                fontSize = 7.sp,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+
+                    Text("BODY TYPE & MODULAR SLOTS", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = CyanBright)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        listOf(CharacterBodyType.MALE, CharacterBodyType.FEMALE, CharacterBodyType.CUSTOM).forEach { bt ->
+                            val isSel = activeEntity.characterBodyType.equals(bt.name, ignoreCase = true)
+                            StudioChip(bt.label, isSel) {
+                                viewModel.updateCharacterCustomization(activeEntity.id, bodyType = bt.name)
+                            }
+                        }
+                    }
+                    ModularPartSelectorRow(
+                        label = "Head",
+                        currentRef = activeEntity.characterHeadRef,
+                        options = uiState.characterAssets.filter { it.partCategory == CharacterPartCategory.HEAD },
+                    ) { viewModel.updateCharacterCustomization(activeEntity.id, headRef = it) }
+                    ModularPartSelectorRow(
+                        label = "Hair",
+                        currentRef = activeEntity.characterHairRef,
+                        options = uiState.characterAssets.filter { it.partCategory == CharacterPartCategory.HAIR },
+                    ) { viewModel.updateCharacterCustomization(activeEntity.id, hairRef = it) }
+                    ModularPartSelectorRow(
+                        label = "Clothing",
+                        currentRef = activeEntity.characterClothingRef,
+                        options = uiState.characterAssets.filter { it.partCategory == CharacterPartCategory.CLOTHING },
+                    ) { viewModel.updateCharacterCustomization(activeEntity.id, clothingRef = it) }
+                    ModularPartSelectorRow(
+                        label = "Body",
+                        currentRef = activeEntity.characterBodyRef,
+                        options = uiState.characterAssets.filter { it.partCategory == CharacterPartCategory.BODY },
+                    ) { viewModel.updateCharacterCustomization(activeEntity.id, bodyRef = it) }
+
+                    Text("FACE & MORPH TARGETS", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = CyanBright)
+                    if (activeEntity.characterMorphTargetNames.isNotEmpty()) {
+                        activeEntity.characterMorphTargetNames.forEach { morphName ->
+                            val w = activeEntity.characterMorphTargetWeights[morphName] ?: 0f
+                            StudioSlider(morphName.take(10), w, 0f..1f) {
+                                viewModel.updateCharacterMorphWeight(activeEntity.id, morphName, it)
+                            }
+                        }
+                    } else {
+                        Text(
+                            "No morph targets embedded in this asset. Import a GLB/GLTF with blend shapes to enable face customization.",
+                            fontSize = 7.5.sp,
+                            color = TextMuted,
+                        )
+                    }
+
+                    Text("MATERIAL SLOTS & PBR", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = CyanBright)
+                    if (uiState.materials.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            uiState.materials.forEach { slotMat ->
+                                StudioChip(slotMat.name, activeEntity.materialId == slotMat.id) {
+                                    viewModel.assignEntityMaterial(activeEntity.id, slotMat.id)
+                                }
+                            }
+                        }
+                    }
                     val mat = uiState.materials.firstOrNull { it.id == activeEntity.materialId }
                     if (mat != null) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            CharPbrBadge("ALB", mat.albedoTextureId > 0, Modifier.weight(1f))
+                            CharPbrBadge("NRM", mat.normalTextureId > 0, Modifier.weight(1f))
+                            CharPbrBadge("MR", mat.metallicRoughnessTextureId > 0, Modifier.weight(1f))
+                            CharPbrBadge("AO", mat.occlusionTextureId > 0, Modifier.weight(1f))
+                            CharPbrBadge("EMI", mat.emissiveTextureId > 0, Modifier.weight(1f))
+                        }
                         StudioSlider("Base R", mat.baseColor.x, 0f..1f) { viewModel.updateMaterial(mat.copy(baseColor = mat.baseColor.copy(x = it))) }
                         StudioSlider("Base G", mat.baseColor.y, 0f..1f) { viewModel.updateMaterial(mat.copy(baseColor = mat.baseColor.copy(y = it))) }
                         StudioSlider("Base B", mat.baseColor.z, 0f..1f) { viewModel.updateMaterial(mat.copy(baseColor = mat.baseColor.copy(z = it))) }
                         StudioSlider("Metallic", mat.metallic, 0f..1f) { viewModel.updateMaterial(mat.copy(metallic = it)) }
                         StudioSlider("Roughness", mat.roughness, 0.05f..1f) { viewModel.updateMaterial(mat.copy(roughness = it)) }
+                        StudioSlider("Normal Str", mat.normalStrength, 0f..2.5f) { viewModel.updateMaterial(mat.copy(normalStrength = it)) }
                         StudioSlider("Opacity", mat.alpha, 0.05f..1f) { viewModel.updateMaterial(mat.copy(alpha = it)) }
+                        StudioSlider("Alpha Cut", mat.alphaCutoff, 0f..1f) { viewModel.updateMaterial(mat.copy(alphaCutoff = it)) }
+                        StudioSlider("Tex Scale", mat.uvTiling, 0.25f..8.0f) { viewModel.updateMaterial(mat.copy(uvTiling = it)) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Double-Sided", fontSize = 8.sp, color = TextSecondary)
+                            Switch(
+                                checked = mat.doubleSided,
+                                onCheckedChange = { viewModel.updateMaterial(mat.copy(doubleSided = it)) },
+                            )
+                        }
                     }
                     StudioSlider("Scale", activeEntity.scale.x, 0.3f..3.0f) { s ->
                         viewModel.updateEntityTransform(activeEntity, activeEntity.position, activeEntity.rotation, Vec3Data(s, s, s), recordUndo = false)
@@ -543,6 +727,25 @@ private fun CharacterEditorPane(
                             val visible = part !in activeEntity.characterHiddenParts
                             StudioListRow(part, visible, if (visible) "ON" else "OFF") {
                                 viewModel.toggleCharacterMeshPart(activeEntity.id, part)
+                            }
+                        }
+                    }
+                    Text("ANIMATION & LOD PERFORMANCE", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = CyanBright)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Root Motion", fontSize = 8.sp, color = TextSecondary)
+                        Switch(
+                            checked = activeEntity.characterRootMotion,
+                            onCheckedChange = { viewModel.toggleCharacterRootMotion(activeEntity.id) },
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        (0..3).forEach { lod ->
+                            StudioChip("LOD$lod", activeEntity.characterLodLevel == lod) {
+                                viewModel.updateCharacterLodLevel(activeEntity.id, lod)
                             }
                         }
                     }
@@ -559,7 +762,16 @@ private fun CharacterEditorPane(
                     StudioSlider("Gravity", activeEntity.characterGravityScale, 0.2f..3.5f) {
                         viewModel.updateCharacterComponent(activeEntity.copy(characterGravityScale = it), recordUndo = false)
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        StudioMiniActionButton("Export", CyanBright, "char_editor_export", Modifier.weight(1f)) {
+                            viewModel.exportSelectedCharacterAsset()
+                        }
+                        StudioMiniActionButton("Reset All", AmberTertiary, "char_editor_reset_all", Modifier.weight(1f)) {
+                            viewModel.resetCharacterToDefaults(activeEntity.id)
+                        }
+                    }
                 }
+            }
             }
         }
 
@@ -764,5 +976,54 @@ internal fun StudioIconBtn(
             .clickable(onClick = onClick),
     ) {
         Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun ModularPartSelectorRow(
+    label: String,
+    currentRef: String,
+    options: List<com.example.engine.CharacterAssetDef>,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, fontSize = 8.sp, color = TextSecondary)
+            Text(
+                text = currentRef.ifBlank { if (options.isEmpty()) "None imported" else "Default" },
+                fontSize = 7.5.sp,
+                color = if (currentRef.isNotBlank()) CyanBright else TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (options.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                StudioChip("Default", currentRef.isBlank()) { onSelect("") }
+                options.forEach { opt ->
+                    StudioChip(opt.name, currentRef == opt.id) { onSelect(opt.id) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CharPbrBadge(label: String, bound: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .background(if (bound) StatusLive.copy(alpha = 0.22f) else SurfaceChip, RoundedCornerShape(3.dp))
+            .border(1.dp, if (bound) StatusLive.copy(alpha = 0.65f) else BorderSubtle, RoundedCornerShape(3.dp))
+            .padding(vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = 7.sp, fontWeight = FontWeight.Bold, color = if (bound) StatusLive else TextMuted)
     }
 }

@@ -964,10 +964,10 @@ Mesh Mesh::CreateFromSkeletalObjSource(const std::string& objSource) {
                 if (sum > 1e-6f) {
                     const f32 inv = 1.0f / sum;
                     posSkins.back().indices = {
-                        static_cast<f32>(Clamp(b[0], 0, 31)),
-                        static_cast<f32>(Clamp(b[1], 0, 31)),
-                        static_cast<f32>(Clamp(b[2], 0, 31)),
-                        static_cast<f32>(Clamp(b[3], 0, 31))
+                        static_cast<f32>(Clamp(b[0], 0, 47)),
+                        static_cast<f32>(Clamp(b[1], 0, 47)),
+                        static_cast<f32>(Clamp(b[2], 0, 47)),
+                        static_cast<f32>(Clamp(b[3], 0, 47))
                     };
                     posSkins.back().weights = {w[0] * inv, w[1] * inv, w[2] * inv, w[3] * inv};
                 }

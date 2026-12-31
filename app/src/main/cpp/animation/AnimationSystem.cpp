@@ -2,6 +2,7 @@
 #include "scene/Scene.h"
 #include "vehicle/VehicleTypes.h"
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <iomanip>
@@ -223,10 +224,22 @@ void AnimationSystem::EvaluateEntity(
             if (!clipPrimary && !m_clips.empty()) clipPrimary = &m_clips.front();
 
             if (entity.anim.useStateMachine) {
-                const AnimationClip* cIdle = FindClipByName("Clip_Idle");
-                const AnimationClip* cWalk = FindClipByName("Clip_Walk");
-                const AnimationClip* cRun  = FindClipByName("Clip_Run");
-                const AnimationClip* cAct  = FindClipByName("Clip_ActionJump");
+                auto findClipByKeyword = [this](const char* kw1, const char* kw2) -> const AnimationClip* {
+                    if (const AnimationClip* exact = FindClipByName(kw1)) return exact;
+                    if (kw2 == nullptr) return nullptr;
+                    std::string needle = kw2;
+                    for (char& ch : needle) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    for (const AnimationClip& c : m_clips) {
+                        std::string low = c.name;
+                        for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        if (low.find(needle) != std::string::npos) return &c;
+                    }
+                    return nullptr;
+                };
+                const AnimationClip* cIdle = findClipByKeyword("Clip_Idle", "idle");
+                const AnimationClip* cWalk = findClipByKeyword("Clip_Walk", "walk");
+                const AnimationClip* cRun  = findClipByKeyword("Clip_Run", "run");
+                const AnimationClip* cAct  = findClipByKeyword("Clip_ActionJump", "jump");
                 if (!cIdle) cIdle = clipPrimary;
 
                 const bool prevPlaying = entity.anim.playing;
@@ -554,6 +567,75 @@ bool AnimationSystem::CreateCustomClipFromPayload(const std::string& pipeSeriali
             existing.durationSec = clip.durationSec;
             existing.loop = clip.loop;
             existing.objectTracks = clip.objectTracks;
+            outClipId = existing.id;
+            return true;
+        }
+    }
+    outClipId = RegisterClip(std::move(clip), nullptr);
+    return outClipId > 0;
+}
+
+bool AnimationSystem::RegisterBoneAnimationClipFromPayload(
+    const std::string& name,
+    f32 durationSec,
+    bool loop,
+    const std::string& boneTracksPayload,
+    u32& outClipId
+) {
+    outClipId = 0;
+    if (boneTracksPayload.empty()) return false;
+
+    AnimationClip clip;
+    clip.name = name.empty() ? "Imported_Anim" : name;
+    clip.durationSec = Clamp(durationSec, 0.05f, 120.0f);
+    clip.loop = loop;
+    clip.isObjectClip = false;
+
+    std::stringstream bs(boneTracksPayload);
+    std::string boneEntry;
+    while (std::getline(bs, boneEntry, '#')) {
+        if (boneEntry.empty()) continue;
+        const size_t colonPos = boneEntry.find(':');
+        if (colonPos == std::string::npos) continue;
+        BoneChannel ch;
+        ch.boneName = boneEntry.substr(0, colonPos);
+        const std::string kfsStr = boneEntry.substr(colonPos + 1);
+        std::stringstream ks(kfsStr);
+        std::string kTok;
+        while (std::getline(ks, kTok, ';')) {
+            if (kTok.empty()) continue;
+            std::vector<f32> vals;
+            std::stringstream vs(kTok);
+            std::string num;
+            while (std::getline(vs, num, ',')) {
+                vals.push_back(std::strtof(num.c_str(), nullptr));
+            }
+            if (vals.size() >= 11) {
+                Keyframe kf{};
+                kf.timeSec = vals[0];
+                kf.position = {vals[1], vals[2], vals[3]};
+                kf.rotationDeg = {vals[4], vals[5], vals[6]};
+                kf.scale = {vals[7], vals[8], vals[9]};
+                const i32 m = static_cast<i32>(vals[10]);
+                kf.interp = (m == 1) ? AnimInterpMode::Step : (m == 2 ? AnimInterpMode::Cubic : AnimInterpMode::Linear);
+                ch.keyframes.push_back(kf);
+            }
+        }
+        if (!ch.keyframes.empty()) {
+            std::sort(ch.keyframes.begin(), ch.keyframes.end(), [](const Keyframe& a, const Keyframe& b) {
+                return a.timeSec < b.timeSec;
+            });
+            clip.boneChannels.push_back(std::move(ch));
+        }
+    }
+
+    if (clip.boneChannels.empty()) return false;
+    for (AnimationClip& existing : m_clips) {
+        if (existing.id > 7 && existing.name == clip.name) {
+            existing.durationSec = clip.durationSec;
+            existing.loop = clip.loop;
+            existing.isObjectClip = false;
+            existing.boneChannels = clip.boneChannels;
             outClipId = existing.id;
             return true;
         }

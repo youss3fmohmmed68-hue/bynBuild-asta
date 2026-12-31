@@ -1311,6 +1311,95 @@ bool Engine::AssignMaterialTexture(u32 materialId, u32 textureId, bool isNormalM
     return true;
 }
 
+bool Engine::AssignMaterialTextureSlot(u32 materialId, u32 textureId, i32 slot) {
+    MaterialAsset* m = m_materials.Find(materialId);
+    if (!m) return false;
+    switch (slot) {
+        case 0: m->albedoTextureId = textureId; return true;
+        case 1: m->normalTextureId = textureId; return true;
+        case 2: m->metallicRoughnessTextureId = textureId; return true;
+        case 3: m->occlusionTextureId = textureId; return true;
+        case 4: m->emissiveTextureId = textureId; return true;
+        default: return false;
+    }
+}
+
+bool Engine::SetMaterialPbrExtras(u32 materialId, f32 alphaCutoff, bool doubleSided) {
+    MaterialAsset* m = m_materials.Find(materialId);
+    if (!m) return false;
+    m->alphaCutoff = Clamp(alphaCutoff, 0.0f, 0.99f);
+    m->doubleSided = doubleSided;
+    return true;
+}
+
+u32 Engine::RegisterBoneAnimationClip(const std::string& name, f32 durationSec, bool loop, const std::string& boneTracksPayload) {
+    u32 clipId = 0;
+    if (m_animationSystem.RegisterBoneAnimationClipFromPayload(name, durationSec, loop, boneTracksPayload, clipId)) {
+        return clipId;
+    }
+    return 0;
+}
+
+u32 Engine::ImportGltfPartEntity(
+    const std::string& name,
+    u32 parentId,
+    const std::string& objSource,
+    bool isSkinned,
+    u32 materialId,
+    const Vec3& pos,
+    const Vec3& rotDeg,
+    const Vec3& scale,
+    u32 skeletonId
+) {
+    const u32 meshId = isSkinned
+        ? m_renderer.RegisterCustomSkeletalMesh(objSource)
+        : m_renderer.RegisterCustomObjMesh(objSource);
+    if (meshId == 0) return 0;
+
+    const u32 entityId = isSkinned
+        ? m_scene.CreateSkinnedCharacterActor(name, parentId)
+        : m_scene.CreateEntity(name, EntityType::CustomMesh, parentId);
+    if (Entity* e = m_scene.FindEntity(entityId)) {
+        e->customMeshId = meshId;
+        e->transform.position = pos;
+        e->transform.rotationDeg = rotDeg;
+        e->transform.scale = {
+            std::fabs(scale.x) < 1e-4f ? 1.0f : scale.x,
+            std::fabs(scale.y) < 1e-4f ? 1.0f : scale.y,
+            std::fabs(scale.z) < 1e-4f ? 1.0f : scale.z
+        };
+        if (materialId > 0 && m_materials.Find(materialId) != nullptr) {
+            e->materialId = materialId;
+        }
+        e->castShadows = true;
+        e->receiveShadows = true;
+        if (isSkinned) {
+            e->anim.enabled = true;
+            e->anim.skeletonId = (skeletonId > 0) ? skeletonId : 1u;
+            e->anim.playing = true;
+            e->anim.loop = true;
+        }
+        m_scene.MarkTransformDirty(entityId);
+    }
+    m_scene.UpdateWorldTransforms();
+    if (isSkinned) {
+        m_animationSystem.Step(m_scene, 0.0f, false, nullptr);
+    }
+    m_scene.SetSelectedEntityId(entityId);
+    return entityId;
+}
+
+bool Engine::BindVehicleWheelEntity(u32 vehicleId, i32 wheelIndex, u32 wheelEntityId) {
+    if (wheelIndex < 0 || wheelIndex >= 4) return false;
+    Entity* veh = m_scene.FindEntity(vehicleId);
+    if (!veh || !veh->vehicle.enabled) return false;
+    Entity* wEnt = m_scene.FindEntity(wheelEntityId);
+    if (!wEnt) return false;
+    veh->vehicle.wheels[static_cast<size_t>(wheelIndex)].visualEntityId = wheelEntityId;
+    veh->vehicle.wheels[static_cast<size_t>(wheelIndex)].localPosition = wEnt->transform.position;
+    return true;
+}
+
 bool Engine::DeleteMaterial(u32 id) {
     return m_materials.DeleteMaterial(id);
 }

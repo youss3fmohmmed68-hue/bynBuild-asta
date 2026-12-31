@@ -17,9 +17,14 @@ struct MaterialAsset {
     Vec3 emissive{0.0f, 0.0f, 0.0f};
     u32 albedoTextureId = 0;
     u32 normalTextureId = 0;
+    u32 metallicRoughnessTextureId = 0;
+    u32 occlusionTextureId = 0;
+    u32 emissiveTextureId = 0;
     bool useCheckerPattern = false;
+    bool doubleSided = false;
     f32 uvTiling = 1.0f;
     f32 alpha = 1.0f;
+    f32 alphaCutoff = 0.0f;
 };
 
 class MaterialLibrary {
