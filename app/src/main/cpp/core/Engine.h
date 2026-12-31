@@ -13,6 +13,7 @@
 #include "vehicle/VehicleCamera.h"
 #include "vehicle/VehicleController.h"
 #include "vehicle/VehiclePhysics.h"
+#include "world/FoliageSystem.h"
 #include "world/TerrainSystem.h"
 #include <atomic>
 #include <mutex>
@@ -34,6 +35,7 @@ public:
     bool Initialize();
     void OnSurfaceCreated();
     void OnSurfaceChanged(i32 width, i32 height);
+    void OnSurfaceDestroyed();
     void OnDrawFrame();
     void OnPause();
     void OnResume();
@@ -212,6 +214,25 @@ public:
     );
     std::string GetSkeletonsListString() const;
 
+    // ASTA 1.0 Landscape Sculpting, Foliage, Water & Exposure
+    bool ApplyTerrainBrush(f32 worldX, f32 worldZ, f32 radius, f32 strength, i32 mode, i32 paintLayer, bool pushUndo);
+    bool TerrainUndo();
+    bool TerrainRedo();
+    void FlattenTerrain(f32 heightY);
+    void ResetTerrainProcedural();
+    std::string ExportTerrainCsv() const;
+    bool ImportTerrainCsv(const std::string& csv);
+    u32 PaintFoliageBrush(f32 cx, f32 cz, f32 radius, i32 count, i32 type, bool randRot, bool randScale, f32 minScale, f32 maxScale);
+    u32 EraseFoliageBrush(f32 cx, f32 cz, f32 radius);
+    void ClearFoliage();
+    std::string ExportFoliageCsv() const;
+    bool ImportFoliageCsv(const std::string& csv);
+    u32 GetFoliageCount() const;
+    void SetWaterSettings(const WaterSettings& settings);
+    WaterSettings GetWaterSettings() const { return m_waterSettings; }
+    void SetExposureEV(f32 ev);
+    void FrameAllEntities();
+
     // Material & Texture CRUD
     u32 CreateMaterial(const std::string& name, const Vec3& baseColor, f32 metallic, f32 roughness);
     bool UpdateMaterial(
@@ -271,6 +292,9 @@ private:
     Scene m_scene;
     PhysicsWorld m_physicsWorld;
     TerrainSystem m_terrain;
+    FoliageSystem m_foliage;
+    WaterSettings m_waterSettings{};
+    f32 m_exposureEV = 0.0f;
     VehicleController m_vehicleController;
     VehiclePhysicsSystem m_vehiclePhysics;
     VehicleCamera m_vehicleCamera;

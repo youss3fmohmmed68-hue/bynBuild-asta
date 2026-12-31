@@ -2,11 +2,18 @@
 #include "character/CharacterController.h"
 #include "core/Log.h"
 #include "math/Frustum.h"
+#include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <array>
 #include <cmath>
 #include <unordered_set>
 #include <vector>
+
+namespace {
+inline bool HasCurrentEglContext() {
+    return eglGetCurrentContext() != EGL_NO_CONTEXT;
+}
+} // namespace
 
 namespace asta {
 
@@ -138,7 +145,8 @@ in vec4 vLightSpacePos;
 flat in int vIsSelected;
 
 uniform vec3 uCameraPos;
-uniform int uShadingMode; // 0 = Lit PBR, 1 = Unlit
+uniform int uShadingMode; // 0 = Lit PBR, 1 = Unlit, 2 = Detail Lighting, 3 = Material Preview
+uniform float uExposureEV;
 
 // Material uniforms
 uniform vec3 uBaseColor;
@@ -327,6 +335,11 @@ void main() {
         return;
     }
 
+    if (uShadingMode == 2) {
+        // Detail Lighting: neutral matte albedo so shadows, normals & light attenuation stand out
+        albedo = vec3(0.72);
+    }
+
     vec3 N = normalize(vWorldNormal);
     if (uUseNormalMap != 0) {
         N = PerturbNormal(N, vWorldPos, uv);
@@ -388,12 +401,14 @@ void main() {
         color += vec3(0.98, 0.65, 0.14) * rim * 0.62;
     }
 
-    // ACES-like filmic tone mapping + gamma correction
+    // Apply camera EV exposure before ACES-like filmic tone mapping + gamma correction
+    float expScale = pow(2.0, clamp(uExposureEV, -3.0, 3.0));
+    color *= expScale;
     color = color / (color + vec3(1.0));
     color = pow(clamp(color, 0.0001, 1.0), vec3(1.0 / 2.2));
 
-    // Exponential Height & Distance Atmospheric Fog synced with Sky Horizon
-    if (uFogEnabled != 0) {
+    // Exponential Height & Distance Atmospheric Fog synced with Sky Horizon (skip in MaterialPreview mode)
+    if (uFogEnabled != 0 && uShadingMode != 3) {
         vec3 rayVec = vWorldPos - uCameraPos;
         float dist = length(rayVec);
         float fogDist = max(dist - uFogStartDist, 0.0);
@@ -634,6 +649,10 @@ Renderer::~Renderer() {
 
 bool Renderer::Initialize() {
     Shutdown();
+    if (!HasCurrentEglContext()) {
+        ASTA_LOGE("Renderer::Initialize skipped: no current EGL context on calling thread.");
+        return false;
+    }
     QueryGlCapabilities();
 
     glEnable(GL_DEPTH_TEST);
@@ -674,6 +693,7 @@ void Renderer::Shutdown() {
     m_cubeMesh.Destroy();
     m_sphereMesh.Destroy();
     m_planeMesh.Destroy();
+    m_waterMesh.Destroy();
     m_cylinderMesh.Destroy();
     m_coneMesh.Destroy();
     m_capsuleMesh.Destroy();
@@ -704,25 +724,30 @@ void Renderer::Shutdown() {
     m_skyShader.Destroy();
     m_shadowShader.Destroy();
     m_lineShader.Destroy();
+    m_waterShader.Destroy();
     m_initialized = false;
 }
 
 void Renderer::OnResize(i32 width, i32 height) {
     m_viewportWidth = (width > 0) ? width : 1;
     m_viewportHeight = (height > 0) ? height : 1;
-    if (m_initialized) {
+    if (m_initialized && HasCurrentEglContext()) {
         glViewport(0, 0, m_viewportWidth, m_viewportHeight);
     }
 }
 
 bool Renderer::RecompileShaders() {
-    if (!m_initialized) return false;
+    if (!m_initialized || !HasCurrentEglContext()) {
+        ASTA_LOGW("Renderer::RecompileShaders skipped (initialized=%d, hasEgl=%d).",
+                  m_initialized ? 1 : 0, HasCurrentEglContext() ? 1 : 0);
+        return false;
+    }
     return BuildShaders();
 }
 
 void Renderer::SetShadowQuality(ShadowQuality quality) {
     m_shadowQuality = quality;
-    if (m_initialized) {
+    if (m_initialized && HasCurrentEglContext()) {
         m_shadowMap.Resize(static_cast<i32>(quality));
         m_gpuMemTracker.SetShadowMap(m_shadowMap.GetGpuBytes(), m_shadowMap.IsValid() ? 2u : 0u);
     }
@@ -735,6 +760,11 @@ u32 Renderer::RegisterCustomObjMesh(const std::string& objSource) {
         m_customMeshes.find(existingId) != m_customMeshes.end()) {
         ASTA_LOGI("Reused cached OBJ mesh (id=%u, cacheHits=%u)", existingId, GetAssetCacheHits());
         return existingId;
+    }
+
+    if (!m_initialized || !HasCurrentEglContext()) {
+        ASTA_LOGW("RegisterCustomObjMesh skipped: no current EGL context.");
+        return 0;
     }
 
     Mesh mesh = Mesh::CreateFromObjSource(objSource);
@@ -758,6 +788,11 @@ u32 Renderer::RegisterCustomSkeletalMesh(const std::string& objSource) {
         return existingId;
     }
 
+    if (!m_initialized || !HasCurrentEglContext()) {
+        ASTA_LOGW("RegisterCustomSkeletalMesh skipped: no current EGL context.");
+        return 0;
+    }
+
     Mesh mesh = Mesh::CreateFromSkeletalObjSource(objSource);
     if (!mesh.IsValid()) {
         return 0;
@@ -772,7 +807,7 @@ u32 Renderer::RegisterCustomSkeletalMesh(const std::string& objSource) {
 }
 
 u32 Renderer::RegisterTextureRGBA(const std::string& name, const u8* rgba, i32 w, i32 h, bool isNormal) {
-    if (!m_initialized) return 0;
+    if (!m_initialized || !HasCurrentEglContext()) return 0;
     return m_textures.RegisterTextureRGBA(name, rgba, w, h, isNormal);
 }
 
@@ -834,6 +869,62 @@ u64 Renderer::GetTotalGpuMemoryBytes() const {
     return GetGpuMemorySnapshot().totalBytes;
 }
 
+static const char* kWaterVertexShaderSrc = R"(#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+uniform mat4 uViewProj;
+uniform float uWaterLevel;
+uniform float uWaterExtent;
+uniform float uTimeSec;
+uniform float uWaveHeight;
+uniform float uWaveSpeed;
+out vec3 vWorldPos;
+void main() {
+    vec3 wp = vec3(aPos.x * uWaterExtent, uWaterLevel, aPos.z * uWaterExtent);
+    float t = uTimeSec * uWaveSpeed;
+    float w1 = sin(wp.x * 0.55 + t * 1.4) * cos(wp.z * 0.42 - t * 0.9);
+    float w2 = sin((wp.x - wp.z) * 0.85 + t * 1.9) * 0.5;
+    wp.y += (w1 + w2) * uWaveHeight;
+    vWorldPos = wp;
+    gl_Position = uViewProj * vec4(wp, 1.0);
+}
+)";
+
+static const char* kWaterFragmentShaderSrc = R"(#version 300 es
+precision highp float;
+in vec3 vWorldPos;
+uniform vec3 uCameraPos;
+uniform float uTimeSec;
+uniform float uWaveSpeed;
+uniform vec3 uShallowColor;
+uniform vec3 uDeepColor;
+uniform vec3 uSkyHorizon;
+uniform vec3 uDirLightDir;
+uniform vec3 uDirLightColor;
+uniform float uOpacity;
+uniform float uReflectionStrength;
+out vec4 fragColor;
+void main() {
+    float t = uTimeSec * uWaveSpeed;
+    vec2 p = vWorldPos.xz;
+    float nx = cos(p.x * 0.55 + t * 1.4) * 0.12 + cos((p.x - p.y) * 0.85 + t * 1.9) * 0.08;
+    float nz = -sin(p.y * 0.42 - t * 0.9) * 0.11 - cos((p.x - p.y) * 0.85 + t * 1.9) * 0.08;
+    vec3 N = normalize(vec3(-nx, 1.0, -nz));
+    vec3 V = normalize(uCameraPos - vWorldPos);
+    float ndv = clamp(dot(N, V), 0.001, 1.0);
+    float fresnel = pow(1.0 - ndv, 3.2);
+    float distFactor = clamp(length(uCameraPos.xz - p) / 42.0, 0.0, 1.0);
+    vec3 waterCol = mix(uShallowColor, uDeepColor, clamp(distFactor + (1.0 - ndv) * 0.35, 0.0, 1.0));
+    waterCol = mix(waterCol, uSkyHorizon, fresnel * uReflectionStrength);
+    vec3 L = normalize(-uDirLightDir);
+    vec3 H = normalize(V + L);
+    float spec = pow(max(dot(N, H), 0.0), 96.0);
+    waterCol += uDirLightColor * spec * 1.15;
+    float alpha = clamp(mix(uOpacity * 0.72, uOpacity, fresnel), 0.25, 0.96);
+    fragColor = vec4(waterCol, alpha);
+}
+)";
+
 bool Renderer::BuildShaders() {
     const bool pbrOk = m_pbrShader.CompileFromSource(
         kPbrVertexShaderSrc, kPbrFragmentShaderSrc, "ASTA_PBRStandard");
@@ -843,7 +934,9 @@ bool Renderer::BuildShaders() {
         kShadowVertexShaderSrc, kShadowFragmentShaderSrc, "ASTA_ShadowDepth");
     const bool lineOk = m_lineShader.CompileFromSource(
         kLineVertexShaderSrc, kLineFragmentShaderSrc, "ASTA_DebugLine");
-    return pbrOk && skyOk && shadowOk && lineOk;
+    const bool waterOk = m_waterShader.CompileFromSource(
+        kWaterVertexShaderSrc, kWaterFragmentShaderSrc, "ASTA_WaterPlane");
+    return pbrOk && skyOk && shadowOk && lineOk && waterOk;
 }
 
 bool Renderer::BuildSkyQuad() {
@@ -868,12 +961,17 @@ bool Renderer::BuildSkyQuad() {
 }
 
 void Renderer::DestroySkyQuad() {
+    const bool hasCtx = HasCurrentEglContext();
     if (m_skyQuadVbo != 0) {
-        glDeleteBuffers(1, &m_skyQuadVbo);
+        if (hasCtx) {
+            glDeleteBuffers(1, &m_skyQuadVbo);
+        }
         m_skyQuadVbo = 0;
     }
     if (m_skyQuadVao != 0) {
-        glDeleteVertexArrays(1, &m_skyQuadVao);
+        if (hasCtx) {
+            glDeleteVertexArrays(1, &m_skyQuadVao);
+        }
         m_skyQuadVao = 0;
     }
 }
@@ -882,6 +980,7 @@ bool Renderer::BuildBuiltinMeshes() {
     m_cubeMesh = Mesh::CreateCube(1.4f);
     m_sphereMesh = Mesh::CreateSphere(0.78f, 24, 16);
     m_planeMesh = Mesh::CreatePlane(14.0f, 1);
+    m_waterMesh = Mesh::CreatePlane(2.0f, 44);
     m_cylinderMesh = Mesh::CreateCylinder(0.6f, 1.5f, 24);
     m_coneMesh = Mesh::CreateCone(0.68f, 1.6f, 24);
     m_capsuleMesh = Mesh::CreateCapsule(0.55f, 1.0f, 24, 8);
@@ -889,7 +988,8 @@ bool Renderer::BuildBuiltinMeshes() {
 
     m_gpuMemTracker.AddMeshBuffer(
         m_cubeMesh.GetStaticGpuBytes() + m_sphereMesh.GetStaticGpuBytes() +
-        m_planeMesh.GetStaticGpuBytes() + m_cylinderMesh.GetStaticGpuBytes() +
+        m_planeMesh.GetStaticGpuBytes() + m_waterMesh.GetStaticGpuBytes() +
+        m_cylinderMesh.GetStaticGpuBytes() +
         m_coneMesh.GetStaticGpuBytes() + m_capsuleMesh.GetStaticGpuBytes() +
         m_skinnedHumanoidMesh.GetStaticGpuBytes(),
         32u
@@ -903,8 +1003,8 @@ bool Renderer::BuildBuiltinMeshes() {
     m_lightDiamond = LineMesh::CreateLightDiamond(0.28f);
 
     return m_cubeMesh.IsValid() && m_sphereMesh.IsValid() && m_planeMesh.IsValid() &&
-           m_cylinderMesh.IsValid() && m_coneMesh.IsValid() && m_capsuleMesh.IsValid() &&
-           m_skinnedHumanoidMesh.IsValid();
+           m_waterMesh.IsValid() && m_cylinderMesh.IsValid() && m_coneMesh.IsValid() &&
+           m_capsuleMesh.IsValid() && m_skinnedHumanoidMesh.IsValid();
 }
 
 void Renderer::QueryGlCapabilities() {
@@ -973,7 +1073,10 @@ void Renderer::RenderFrame(
     const VehiclePhysicsSystem* vehicleSystem,
     const AnimationSystem* animationSystem,
     f32 deltaTimeSec,
-    GizmoAxisLock axisLock
+    GizmoAxisLock axisLock,
+    const FoliageSystem* foliage,
+    const WaterSettings* water,
+    f32 exposureEV
 ) {
     outStats.drawCalls = 0;
     outStats.triangleCount = 0;
@@ -990,7 +1093,7 @@ void Renderer::RenderFrame(
     outStats.instancedObjects = 0;
     outStats.dirtyTransformUpdates = scene.GetLastDirtyTransformUpdates();
 
-    if (!m_initialized) return;
+    if (!m_initialized || !HasCurrentEglContext()) return;
 
     m_skyTimeSec += Clamp(deltaTimeSec, 0.0f, 0.1f);
     m_profiler.BeginFrame();
@@ -1372,10 +1475,17 @@ void Renderer::RenderFrame(
         m_pbrShader.SetMat4("uViewProj", viewProj);
         m_pbrShader.SetMat4("uLightSpaceMatrix", m_shadowMap.GetLightSpaceMatrix());
         m_pbrShader.SetVec3("uCameraPos", cameraPos);
-        m_pbrShader.SetInt("uShadingMode", m_renderMode == RenderMode::Unlit ? 1 : 0);
+        const i32 pbrShadingMode = (m_renderMode == RenderMode::Unlit) ? 1
+            : (m_renderMode == RenderMode::DetailLighting) ? 2
+            : (m_renderMode == RenderMode::MaterialPreview) ? 3 : 0;
+        m_pbrShader.SetInt("uShadingMode", pbrShadingMode);
+        m_pbrShader.SetFloat("uExposureEV", exposureEV);
 
+        const f32 effectivePreviewAmbient = (m_renderMode == RenderMode::MaterialPreview)
+            ? std::max(effectiveAmbientIntensity, 0.72f)
+            : effectiveAmbientIntensity;
         m_pbrShader.SetVec3("uAmbientColor", effectiveAmbientColor);
-        m_pbrShader.SetFloat("uAmbientIntensity", effectiveAmbientIntensity);
+        m_pbrShader.SetFloat("uAmbientIntensity", effectivePreviewAmbient);
 
         const auto& skyCfg = scene.GetSkyAtmosphereSettings();
         const auto& fogCfg = scene.GetHeightFogSettings();
@@ -1530,11 +1640,103 @@ void Renderer::RenderFrame(
             }
         }
 
+        // ASTA 1.0 Foliage Pass (real GPU meshes snapped to terrain)
+        if (foliage != nullptr && foliage->GetInstanceCount() > 0 && m_coneMesh.IsValid() && m_cylinderMesh.IsValid()) {
+            m_pbrShader.SetInt("uUseInstancing", 0);
+            m_pbrShader.SetInt("uUseSkinning", 0);
+            m_pbrShader.SetInt("uUseAlbedoMap", 0);
+            m_pbrShader.SetInt("uUseNormalMap", 0);
+            m_pbrShader.SetInt("uUseWorldChecker", 0);
+            m_pbrShader.SetInt("uReceiveShadows", 1);
+            m_pbrShader.SetInt("uIsSelected", 0);
+            m_pbrShader.SetFloat("uAlpha", 1.0f);
+            m_pbrShader.SetFloat("uMetallic", 0.0f);
+            m_pbrShader.SetVec3("uEmissive", {0.0f, 0.0f, 0.0f});
+            for (const FoliageInstance& fi : foliage->GetInstances()) {
+                const Mat4 base = Mat4::Translate(fi.position) * Mat4::RotateY(fi.yawDeg);
+                if (fi.type == FoliageType::Tree) {
+                    // Trunk
+                    m_pbrShader.SetVec3("uBaseColor", {0.36f, 0.24f, 0.14f});
+                    m_pbrShader.SetFloat("uRoughness", 0.88f);
+                    const Mat4 trunk = base * Mat4::Translate({0.0f, 0.55f * fi.scale, 0.0f}) * Mat4::Scale({0.16f * fi.scale, 1.1f * fi.scale, 0.16f * fi.scale});
+                    m_pbrShader.SetMat4("uModel", trunk);
+                    m_cylinderMesh.DrawTriangles();
+                    // Canopy
+                    m_pbrShader.SetVec3("uBaseColor", {0.16f, 0.44f, 0.18f});
+                    m_pbrShader.SetFloat("uRoughness", 0.78f);
+                    const Mat4 crown = base * Mat4::Translate({0.0f, 1.55f * fi.scale, 0.0f}) * Mat4::Scale({0.78f * fi.scale, 1.35f * fi.scale, 0.78f * fi.scale});
+                    m_pbrShader.SetMat4("uModel", crown);
+                    m_coneMesh.DrawTriangles();
+                    outStats.drawCalls += 2;
+                    outStats.triangleCount += m_cylinderMesh.GetTriangleCount() + m_coneMesh.GetTriangleCount();
+                } else if (fi.type == FoliageType::Rock) {
+                    m_pbrShader.SetVec3("uBaseColor", {0.46f, 0.46f, 0.48f});
+                    m_pbrShader.SetFloat("uRoughness", 0.85f);
+                    const Mat4 rock = base * Mat4::Translate({0.0f, 0.18f * fi.scale, 0.0f}) * Mat4::Scale({0.42f * fi.scale, 0.28f * fi.scale, 0.36f * fi.scale});
+                    m_pbrShader.SetMat4("uModel", rock);
+                    m_sphereMesh.DrawTriangles();
+                    ++outStats.drawCalls;
+                    outStats.triangleCount += m_sphereMesh.GetTriangleCount();
+                } else if (fi.type == FoliageType::Bush) {
+                    m_pbrShader.SetVec3("uBaseColor", {0.20f, 0.50f, 0.20f});
+                    m_pbrShader.SetFloat("uRoughness", 0.80f);
+                    const Mat4 bush = base * Mat4::Translate({0.0f, 0.24f * fi.scale, 0.0f}) * Mat4::Scale({0.48f * fi.scale, 0.34f * fi.scale, 0.48f * fi.scale});
+                    m_pbrShader.SetMat4("uModel", bush);
+                    m_sphereMesh.DrawTriangles();
+                    ++outStats.drawCalls;
+                    outStats.triangleCount += m_sphereMesh.GetTriangleCount();
+                } else {
+                    // Grass tuft
+                    m_pbrShader.SetVec3("uBaseColor", {0.28f, 0.62f, 0.22f});
+                    m_pbrShader.SetFloat("uRoughness", 0.72f);
+                    const Mat4 blade = base * Mat4::Translate({0.0f, 0.18f * fi.scale, 0.0f}) * Mat4::Scale({0.14f * fi.scale, 0.38f * fi.scale, 0.14f * fi.scale});
+                    m_pbrShader.SetMat4("uModel", blade);
+                    m_coneMesh.DrawTriangles();
+                    ++outStats.drawCalls;
+                    outStats.triangleCount += m_coneMesh.GetTriangleCount();
+                }
+            }
+            outStats.foliageInstanceCount = foliage->GetInstanceCount();
+        }
+
         Shader::Unbind();
         if (drawWire) {
             glDisable(GL_POLYGON_OFFSET_FILL);
         }
     }
+
+    // ASTA 1.0 Animated GLSL ES 3.0 Water Plane Pass
+    if (water != nullptr && water->enabled && m_waterShader.IsValid() && m_waterMesh.IsValid() && m_renderMode != RenderMode::Wireframe) {
+        outStats.waterEnabled = 1u;
+        const auto& skyCfg = scene.GetSkyAtmosphereSettings();
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        m_waterShader.Bind();
+        m_waterShader.SetMat4("uViewProj", viewProj);
+        m_waterShader.SetFloat("uWaterLevel", water->levelY);
+        m_waterShader.SetFloat("uWaterExtent", water->extent);
+        m_waterShader.SetFloat("uTimeSec", m_skyTimeSec);
+        m_waterShader.SetFloat("uWaveHeight", water->waveHeight);
+        m_waterShader.SetFloat("uWaveSpeed", water->waveSpeed);
+        m_waterShader.SetVec3("uCameraPos", cameraPos);
+        m_waterShader.SetVec3("uShallowColor", {water->shallowR, water->shallowG, water->shallowB});
+        m_waterShader.SetVec3("uDeepColor", {water->deepR, water->deepG, water->deepB});
+        m_waterShader.SetVec3("uSkyHorizon", {skyCfg.horizonR, skyCfg.horizonG, skyCfg.horizonB});
+        m_waterShader.SetVec3("uDirLightDir", dirLight ? dirLightDir : Vec3{-0.45f, -0.78f, -0.42f}.Normalized());
+        m_waterShader.SetVec3("uDirLightColor", dirLight ? dirLight->light.color : Vec3{1.0f, 0.96f, 0.88f});
+        m_waterShader.SetFloat("uOpacity", water->opacity);
+        m_waterShader.SetFloat("uReflectionStrength", water->reflectionStrength);
+        m_waterMesh.DrawTriangles();
+        ++outStats.drawCalls;
+        outStats.triangleCount += m_waterMesh.GetTriangleCount();
+        Shader::Unbind();
+        glEnable(GL_CULL_FACE);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
+    outStats.exposureEV = exposureEV;
 
     // ================= PASS 3: GRID, AXES, WIREFRAME, LIGHT MARKERS & GIZMOS =================
     if (m_lineShader.IsValid()) {

@@ -1,6 +1,7 @@
 #include "renderer/Texture.h"
 #include "core/AssetManager.h"
 #include "core/Log.h"
+#include <EGL/egl.h>
 #include <cmath>
 #include <vector>
 
@@ -38,7 +39,7 @@ Texture& Texture::operator=(Texture&& other) noexcept {
 
 bool Texture::UploadRGBA(const u8* rgbaData, i32 width, i32 height, bool generateMipmaps, bool repeat) {
     Destroy();
-    if (!rgbaData || width <= 0 || height <= 0) {
+    if (!rgbaData || width <= 0 || height <= 0 || eglGetCurrentContext() == EGL_NO_CONTEXT) {
         return false;
     }
 
@@ -84,7 +85,9 @@ bool Texture::UploadRGBA(const u8* rgbaData, i32 width, i32 height, bool generat
 
 void Texture::Destroy() {
     if (m_textureId != 0) {
-        glDeleteTextures(1, &m_textureId);
+        if (eglGetCurrentContext() != EGL_NO_CONTEXT) {
+            glDeleteTextures(1, &m_textureId);
+        }
         m_textureId = 0;
     }
     m_width = 0;

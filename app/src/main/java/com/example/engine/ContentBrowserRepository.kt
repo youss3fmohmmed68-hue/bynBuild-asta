@@ -494,6 +494,56 @@ class ContentBrowserRepository(private val context: Context) {
         return ok
     }
 
+    /** Automatically creates a safe backup inside Saved/Backups before upgrading a v1–v9 scene to v10. */
+    fun backupLegacySceneBeforeUpgrade(sceneName: String, oldVersion: Int, rawJson: String): File? {
+        if (oldVersion >= 10 || rawJson.isBlank()) return null
+        val clean = sanitizeName(sceneName).removeSuffix(".asta").ifEmpty { "scene" }
+        val backupDir = File(savedRoot, "Backups").apply { mkdirs() }
+        return runCatching {
+            val out = File(backupDir, "${clean}_v${oldVersion}.asta.bak")
+            if (!isWithinRoot(out)) return null
+            if (!out.exists()) {
+                out.writeText(rawJson)
+            }
+            out
+        }.getOrNull()
+    }
+
+    fun saveProjectSettingsJson(json: String): Boolean = runCatching {
+        val dir = File(savedRoot, "Config").apply { mkdirs() }
+        val out = File(dir, "project_settings.json")
+        if (!isWithinRoot(out)) return@runCatching false
+        out.writeText(json)
+        true
+    }.getOrDefault(false)
+
+    fun loadProjectSettingsJson(): String? = runCatching {
+        val file = File(File(savedRoot, "Config"), "project_settings.json")
+        if (file.exists() && file.isFile) file.readText() else null
+    }.getOrNull()
+
+    fun saveWorldAssetCsv(category: String, assetName: String, csv: String): Boolean {
+        val cleanCat = sanitizeName(category).ifEmpty { "Landscape" }
+        val cleanName = sanitizeName(assetName).removeSuffix(".csv").ifEmpty { "world_data" }
+        return runCatching {
+            val dir = File(contentRoot, cleanCat).apply { mkdirs() }
+            val out = File(dir, "$cleanName.csv")
+            if (!isWithinRoot(out)) return@runCatching false
+            out.writeText(csv)
+            assetDatabase.rebuildIndex()
+            true
+        }.getOrDefault(false)
+    }
+
+    fun loadWorldAssetCsv(category: String, assetName: String): String? {
+        val cleanCat = sanitizeName(category).ifEmpty { "Landscape" }
+        val cleanName = sanitizeName(assetName).removeSuffix(".csv").ifEmpty { "world_data" }
+        return runCatching {
+            val f = File(File(contentRoot, cleanCat), "$cleanName.csv")
+            if (f.exists() && f.isFile) f.readText() else null
+        }.getOrNull()
+    }
+
     fun loadSceneJson(sceneFileName: String): String? {
         val name = if (sceneFileName.endsWith(".asta")) sceneFileName else "$sceneFileName.asta"
         val mapFile = File(File(contentRoot, "Maps"), name)
@@ -834,13 +884,25 @@ object SceneSerializer {
         customClips: List<CustomAnimClipData> = emptyList(),
         entityCustomClipNames: Map<Int, String> = emptyMap(),
         environment: EnvironmentStateUi = EnvironmentStateUi(),
+        waterState: WaterStateUi = WaterStateUi(),
+        envLighting: EnvironmentLightingUi = EnvironmentLightingUi(),
+        worldPartition: WorldPartitionConfigUi = WorldPartitionConfigUi(),
+        landscapeEnabled: Boolean = false,
+        landscapeCsv: String = "",
+        foliageCsv: String = "",
     ): String {
         val root = JSONObject()
         root.put("sceneName", sceneName)
-        root.put("version", 9)
+        root.put("version", 10)
         root.put("ambientColor", vecToJson(ambientColor))
         root.put("ambientIntensity", ambientIntensity.toDouble())
         root.put("shadowQuality", shadowQuality.resolution)
+        root.put("water", Asta10Serializers.waterToJson(waterState))
+        root.put("envLighting", Asta10Serializers.envLightingToJson(envLighting))
+        root.put("worldPartition", Asta10Serializers.worldPartitionToJson(worldPartition))
+        root.put("landscapeEnabled", landscapeEnabled)
+        if (landscapeCsv.isNotBlank()) root.put("landscapeCsv", landscapeCsv)
+        if (foliageCsv.isNotBlank()) root.put("foliageCsv", foliageCsv)
         root.put(
             "skyAtmosphere",
             JSONObject()
@@ -1019,15 +1081,21 @@ object SceneSerializer {
         val shadowQuality: ShadowQuality,
         val customClips: List<CustomAnimClipData> = emptyList(),
         val entityCustomClipNames: Map<Int, String> = emptyMap(),
-        val schemaVersion: Int = 7,
+        val schemaVersion: Int = 10,
         val environment: EnvironmentStateUi = EnvironmentStateUi(),
+        val waterState: WaterStateUi = WaterStateUi(),
+        val envLighting: EnvironmentLightingUi = EnvironmentLightingUi(),
+        val worldPartition: WorldPartitionConfigUi = WorldPartitionConfigUi(),
+        val landscapeEnabled: Boolean = false,
+        val landscapeCsv: String = "",
+        val foliageCsv: String = "",
     )
 
     fun fromJson(rawJson: String): LoadedScene? {
         return runCatching {
             val root = JSONObject(rawJson)
             val version = root.optInt("version", 2)
-            if (version < 1 || version > 9) return@runCatching null
+            if (version < 1 || version > 10) return@runCatching null
             if (root.has("entities") && root.optJSONArray("entities") == null) return@runCatching null
             val entArrRequired = root.optJSONArray("entities") ?: JSONArray()
             val sceneName = root.optString("sceneName", "LoadedScene").ifBlank { "LoadedScene" }
@@ -1267,6 +1335,12 @@ object SceneSerializer {
                 entityCustomClipNames = entityCustomClipNames,
                 schemaVersion = version,
                 environment = environment,
+                waterState = Asta10Serializers.waterFromJson(root.optJSONObject("water")),
+                envLighting = Asta10Serializers.envLightingFromJson(root.optJSONObject("envLighting")),
+                worldPartition = Asta10Serializers.worldPartitionFromJson(root.optJSONObject("worldPartition")),
+                landscapeEnabled = root.optBoolean("landscapeEnabled", false),
+                landscapeCsv = root.optString("landscapeCsv", ""),
+                foliageCsv = root.optString("foliageCsv", ""),
             )
         }.getOrNull()
     }

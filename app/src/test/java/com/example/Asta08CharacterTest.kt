@@ -63,7 +63,7 @@ class Asta08CharacterTest {
         val loaded = SceneSerializer.fromJson(json)
         assertNotNull(loaded)
         loaded!!
-        assertEquals(9, loaded.schemaVersion)
+        assertEquals(10, loaded.schemaVersion)
         assertEquals(1, loaded.entities.size)
         val e = loaded.entities.first()
         assertTrue(e.characterEnabled)

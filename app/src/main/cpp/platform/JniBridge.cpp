@@ -56,6 +56,13 @@ Java_com_example_engine_AstaNativeBridge_nativeOnSurfaceChanged(JNIEnv*, jobject
 }
 
 JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeOnSurfaceDestroyed(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) {
+        engine->OnSurfaceDestroyed();
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeOnDrawFrame(JNIEnv*, jobject) {
     if (auto engine = AcquireEngine()) engine->OnDrawFrame();
 }
@@ -1073,7 +1080,8 @@ Java_com_example_engine_AstaNativeBridge_nativeClearScene(JNIEnv*, jobject) {
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeGetTelemetry(JNIEnv* env, jobject) {
     // ASTA 0.8: [68]=activeCharCrouching, [69]=activeCharCameraMode
-    constexpr jsize kFields = 70;
+    // ASTA 1.0: [70]=waterEnabled, [71]=foliageInstanceCount, [72]=exposureEV
+    constexpr jsize kFields = 73;
     jfloat buf[kFields]{};
 
     if (auto engine = AcquireEngine()) {
@@ -1148,6 +1156,9 @@ Java_com_example_engine_AstaNativeBridge_nativeGetTelemetry(JNIEnv* env, jobject
         buf[67] = static_cast<jfloat>(t.stats.audioComponentCount);
         buf[68] = t.stats.activeCharCrouching ? 1.0f : 0.0f;
         buf[69] = static_cast<jfloat>(t.stats.activeCharCameraMode);
+        buf[70] = t.stats.waterEnabled ? 1.0f : 0.0f;
+        buf[71] = static_cast<jfloat>(t.stats.foliageInstanceCount);
+        buf[72] = t.stats.exposureEV;
     }
 
     jfloatArray arr = env->NewFloatArray(kFields);
@@ -1195,6 +1206,127 @@ JNIEXPORT jstring JNICALL
 Java_com_example_engine_AstaNativeBridge_nativeGetGlVersion(JNIEnv* env, jobject) {
     if (auto engine = AcquireEngine()) return env->NewStringUTF(engine->GetGlVersion().c_str());
     return env->NewStringUTF("OpenGL ES 3.0");
+}
+
+// ==================== ASTA 1.0 LANDSCAPE, FOLIAGE, WATER & LIGHTING ====================
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeApplyTerrainBrush(
+    JNIEnv*, jobject, jfloat wx, jfloat wz, jfloat radius, jfloat strength, jint mode, jint paintLayer, jboolean pushUndo
+) {
+    if (auto engine = AcquireEngine()) {
+        return engine->ApplyTerrainBrush(wx, wz, radius, strength, mode, paintLayer, pushUndo) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeTerrainUndo(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) return engine->TerrainUndo() ? JNI_TRUE : JNI_FALSE;
+    return JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeTerrainRedo(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) return engine->TerrainRedo() ? JNI_TRUE : JNI_FALSE;
+    return JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeFlattenTerrain(JNIEnv*, jobject, jfloat heightY) {
+    if (auto engine = AcquireEngine()) engine->FlattenTerrain(heightY);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeResetTerrainProcedural(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) engine->ResetTerrainProcedural();
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeExportTerrainCsv(JNIEnv* env, jobject) {
+    if (auto engine = AcquireEngine()) return env->NewStringUTF(engine->ExportTerrainCsv().c_str());
+    return env->NewStringUTF("");
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeImportTerrainCsv(JNIEnv* env, jobject, jstring csvStr) {
+    if (auto engine = AcquireEngine()) {
+        const char* c = csvStr ? env->GetStringUTFChars(csvStr, nullptr) : "";
+        const std::string s(c ? c : "");
+        if (csvStr && c) env->ReleaseStringUTFChars(csvStr, c);
+        return engine->ImportTerrainCsv(s) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativePaintFoliageBrush(
+    JNIEnv*, jobject, jfloat cx, jfloat cz, jfloat radius, jint count, jint type,
+    jboolean randRot, jboolean randScale, jfloat minScale, jfloat maxScale
+) {
+    if (auto engine = AcquireEngine()) {
+        return static_cast<jint>(engine->PaintFoliageBrush(cx, cz, radius, count, type, randRot, randScale, minScale, maxScale));
+    }
+    return 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeEraseFoliageBrush(JNIEnv*, jobject, jfloat cx, jfloat cz, jfloat radius) {
+    if (auto engine = AcquireEngine()) return static_cast<jint>(engine->EraseFoliageBrush(cx, cz, radius));
+    return 0;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeClearFoliage(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) engine->ClearFoliage();
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeExportFoliageCsv(JNIEnv* env, jobject) {
+    if (auto engine = AcquireEngine()) return env->NewStringUTF(engine->ExportFoliageCsv().c_str());
+    return env->NewStringUTF("");
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeImportFoliageCsv(JNIEnv* env, jobject, jstring csvStr) {
+    if (auto engine = AcquireEngine()) {
+        const char* c = csvStr ? env->GetStringUTFChars(csvStr, nullptr) : "";
+        const std::string s(c ? c : "");
+        if (csvStr && c) env->ReleaseStringUTFChars(csvStr, c);
+        return engine->ImportFoliageCsv(s) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetWaterSettings(
+    JNIEnv*, jobject, jboolean enabled, jfloat levelY, jfloat extent,
+    jfloat sr, jfloat sg, jfloat sb, jfloat dr, jfloat dg, jfloat db,
+    jfloat opacity, jfloat waveHeight, jfloat waveSpeed, jfloat reflStrength, jboolean collisionEnabled
+) {
+    if (auto engine = AcquireEngine()) {
+        asta::WaterSettings ws;
+        ws.enabled = enabled;
+        ws.levelY = levelY;
+        ws.extent = extent;
+        ws.shallowR = sr; ws.shallowG = sg; ws.shallowB = sb;
+        ws.deepR = dr; ws.deepG = dg; ws.deepB = db;
+        ws.opacity = opacity;
+        ws.waveHeight = waveHeight;
+        ws.waveSpeed = waveSpeed;
+        ws.reflectionStrength = reflStrength;
+        ws.collisionEnabled = collisionEnabled;
+        engine->SetWaterSettings(ws);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeSetExposureEV(JNIEnv*, jobject, jfloat ev) {
+    if (auto engine = AcquireEngine()) engine->SetExposureEV(ev);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_engine_AstaNativeBridge_nativeFrameAllEntities(JNIEnv*, jobject) {
+    if (auto engine = AcquireEngine()) engine->FrameAllEntities();
 }
 
 } // extern "C"

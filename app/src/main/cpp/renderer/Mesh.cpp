@@ -1,6 +1,7 @@
 #include "renderer/Mesh.h"
 #include "core/GpuMemoryTracker.h"
 #include "core/Log.h"
+#include <EGL/egl.h>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -143,6 +144,10 @@ bool Mesh::Upload(
     const std::vector<u16>& wireframeIndices
 ) {
     Destroy();
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT) {
+        ASTA_LOGE("Mesh::Upload rejected: no current EGL context.");
+        return false;
+    }
     if (vertices.empty() || triangleIndices.empty()) {
         ASTA_LOGE("Mesh::Upload rejected empty geometry buffers.");
         return false;
@@ -208,37 +213,46 @@ bool Mesh::Upload(
 }
 
 void Mesh::Destroy() {
+    const bool hasCtx = (eglGetCurrentContext() != EGL_NO_CONTEXT);
     if (m_instanceVbo != 0) {
         if (m_instanceMemOwner != nullptr && m_instanceCapacityBytes > 0) {
             m_instanceMemOwner->RemoveInstanceBuffer(static_cast<u64>(m_instanceCapacityBytes), 1);
         }
-        glDeleteBuffers(1, &m_instanceVbo);
+        if (hasCtx) {
+            glDeleteBuffers(1, &m_instanceVbo);
+        }
         m_instanceVbo = 0;
     }
     m_instanceCapacityBytes = 0;
     m_instanceMemOwner = nullptr;
     if (m_wireVao != 0) {
-        if (glIsVertexArray(m_wireVao)) {
+        if (hasCtx && glIsVertexArray(m_wireVao)) {
             glDeleteVertexArrays(1, &m_wireVao);
         }
         m_wireVao = 0;
     }
     if (m_wireEbo != 0) {
-        glDeleteBuffers(1, &m_wireEbo);
+        if (hasCtx) {
+            glDeleteBuffers(1, &m_wireEbo);
+        }
         m_wireEbo = 0;
     }
     if (m_vao != 0) {
-        if (glIsVertexArray(m_vao)) {
+        if (hasCtx && glIsVertexArray(m_vao)) {
             glDeleteVertexArrays(1, &m_vao);
         }
         m_vao = 0;
     }
     if (m_ebo != 0) {
-        glDeleteBuffers(1, &m_ebo);
+        if (hasCtx) {
+            glDeleteBuffers(1, &m_ebo);
+        }
         m_ebo = 0;
     }
     if (m_vbo != 0) {
-        glDeleteBuffers(1, &m_vbo);
+        if (hasCtx) {
+            glDeleteBuffers(1, &m_vbo);
+        }
         m_vbo = 0;
     }
     m_gpuBytes = 0;
@@ -1085,7 +1099,7 @@ LineMesh& LineMesh::operator=(LineMesh&& other) noexcept {
 
 bool LineMesh::Upload(const std::vector<LineVertex>& vertices) {
     Destroy();
-    if (vertices.empty()) return false;
+    if (vertices.empty() || eglGetCurrentContext() == EGL_NO_CONTEXT) return false;
 
     glGenVertexArrays(1, &m_vao);
     glGenBuffers(1, &m_vbo);
@@ -1115,7 +1129,7 @@ bool LineMesh::Upload(const std::vector<LineVertex>& vertices) {
 }
 
 bool LineMesh::UpdateDynamic(const std::vector<LineVertex>& vertices) {
-    if (vertices.empty()) {
+    if (vertices.empty() || eglGetCurrentContext() == EGL_NO_CONTEXT) {
         m_vertexCount = 0;
         return false;
     }
@@ -1147,14 +1161,17 @@ bool LineMesh::UpdateDynamic(const std::vector<LineVertex>& vertices) {
 }
 
 void LineMesh::Destroy() {
+    const bool hasCtx = (eglGetCurrentContext() != EGL_NO_CONTEXT);
     if (m_vao != 0) {
-        if (glIsVertexArray(m_vao)) {
+        if (hasCtx && glIsVertexArray(m_vao)) {
             glDeleteVertexArrays(1, &m_vao);
         }
         m_vao = 0;
     }
     if (m_vbo != 0) {
-        glDeleteBuffers(1, &m_vbo);
+        if (hasCtx) {
+            glDeleteBuffers(1, &m_vbo);
+        }
         m_vbo = 0;
     }
     m_vertexCount = 0;

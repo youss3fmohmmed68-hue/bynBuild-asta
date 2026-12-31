@@ -167,114 +167,16 @@ fun TopToolbar(
                                 InWindowMenuEntry.Action("Editor Preferences...") { viewModel.openDialog(EditorDialogType.EDITOR_PREFERENCES) },
                             )
                         }
-                        UeMenuButton("Window") {
+                        UeMenuButton("World") {
                             listOf(
-                                InWindowMenuEntry.Action("${if (!uiState.isViewportMaximized) "✓ " else "   "}Viewport") {
-                                    if (uiState.isViewportMaximized) viewModel.toggleMaximizeViewport()
-                                },
-                                InWindowMenuEntry.Action("${if (uiState.showRightPanel) "✓ " else "   "}World Outliner") { viewModel.toggleRightPanel() },
-                                InWindowMenuEntry.Action("${if (uiState.showRightPanel && uiState.detailsTab == 0) "✓ " else "   "}Details") {
-                                    if (!uiState.showRightPanel) viewModel.toggleRightPanel()
-                                    viewModel.setDetailsTab(0)
-                                },
-                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 0) "✓ " else "   "}Content Browser") { viewModel.setBottomDockTab(0) },
-                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 5) "✓ " else "   "}Output Log") { viewModel.setBottomDockTab(5) },
-                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 6) "✓ " else "   "}Console") { viewModel.setBottomDockTab(6) },
-                                InWindowMenuEntry.Action("${if (uiState.showRightPanel && uiState.detailsTab == 2) "✓ " else "   "}World Settings") {
-                                    if (!uiState.showRightPanel) viewModel.toggleRightPanel()
-                                    viewModel.setDetailsTab(2)
-                                },
+                                InWindowMenuEntry.Action("World Editor & Partition...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.WORLD_EDITOR) },
+                                InWindowMenuEntry.Action("Landscape Sculpt / Paint...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.LANDSCAPE) },
+                                InWindowMenuEntry.Action("Foliage Scatter / Erase...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.FOLIAGE) },
+                                InWindowMenuEntry.Action("Water Plane System...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.WATER) },
+                                InWindowMenuEntry.Action("Time of Day & Environment...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.ENVIRONMENT) },
                                 InWindowMenuEntry.Divider,
-                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 3) "✓ " else "   "}Material Editor") { viewModel.setBottomDockTab(3) },
-                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 1) "✓ " else "   "}Animation Editor") { viewModel.setBottomDockTab(1) },
-                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 2) "✓ " else "   "}Skeleton Viewer") { viewModel.setBottomDockTab(2) },
-                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 4) "✓ " else "   "}Blueprint Editor") { viewModel.setBottomDockTab(4) },
-                                InWindowMenuEntry.Action("${if (uiState.showPlaceActorsPanel) "✓ " else "   "}Place Actors") { viewModel.togglePlaceActorsPanel() },
-                                InWindowMenuEntry.Divider,
-                                InWindowMenuEntry.Action("${if (uiState.showStatsOverlay) "✓ " else "   "}Show FPS / Stats") { viewModel.toggleStatsOverlay() },
-                                InWindowMenuEntry.Action("Performance Monitor...") { viewModel.openDialog(EditorDialogType.PERF_MONITOR) },
-                                InWindowMenuEntry.Action(if (uiState.isViewportMaximized) "Restore Layout" else "Maximize Viewport") { viewModel.toggleMaximizeViewport() },
-                                InWindowMenuEntry.Action("Reset Layout") { viewModel.resetWindowLayout() },
-                            )
-                        }
-                        UeMenuButton("Tools") {
-                            listOf(
-                                InWindowMenuEntry.Action("Modeling Tools (Place Actors)") {
-                                    if (!uiState.showPlaceActorsPanel) viewModel.togglePlaceActorsPanel()
-                                },
-                                InWindowMenuEntry.Action("Material Tools (New Material)") {
-                                    viewModel.setBottomDockTab(3)
-                                    viewModel.openDialog(EditorDialogType.CREATE_MATERIAL)
-                                },
-                                InWindowMenuEntry.Action("Animation Tools (Sequencer)") { viewModel.setBottomDockTab(1) },
-                                InWindowMenuEntry.Action("Physics Tools (Toggle Debug)") {
-                                    viewModel.togglePhysicsDebug()
-                                    if (!uiState.showRightPanel) viewModel.toggleRightPanel()
-                                    viewModel.setDetailsTab(0)
-                                },
-                                InWindowMenuEntry.Action("Terrain Tools (Toggle Terrain)") {
-                                    viewModel.toggleTerrainEnabled()
-                                    if (!uiState.showRightPanel) viewModel.toggleRightPanel()
-                                    viewModel.setDetailsTab(2)
-                                },
-                                InWindowMenuEntry.Action("Asset Tools (Content Browser)") {
-                                    viewModel.setBottomDockTab(0)
-                                    viewModel.refreshContentBrowserFull()
-                                },
-                                InWindowMenuEntry.Divider,
-                                InWindowMenuEntry.Action("New Blueprint (.abp)") {
-                                    viewModel.createNewBlueprint("BP_New_${uiState.blueprintAssets.size + 1}")
-                                    viewModel.setBottomDockTab(4)
-                                },
-                                InWindowMenuEntry.Action("Graphics Diagnostics...") { viewModel.openGraphicsDiagnostics() },
-                                InWindowMenuEntry.Action("GPU Stress Validation...") { viewModel.openDialog(EditorDialogType.STRESS_VALIDATION) },
-                            )
-                        }
-                        UeMenuButton("Build") {
-                            buildList {
-                                add(InWindowMenuEntry.Action("Build All") { viewModel.buildAllSystems() })
-                                add(InWindowMenuEntry.Action("Build Lighting") { viewModel.buildLightingReport() })
-                                add(InWindowMenuEntry.Action("Build Geometry") { viewModel.buildGeometryReport() })
-                                add(InWindowMenuEntry.Action("Build Navigation") { viewModel.buildNavigationReport() })
-                                add(InWindowMenuEntry.Action("Build Project (Save & Validate)") { viewModel.buildProjectReport() })
-                                add(InWindowMenuEntry.Divider)
-                                add(InWindowMenuEntry.Action("Recompile GLSL Shaders") { viewModel.recompileShadersAndBuild() })
-                                add(InWindowMenuEntry.Action("Load Graphics Test Scene") { viewModel.loadGraphicsValidationScene() })
-                                add(InWindowMenuEntry.Action("Load Physics Test Scene") { viewModel.loadPhysicsValidationScene() })
-                                add(InWindowMenuEntry.Action("Load Vehicle Driving Track") { viewModel.loadVehicleValidationScene() })
-                                add(InWindowMenuEntry.Action("Load Animation Showcase") { viewModel.loadAnimationValidationScene() })
-                                add(InWindowMenuEntry.Divider)
-                                add(InWindowMenuEntry.Action("Run C++ Physics Self-Tests") { viewModel.runPhysicsSelfTests() })
-                                add(InWindowMenuEntry.Action("Run C++ Vehicle Self-Tests") { viewModel.runVehicleSelfTests() })
-                                add(InWindowMenuEntry.Action("Run C++ Animation Self-Tests") { viewModel.runAnimationSelfTests() })
-                                add(InWindowMenuEntry.Action("Run Character Self-Tests") { viewModel.runCharacterSelfTests() })
-                                add(InWindowMenuEntry.Divider)
-                                ShadowQuality.entries.forEach { q ->
-                                    add(
-                                        InWindowMenuEntry.Action("${if (uiState.shadowQuality == q) "● " else "   "}Shadows: ${q.label} (${q.resolution}px)") {
-                                            viewModel.setShadowQuality(q)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                        UeMenuButton("Select") {
-                            listOf(
-                                InWindowMenuEntry.Action("Select All") { viewModel.selectAllMeshActors() },
-                                InWindowMenuEntry.Action("Select None") { viewModel.selectNone() },
-                                InWindowMenuEntry.Action("Invert Selection") { viewModel.invertSelection() },
-                                InWindowMenuEntry.Action("Select Similar") { viewModel.selectSimilar() },
-                                InWindowMenuEntry.Divider,
-                                InWindowMenuEntry.Action("Select by Type: Cubes") { viewModel.selectByType(EntityType.CUBE) },
-                                InWindowMenuEntry.Action("Select by Type: Spheres") { viewModel.selectByType(EntityType.SPHERE) },
-                                InWindowMenuEntry.Action("Select by Type: Capsules") { viewModel.selectByType(EntityType.CAPSULE) },
-                                InWindowMenuEntry.Action("Select by Type: Point Lights") { viewModel.selectByType(EntityType.POINT_LIGHT) },
-                                InWindowMenuEntry.Action("Select by Type: Characters") { viewModel.selectByType(EntityType.SKINNED_MESH) },
-                                InWindowMenuEntry.Action("Select by Type: Folders") { viewModel.selectByType(EntityType.GROUP) },
-                                InWindowMenuEntry.Divider,
-                                InWindowMenuEntry.Action("${if (uiState.multiSelectMode) "✓ " else "   "}Multi-Select Mode") { viewModel.toggleMultiSelectMode() },
-                                InWindowMenuEntry.Action("Focus Selected (F)") { viewModel.focusSelected() },
-                                InWindowMenuEntry.Action("Hide Selected") { viewModel.hideSelected() },
+                                InWindowMenuEntry.Action("Frame All Actors") { viewModel.frameAllEntities() },
+                                InWindowMenuEntry.Action("Toggle Landscape") { viewModel.setLandscapeEnabled(!uiState.landscapeState.enabled && !uiState.terrainEnabled) },
                             )
                         }
                         UeMenuButton("Actor") {
@@ -316,13 +218,116 @@ fun TopToolbar(
                                 },
                             )
                         }
+                        UeMenuButton("Tools") {
+                            listOf(
+                                InWindowMenuEntry.Action("Modeling Tools (Place Actors)") {
+                                    if (!uiState.showPlaceActorsPanel) viewModel.togglePlaceActorsPanel()
+                                },
+                                InWindowMenuEntry.Action("Landscape Editor...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.LANDSCAPE) },
+                                InWindowMenuEntry.Action("Foliage Editor...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.FOLIAGE) },
+                                InWindowMenuEntry.Action("Water System...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.WATER) },
+                                InWindowMenuEntry.Action("Audio Mixer & Playback...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.AUDIO) },
+                                InWindowMenuEntry.Divider,
+                                InWindowMenuEntry.Action("Material Tools (New Material)") {
+                                    viewModel.setBottomDockTab(3)
+                                    viewModel.openDialog(EditorDialogType.CREATE_MATERIAL)
+                                },
+                                InWindowMenuEntry.Action("Animation Tools (Sequencer)") { viewModel.setBottomDockTab(1) },
+                                InWindowMenuEntry.Action("Compile Selected Blueprint") { viewModel.compileSelectedBlueprint() },
+                                InWindowMenuEntry.Action("Physics Tools (Toggle Debug)") {
+                                    viewModel.togglePhysicsDebug()
+                                    if (!uiState.showRightPanel) viewModel.toggleRightPanel()
+                                    viewModel.setDetailsTab(0)
+                                },
+                                InWindowMenuEntry.Action("Asset Tools (Content Browser)") {
+                                    viewModel.setBottomDockTab(0)
+                                    viewModel.refreshContentBrowserFull()
+                                },
+                                InWindowMenuEntry.Divider,
+                                InWindowMenuEntry.Action("New Blueprint (.abp)") {
+                                    viewModel.createNewBlueprint("BP_New_${uiState.blueprintAssets.size + 1}")
+                                    viewModel.setBottomDockTab(4)
+                                },
+                                InWindowMenuEntry.Action("Graphics Diagnostics...") { viewModel.openGraphicsDiagnostics() },
+                                InWindowMenuEntry.Action("GPU Stress Validation...") { viewModel.openDialog(EditorDialogType.STRESS_VALIDATION) },
+                            )
+                        }
+                        UeMenuButton("Window") {
+                            listOf(
+                                InWindowMenuEntry.Action("${if (!uiState.isViewportMaximized) "✓ " else "   "}Viewport") {
+                                    if (uiState.isViewportMaximized) viewModel.toggleMaximizeViewport()
+                                },
+                                InWindowMenuEntry.Action("${if (uiState.showRightPanel) "✓ " else "   "}World Outliner") { viewModel.toggleRightPanel() },
+                                InWindowMenuEntry.Action("${if (uiState.showRightPanel && uiState.detailsTab == 0) "✓ " else "   "}Details") {
+                                    if (!uiState.showRightPanel) viewModel.toggleRightPanel()
+                                    viewModel.setDetailsTab(0)
+                                },
+                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 0) "✓ " else "   "}Content Browser") { viewModel.setBottomDockTab(0) },
+                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 5) "✓ " else "   "}Output Log") { viewModel.setBottomDockTab(5) },
+                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 6) "✓ " else "   "}Console") { viewModel.setBottomDockTab(6) },
+                                InWindowMenuEntry.Action("${if (uiState.showRightPanel && uiState.detailsTab == 2) "✓ " else "   "}World Settings") {
+                                    if (!uiState.showRightPanel) viewModel.toggleRightPanel()
+                                    viewModel.setDetailsTab(2)
+                                },
+                                InWindowMenuEntry.Divider,
+                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 3) "✓ " else "   "}Material Editor") { viewModel.setBottomDockTab(3) },
+                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 1) "✓ " else "   "}Animation Editor") { viewModel.setBottomDockTab(1) },
+                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 2) "✓ " else "   "}Skeleton Viewer") { viewModel.setBottomDockTab(2) },
+                                InWindowMenuEntry.Action("${if (uiState.showBottomPanel && uiState.bottomDockTab == 4) "✓ " else "   "}Blueprint Editor") { viewModel.setBottomDockTab(4) },
+                                InWindowMenuEntry.Action("${if (uiState.showPlaceActorsPanel) "✓ " else "   "}Place Actors") { viewModel.togglePlaceActorsPanel() },
+                                InWindowMenuEntry.Divider,
+                                InWindowMenuEntry.Action("${if (uiState.showStatsOverlay) "✓ " else "   "}Show FPS / Stats") { viewModel.toggleStatsOverlay() },
+                                InWindowMenuEntry.Action("Performance Monitor...") { viewModel.openDialog(EditorDialogType.PERF_MONITOR) },
+                                InWindowMenuEntry.Action(if (uiState.isViewportMaximized) "Restore Layout" else "Maximize Viewport") { viewModel.toggleMaximizeViewport() },
+                                InWindowMenuEntry.Action("Reset Layout") { viewModel.resetWindowLayout() },
+                            )
+                        }
+                        UeMenuButton("Build") {
+                            buildList {
+                                add(InWindowMenuEntry.Action("Build & Export Center...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.BUILD_EXPORT) })
+                                add(InWindowMenuEntry.Action("Validate Project & Assets") { viewModel.runBuildProjectValidation() })
+                                add(InWindowMenuEntry.Action("Build All") { viewModel.buildAllSystems() })
+                                add(InWindowMenuEntry.Action("Build Lighting") { viewModel.buildLightingReport() })
+                                add(InWindowMenuEntry.Action("Build Geometry") { viewModel.buildGeometryReport() })
+                                add(InWindowMenuEntry.Action("Build Navigation") { viewModel.buildNavigationReport() })
+                                add(InWindowMenuEntry.Action("Build Project (Save & Validate)") { viewModel.buildProjectReport() })
+                                add(InWindowMenuEntry.Action("Standalone APK Export Info...") { viewModel.requestStandaloneGameExport() })
+                                add(InWindowMenuEntry.Divider)
+                                add(InWindowMenuEntry.Action("Recompile GLSL Shaders") { viewModel.recompileShadersAndBuild() })
+                                add(InWindowMenuEntry.Action("Load Graphics Test Scene") { viewModel.loadGraphicsValidationScene() })
+                                add(InWindowMenuEntry.Action("Load Physics Test Scene") { viewModel.loadPhysicsValidationScene() })
+                                add(InWindowMenuEntry.Action("Load Vehicle Driving Track") { viewModel.loadVehicleValidationScene() })
+                                add(InWindowMenuEntry.Action("Load Animation Showcase") { viewModel.loadAnimationValidationScene() })
+                                add(InWindowMenuEntry.Divider)
+                                add(InWindowMenuEntry.Action("Run C++ Physics Self-Tests") { viewModel.runPhysicsSelfTests() })
+                                add(InWindowMenuEntry.Action("Run C++ Vehicle Self-Tests") { viewModel.runVehicleSelfTests() })
+                                add(InWindowMenuEntry.Action("Run C++ Animation Self-Tests") { viewModel.runAnimationSelfTests() })
+                                add(InWindowMenuEntry.Action("Run Character Self-Tests") { viewModel.runCharacterSelfTests() })
+                                add(InWindowMenuEntry.Divider)
+                                ShadowQuality.entries.forEach { q ->
+                                    add(
+                                        InWindowMenuEntry.Action("${if (uiState.shadowQuality == q) "● " else "   "}Shadows: ${q.label} (${q.resolution}px)") {
+                                            viewModel.setShadowQuality(q)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        UeMenuButton("Settings") {
+                            listOf(
+                                InWindowMenuEntry.Action("Project Settings (v10)...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.PROJECT_SETTINGS) },
+                                InWindowMenuEntry.Action("Editor Preferences...") { viewModel.openDialog(EditorDialogType.EDITOR_PREFERENCES) },
+                                InWindowMenuEntry.Action("Environment & Time of Day...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.ENVIRONMENT) },
+                                InWindowMenuEntry.Action("Audio Master Settings...") { viewModel.openWorldStudio(com.example.engine.WorldStudioMode.AUDIO) },
+                            )
+                        }
                         UeMenuButton("Help") {
                             listOf(
                                 InWindowMenuEntry.Action("Documentation") { viewModel.openDialog(EditorDialogType.DOCUMENTATION) },
                                 InWindowMenuEntry.Action("Tutorials") { viewModel.openDialog(EditorDialogType.TUTORIALS) },
                                 InWindowMenuEntry.Action("Controls & Engine Guide") { viewModel.openDialog(EditorDialogType.HELP) },
                                 InWindowMenuEntry.Divider,
-                                InWindowMenuEntry.Action("About ASTA ENGINE") { viewModel.openDialog(EditorDialogType.ABOUT_ENGINE) },
+                                InWindowMenuEntry.Action("About ASTA ENGINE 1.0") { viewModel.openDialog(EditorDialogType.ABOUT_ENGINE) },
                             )
                         }
                     }

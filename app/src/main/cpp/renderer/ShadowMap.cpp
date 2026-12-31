@@ -1,5 +1,6 @@
 #include "renderer/ShadowMap.h"
 #include "core/Log.h"
+#include <EGL/egl.h>
 
 namespace asta {
 
@@ -12,6 +13,10 @@ bool ShadowMap::Initialize(i32 resolution) {
     if (resolution <= 0) {
         m_resolution = 0;
         return true; // Disabled cleanly
+    }
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT) {
+        ASTA_LOGE("ShadowMap::Initialize skipped: no current EGL context.");
+        return false;
     }
 
     glGenFramebuffers(1, &m_fbo);
@@ -84,12 +89,17 @@ void ShadowMap::Resize(i32 resolution) {
 }
 
 void ShadowMap::Destroy() {
+    const bool hasCtx = (eglGetCurrentContext() != EGL_NO_CONTEXT);
     if (m_fbo != 0) {
-        glDeleteFramebuffers(1, &m_fbo);
+        if (hasCtx) {
+            glDeleteFramebuffers(1, &m_fbo);
+        }
         m_fbo = 0;
     }
     if (m_depthTexture != 0) {
-        glDeleteTextures(1, &m_depthTexture);
+        if (hasCtx) {
+            glDeleteTextures(1, &m_depthTexture);
+        }
         m_depthTexture = 0;
     }
     m_resolution = 0;

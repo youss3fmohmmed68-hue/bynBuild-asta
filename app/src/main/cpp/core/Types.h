@@ -48,10 +48,12 @@ enum class TransformTool : i32 {
 };
 
 enum class RenderMode : i32 {
-    Lit       = 0,
-    Unlit     = 1,
-    Wireframe = 2,
-    LitWire   = 3
+    Lit             = 0,
+    Unlit           = 1,
+    Wireframe       = 2,
+    LitWire         = 3,
+    DetailLighting  = 4,
+    MaterialPreview = 5
 };
 
 enum class ShadowQuality : i32 {
@@ -117,6 +119,23 @@ struct HeightFogSettings {
     f32 density = 0.0022f;
     f32 startDistance = 16.0f;
     f32 horizonFalloff = 0.42f;
+};
+
+struct WaterSettings {
+    bool enabled = false;
+    f32 levelY = -0.35f;
+    f32 extent = 28.0f;
+    f32 shallowR = 0.14f;
+    f32 shallowG = 0.56f;
+    f32 shallowB = 0.68f;
+    f32 deepR = 0.04f;
+    f32 deepG = 0.18f;
+    f32 deepB = 0.34f;
+    f32 opacity = 0.78f;
+    f32 waveHeight = 0.08f;
+    f32 waveSpeed = 1.1f;
+    f32 reflectionStrength = 0.45f;
+    bool collisionEnabled = true;
 };
 
 enum class CollisionShape : i32 {
@@ -190,6 +209,11 @@ struct RenderStats {
     u32 audioComponentCount   = 0;
     bool activeCharCrouching  = false;
     i32 activeCharCameraMode  = 0;
+
+    // ASTA 1.0 World, Water, Foliage & Exposure metrics
+    u32 waterEnabled          = 0;
+    u32 foliageInstanceCount  = 0;
+    f32 exposureEV            = 0.0f;
 };
 
 struct EngineTelemetry {

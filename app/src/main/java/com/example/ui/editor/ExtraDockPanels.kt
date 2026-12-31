@@ -561,6 +561,26 @@ fun BlueprintEditorDock(
                     ) {
                         Text("+ Node", fontSize = 8.5.sp, color = CyanBright, fontWeight = FontWeight.SemiBold)
                     }
+                    // Compile Blueprint (real typed BlueprintCompiler)
+                    val compileRes = uiState.lastBlueprintCompileResult
+                    val compileColor = when {
+                        compileRes == null -> CyanBright
+                        compileRes.success -> StatusLive
+                        else -> StatusDanger
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(17.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(SurfaceChip)
+                            .border(1.dp, compileColor.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
+                            .clickable { viewModel.compileSelectedBlueprint() }
+                            .padding(horizontal = 6.dp)
+                            .testTag("bp_compile_button"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Compile", fontSize = 8.5.sp, color = compileColor, fontWeight = FontWeight.SemiBold)
+                    }
                     Spacer(Modifier.weight(1f))
                     Text(
                         if (activeBp.enabled) "Active" else "Muted",

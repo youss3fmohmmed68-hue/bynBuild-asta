@@ -1,5 +1,6 @@
 #include "renderer/Shader.h"
 #include "core/Log.h"
+#include <EGL/egl.h>
 #include <vector>
 
 namespace asta {
@@ -54,8 +55,12 @@ GLuint Shader::CompileStage(GLenum stageType, const char* source, const char* de
 }
 
 bool Shader::CompileFromSource(const char* vertexSrc, const char* fragmentSrc, const char* debugName) {
-    Destroy();
     m_debugName = debugName ? debugName : "UnnamedShader";
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT) {
+        ASTA_LOGE("Shader '%s' skipped compilation: no current EGL context.", m_debugName.c_str());
+        return false;
+    }
+    Destroy();
 
     if (!vertexSrc || !fragmentSrc) {
         ASTA_LOGE("Shader '%s' received null source.", m_debugName.c_str());
@@ -112,7 +117,9 @@ bool Shader::CompileFromSource(const char* vertexSrc, const char* fragmentSrc, c
 
 void Shader::Destroy() {
     if (m_programId != 0) {
-        glDeleteProgram(m_programId);
+        if (eglGetCurrentContext() != EGL_NO_CONTEXT) {
+            glDeleteProgram(m_programId);
+        }
         m_programId = 0;
     }
     m_uniformCache.clear();
@@ -125,7 +132,9 @@ void Shader::Bind() const {
 }
 
 void Shader::Unbind() {
-    glUseProgram(0);
+    if (eglGetCurrentContext() != EGL_NO_CONTEXT) {
+        glUseProgram(0);
+    }
 }
 
 GLint Shader::GetUniformLocation(const char* name) {

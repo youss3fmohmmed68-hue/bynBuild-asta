@@ -158,7 +158,16 @@ fun ViewportHeaderBar(
                                 add(InWindowMenuEntry.Action("${if (uiState.showStatsOverlay) "✓ " else "   "}Show FPS") { viewModel.toggleStatsOverlay() })
                                 add(InWindowMenuEntry.Divider)
                                 add(InWindowMenuEntry.Action("Focus Selected (F)") { viewModel.focusSelected() })
+                                add(InWindowMenuEntry.Action("Frame All Actors") { viewModel.frameAllEntities() })
                                 add(InWindowMenuEntry.Action("Reset Camera") { viewModel.resetCamera() })
+                                add(InWindowMenuEntry.Divider)
+                                listOf(0.5f, 1.0f, 2.0f, 4.0f).forEach { spd ->
+                                    add(
+                                        InWindowMenuEntry.Action("${if (kotlin.math.abs(uiState.cameraSpeedMultiplier - spd) < 0.05f) "● " else "   "}Camera Speed: ${spd}x") {
+                                            viewModel.setCameraSpeedMultiplier(spd)
+                                        }
+                                    )
+                                }
                                 add(InWindowMenuEntry.Divider)
                                 listOf("Default", "Wide Viewport", "Tall Inspector", "Animation Focus").forEach { preset ->
                                     add(

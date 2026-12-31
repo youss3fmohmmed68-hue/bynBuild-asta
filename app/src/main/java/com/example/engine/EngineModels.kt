@@ -31,6 +31,8 @@ enum class RenderMode(val nativeValue: Int, val label: String) {
     UNLIT(1, "Unlit"),
     WIREFRAME(2, "Wire"),
     LIT_WIRE(3, "Lit+Wire"),
+    DETAIL_LIGHTING(4, "Detail"),
+    MATERIAL_PREVIEW(5, "Mat Preview"),
 }
 
 enum class ShadowQuality(val resolution: Int, val label: String) {
@@ -497,6 +499,10 @@ data class EngineTelemetrySnapshot(
     val activeCharCameraMode: CharacterCameraModeUi = CharacterCameraModeUi.THIRD_PERSON,
     val cameraComponentCount: Int = 0,
     val audioComponentCount: Int = 0,
+    // ASTA 1.0 Telemetry
+    val waterEnabled: Boolean = false,
+    val foliageInstanceCount: Int = 0,
+    val exposureEV: Float = 0f,
 )
 
 data class PerformanceStatsUi(
@@ -653,7 +659,7 @@ data class EditorUiState(
     val floatingWindowId: EditorWindowId? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
-    val statusMessage: String = "ASTA ENGINE 0.7 Ready",
+    val statusMessage: String = "ASTA ENGINE 1.0 Ready",
     val activeDialog: EditorDialogType = EditorDialogType.NONE,
     val buildReportText: String = "",
     val diagnosticsText: String = "",
@@ -733,6 +739,19 @@ data class EditorUiState(
     val retargetConfigs: List<RetargetConfigDef> = emptyList(),
     val studioLoadingMessage: String = "",
     val studioLastError: String = "",
+    // ASTA 1.0 World, Landscape, Foliage, Water, Environment, Audio, Settings & Build
+    val worldStudioMode: WorldStudioMode = WorldStudioMode.NONE,
+    val landscapeState: LandscapeStateUi = LandscapeStateUi(),
+    val foliageState: FoliageStateUi = FoliageStateUi(),
+    val waterState: WaterStateUi = WaterStateUi(),
+    val envLighting: EnvironmentLightingUi = EnvironmentLightingUi(),
+    val worldPartition: WorldPartitionConfigUi = WorldPartitionConfigUi(),
+    val projectSettings: ProjectSettingsUi = ProjectSettingsUi(),
+    val lastBuildReport: BuildReport? = null,
+    val cameraSpeedMultiplier: Float = 1.0f,
+    val audioMasterVolume: Float = 1.0f,
+    val activeAudioSourceIds: Set<String> = emptySet(),
+    val lastBlueprintCompileResult: BlueprintCompileResult? = null,
 ) {
     val selectedEntity: SceneEntityUi?
         get() = entities.firstOrNull { it.id == selectedEntityId }

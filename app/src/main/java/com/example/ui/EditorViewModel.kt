@@ -97,6 +97,21 @@ import com.example.engine.SamplesRepository
 import com.example.engine.SettingsRepository
 import com.example.engine.SettingsSection
 import com.example.engine.formatNewsDate
+import com.example.engine.Asta10Serializers
+import com.example.engine.AudioEngine
+import com.example.engine.BlueprintCompiler
+import com.example.engine.BuildManager
+import com.example.engine.EnvironmentLightingUi
+import com.example.engine.EnvironmentPresetUi
+import com.example.engine.FoliageStateUi
+import com.example.engine.FoliageTypeUi
+import com.example.engine.LandscapePaintLayerUi
+import com.example.engine.LandscapeStateUi
+import com.example.engine.ProjectSettingsUi
+import com.example.engine.TerrainBrushModeUi
+import com.example.engine.WaterStateUi
+import com.example.engine.WorldPartitionConfigUi
+import com.example.engine.WorldStudioMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -109,6 +124,8 @@ class EditorViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
+
+    private val audioEngine: AudioEngine = AudioEngine()
 
     private var newsRepo: NewsRepository = NewsRepository()
     private var samplesRepo: SamplesRepository = SamplesRepository()
@@ -2182,14 +2199,25 @@ class EditorViewModel : ViewModel() {
     }
 
     fun recompileShadersAndBuild() {
-        glView?.runOnGlThread {
+        val view = glView
+        if (view == null || !view.hasActiveContext() || !AstaNativeBridge.isLoaded()) {
+            _uiState.update {
+                it.copy(
+                    activeDialog = EditorDialogType.BUILD_REPORT,
+                    buildReportText = "BUILD SKIPPED\n• GPU viewport EGL context is not active.\n• Open the 3D viewport to compile OpenGL ES 3.0 shaders.",
+                    statusMessage = "Shader build skipped (GPU viewport not active)",
+                )
+            }
+            return
+        }
+        view.runOnGlThread {
             val ok = AstaNativeBridge.nativeRecompileShaders()
             val stats = AstaNativeBridge.readTelemetrySnapshot()
             _uiState.update {
                 it.copy(
                     activeDialog = EditorDialogType.BUILD_REPORT,
                     buildReportText = if (ok) {
-                        "BUILD SUCCEEDED\n• PBR Shader (ASTA_PBRStandard): OK\n• Shadow Pass Shader (ASTA_ShadowDepth): OK\n• Gizmo/Line Shader (ASTA_DebugLine): OK\n• GPU: ${stats.gpuRenderer}\n• Shadow Map: ${stats.shadowMapSize}x${stats.shadowMapSize}\n• Draw Calls: ${stats.drawCalls} | Tris: ${stats.triangles}"
+                        "BUILD SUCCEEDED\n• PBR Shader (ASTA_PBRStandard): OK\n• Sky Shader (ASTA_SkyAtmosphere): OK\n• Shadow Pass Shader (ASTA_ShadowDepth): OK\n• Gizmo/Line Shader (ASTA_DebugLine): OK\n• Water Shader (ASTA_WaterPlane): OK\n• GPU: ${stats.gpuRenderer}\n• Shadow Map: ${stats.shadowMapSize}x${stats.shadowMapSize}\n• Draw Calls: ${stats.drawCalls} | Tris: ${stats.triangles}"
                     } else {
                         "BUILD FAILED\nShader compilation error. Check Logcat tag ASTA_ENGINE."
                     },
@@ -2205,22 +2233,33 @@ class EditorViewModel : ViewModel() {
         val meshes = s.entities.count { it.type.isMesh }
         val physics = s.entities.count { it.physicsEnabled }
         val staticActors = s.entities.count { it.effectiveMobility() == ActorMobility.STATIC }
-        val shadersMsg = if (glView != null && AstaNativeBridge.isLoaded()) {
-            val ok = runCatching { AstaNativeBridge.nativeRecompileShaders() }.getOrDefault(false)
-            if (ok) "OK (recompiled)" else "FAILED (check Logcat)"
+        val actorCount = s.entities.size
+        val shadowRes = s.shadowQuality.resolution
+        val ambientInt = s.ambientIntensity
+
+        fun publishReport(shadersMsg: String) {
+            val report = buildString {
+                appendLine("BUILD ALL — ASTA ENGINE")
+                appendLine("• Shaders: $shadersMsg")
+                appendLine("• Lighting Pass: $lights active light(s) · Shadow Map ${shadowRes}px · Ambient ${"%.2f".format(ambientInt)}")
+                appendLine("• Geometry Audit: $meshes mesh actor(s) · $staticActors static")
+                appendLine("• Physics Audit: $physics body/bodies enabled")
+                appendLine("• Navigation: Bounds checked ($actorCount actors). Full NavMesh baking is not yet implemented in native C++.")
+            }
+            appendLog("INFO", "Build", "Build All finished ($meshes meshes, $lights lights)")
+            _uiState.update { it.copy(activeDialog = EditorDialogType.BUILD_REPORT, buildReportText = report, statusMessage = "Build All completed") }
+        }
+
+        val view = glView
+        if (view != null && view.hasActiveContext() && AstaNativeBridge.isLoaded()) {
+            view.runOnGlThread {
+                val ok = runCatching { AstaNativeBridge.nativeRecompileShaders() }.getOrDefault(false)
+                val shadersMsg = if (ok) "OK (recompiled on GL thread)" else "FAILED (check Logcat)"
+                publishReport(shadersMsg)
+            }
         } else {
-            "SKIPPED (GPU viewport not initialized)"
+            publishReport("SKIPPED (GPU viewport not initialized)")
         }
-        val report = buildString {
-            appendLine("BUILD ALL — ASTA ENGINE")
-            appendLine("• Shaders: $shadersMsg")
-            appendLine("• Lighting Pass: $lights active light(s) · Shadow Map ${s.shadowQuality.resolution}px · Ambient ${"%.2f".format(s.ambientIntensity)}")
-            appendLine("• Geometry Audit: $meshes mesh actor(s) · $staticActors static")
-            appendLine("• Physics Audit: $physics body/bodies enabled")
-            appendLine("• Navigation: Bounds checked (${s.entities.size} actors). Full NavMesh baking is not yet implemented in native C++.")
-        }
-        appendLog("INFO", "Build", "Build All finished ($meshes meshes, $lights lights)")
-        _uiState.update { it.copy(activeDialog = EditorDialogType.BUILD_REPORT, buildReportText = report, statusMessage = "Build All completed") }
     }
 
     fun buildLightingReport() {
@@ -3498,6 +3537,14 @@ class EditorViewModel : ViewModel() {
         val s = _uiState.value
         val clean = sceneName.trim().ifEmpty { s.currentSceneName }
         val (clips, clipNames) = captureCustomClipState(s.entities)
+        var landscapeCsv = ""
+        var foliageCsv = ""
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread(syncAfter = true) {
+                landscapeCsv = AstaNativeBridge.nativeExportTerrainCsv()
+                foliageCsv = AstaNativeBridge.nativeExportFoliageCsv()
+            }
+        }
         val json = SceneSerializer.toJson(
             sceneName = clean,
             entities = s.entities,
@@ -3508,6 +3555,12 @@ class EditorViewModel : ViewModel() {
             customClips = clips,
             entityCustomClipNames = clipNames,
             environment = s.environment,
+            waterState = s.waterState,
+            envLighting = s.envLighting,
+            worldPartition = s.worldPartition,
+            landscapeEnabled = s.terrainEnabled || s.landscapeState.enabled,
+            landscapeCsv = landscapeCsv,
+            foliageCsv = foliageCsv,
         )
         val ok = repo?.saveSceneJson(clean, json) == true
         if (ok) {
@@ -3522,8 +3575,8 @@ class EditorViewModel : ViewModel() {
                 )
             }
             refreshAssets()
-            appendLog("INFO", "Scene", "Saved scene $clean.asta (v7)")
-            setStatus("Saved scene: $clean.asta (v7)")
+            appendLog("INFO", "Scene", "Saved scene $clean.asta (v10)")
+            setStatus("Saved scene: $clean.asta (v10)")
         } else {
             setStatus("Failed to save scene")
         }
@@ -3533,6 +3586,14 @@ class EditorViewModel : ViewModel() {
         val s = _uiState.value
         val clean = s.currentSceneName.trim().ifEmpty { "Untitled" }
         val (clips, clipNames) = captureCustomClipState(s.entities)
+        var landscapeCsv = ""
+        var foliageCsv = ""
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread(syncAfter = true) {
+                landscapeCsv = AstaNativeBridge.nativeExportTerrainCsv()
+                foliageCsv = AstaNativeBridge.nativeExportFoliageCsv()
+            }
+        }
         val json = SceneSerializer.toJson(
             sceneName = clean,
             entities = s.entities,
@@ -3543,19 +3604,28 @@ class EditorViewModel : ViewModel() {
             customClips = clips,
             entityCustomClipNames = clipNames,
             environment = s.environment,
+            waterState = s.waterState,
+            envLighting = s.envLighting,
+            worldPartition = s.worldPartition,
+            landscapeEnabled = s.terrainEnabled || s.landscapeState.enabled,
+            landscapeCsv = landscapeCsv,
+            foliageCsv = foliageCsv,
         )
         val r = repo
         val sceneOk = r?.saveSceneJson(clean, json) == true
         s.blueprintAssets.forEach { bp -> r?.saveBlueprint(bp) }
         s.materials.forEach { mat -> r?.writeMaterialDescriptor(mat.name, mat) }
+        r?.saveProjectSettingsJson(Asta10Serializers.projectSettingsToJson(s.projectSettings))
+        if (landscapeCsv.isNotBlank()) r?.saveWorldAssetCsv("Landscape", "${clean}_heightmap", landscapeCsv)
+        if (foliageCsv.isNotBlank()) r?.saveWorldAssetCsv("Foliage", "${clean}_foliage", foliageCsv)
         r?.saveEditorLayout(s.windowConfigs, s.floatingWindowId)
         val nextRecent = (listOf(clean) + s.recentSceneFiles).distinct().take(12)
         r?.saveRecentScenes(nextRecent)
         if (sceneOk) {
             _uiState.update { it.copy(isDirty = false, recentSceneFiles = nextRecent) }
             refreshAssets()
-            appendLog("INFO", "SaveAll", "Saved scene, ${s.blueprintAssets.size} blueprints, ${s.materials.size} materials & layout")
-            setStatus("All Saved ($clean)")
+            appendLog("INFO", "SaveAll", "Saved v10 scene, ${s.blueprintAssets.size} blueprints, ${s.materials.size} materials, settings & layout")
+            setStatus("All Saved ($clean · v10)")
         } else {
             setStatus("Save All failed — storage unavailable")
         }
@@ -3699,6 +3769,12 @@ class EditorViewModel : ViewModel() {
             _uiState.update { it.copy(statusMessage = msg, activeDialog = EditorDialogType.NONE) }
             return
         }
+        if (loaded.schemaVersion < 10) {
+            val bak = repo?.backupLegacySceneBeforeUpgrade(loaded.sceneName, loaded.schemaVersion, raw)
+            if (bak != null) {
+                appendLog("INFO", "Migration", "Backed up v${loaded.schemaVersion} scene to Saved/Backups/${bak.name} before v10 upgrade")
+            }
+        }
         pushUndoSnapshot()
         customClipsCache.clear()
         loaded.customClips.forEach { customClipsCache[it.name] = it }
@@ -3716,6 +3792,11 @@ class EditorViewModel : ViewModel() {
                 ambientIntensity = loaded.ambientIntensity,
                 shadowQuality = loaded.shadowQuality,
                 environment = loaded.environment,
+                waterState = loaded.waterState,
+                envLighting = loaded.envLighting,
+                worldPartition = loaded.worldPartition,
+                terrainEnabled = loaded.landscapeEnabled || it.terrainEnabled,
+                landscapeState = it.landscapeState.copy(enabled = loaded.landscapeEnabled),
                 entityKeyframes = firstKeys,
                 activeDialog = EditorDialogType.NONE,
                 isPlaying = false,
@@ -3726,6 +3807,21 @@ class EditorViewModel : ViewModel() {
             AstaNativeBridge.nativeSetAmbientLighting(
                 loaded.ambientColor.x, loaded.ambientColor.y, loaded.ambientColor.z, loaded.ambientIntensity
             )
+            AstaNativeBridge.nativeSetTerrainEnabled(loaded.landscapeEnabled)
+            if (loaded.landscapeCsv.isNotBlank()) {
+                AstaNativeBridge.nativeImportTerrainCsv(loaded.landscapeCsv)
+            }
+            if (loaded.foliageCsv.isNotBlank()) {
+                AstaNativeBridge.nativeImportFoliageCsv(loaded.foliageCsv)
+            }
+            val w = loaded.waterState
+            AstaNativeBridge.nativeSetWaterSettings(
+                w.enabled, w.levelY, w.extent,
+                w.shallowColor.x, w.shallowColor.y, w.shallowColor.z,
+                w.deepColor.x, w.deepColor.y, w.deepColor.z,
+                w.opacity, w.waveHeight, w.waveSpeed, w.reflectionStrength, w.collisionEnabled,
+            )
+            AstaNativeBridge.nativeSetExposureEV(loaded.envLighting.exposureEV)
         }
         applySnapshotToNative(
             SceneUndoSnapshot(
@@ -3740,7 +3836,8 @@ class EditorViewModel : ViewModel() {
         val nextRecent = (listOf(loaded.sceneName) + _uiState.value.recentSceneFiles).distinct().take(12)
         repo?.saveRecentScenes(nextRecent)
         _uiState.update { it.copy(recentSceneFiles = nextRecent, isDirty = false) }
-        setStatus("Opened scene: ${loaded.sceneName}")
+        val verNote = if (loaded.schemaVersion < 10) " (migrated v${loaded.schemaVersion}->v10)" else " (v10)"
+        setStatus("Opened scene: ${loaded.sceneName}$verNote")
     }
 
     fun reloadScene() {
@@ -4119,7 +4216,18 @@ class EditorViewModel : ViewModel() {
                 else -> Vec3Data()
             }
             val defaultStr = if (nodeType == BlueprintNodeType.ACTION_LOG_MESSAGE) "${bp.name} node #$nextId" else ""
-            bp.copy(nodes = bp.nodes + BlueprintNodeUi(nextId, nodeType, true, defaultVec, 1f, true, defaultStr))
+            bp.copy(
+                nodes = bp.nodes + BlueprintNodeUi(
+                    id = nextId,
+                    type = nodeType,
+                    enabled = true,
+                    vecParam = defaultVec,
+                    floatParam = 1f,
+                    floatParamB = 0f,
+                    boolParam = true,
+                    stringParam = defaultStr,
+                )
+            )
         }
         appendLog("INFO", "Blueprint", "Added node ${nodeType.label} to $bpId")
     }
@@ -4196,6 +4304,49 @@ class EditorViewModel : ViewModel() {
                 }
                 is BlueprintActionCommand.LogMessage -> {
                     appendLog("INFO", cmd.source, cmd.message)
+                }
+                is BlueprintActionCommand.SpawnActor -> {
+                    val t = EntityType.entries.firstOrNull { it.name.equals(cmd.typeName, ignoreCase = true) } ?: EntityType.CUBE
+                    createEntity(t)
+                }
+                is BlueprintActionCommand.DestroyActor -> {
+                    deleteEntity(cmd.entityId)
+                }
+                is BlueprintActionCommand.SetLocation -> {
+                    val ent = _uiState.value.entities.firstOrNull { it.id == cmd.entityId } ?: return@forEach
+                    updateEntityTransform(ent, cmd.location, ent.rotation, ent.scale, recordUndo = false)
+                }
+                is BlueprintActionCommand.SetRotation -> {
+                    val ent = _uiState.value.entities.firstOrNull { it.id == cmd.entityId } ?: return@forEach
+                    updateEntityTransform(ent, ent.position, cmd.rotationDeg, ent.scale, recordUndo = false)
+                }
+                is BlueprintActionCommand.SetScale -> {
+                    val ent = _uiState.value.entities.firstOrNull { it.id == cmd.entityId } ?: return@forEach
+                    updateEntityTransform(ent, ent.position, ent.rotation, cmd.scale, recordUndo = false)
+                }
+                is BlueprintActionCommand.CharacterMove -> {
+                    val ent = _uiState.value.entities.firstOrNull { it.id == cmd.entityId } ?: return@forEach
+                    val nextPos = Vec3Data(
+                        ent.position.x + cmd.direction.x * cmd.speed * 0.1f,
+                        ent.position.y + cmd.direction.y * cmd.speed * 0.1f,
+                        ent.position.z + cmd.direction.z * cmd.speed * 0.1f,
+                    )
+                    updateEntityTransform(ent, nextPos, ent.rotation, ent.scale, recordUndo = false)
+                }
+                is BlueprintActionCommand.CharacterJump -> {
+                    applyPhysicsImpulse(cmd.entityId, Vec3Data(0f, 5.8f, 0f))
+                }
+                is BlueprintActionCommand.CharacterSetSpeed -> {
+                    _uiState.update { st ->
+                        st.copy(
+                            entities = st.entities.map {
+                                if (it.id == cmd.entityId) it.copy(characterMoveSpeed = cmd.speed.coerceAtLeast(0f)) else it
+                            }
+                        )
+                    }
+                }
+                is BlueprintActionCommand.DelayMarker -> {
+                    appendLog("INFO", cmd.source, "Delay marker: %.2fs".format(cmd.seconds))
                 }
             }
         }
@@ -5642,8 +5793,405 @@ class EditorViewModel : ViewModel() {
     fun openDialog(type: EditorDialogType) = _uiState.update { it.copy(activeDialog = type) }
     fun closeDialog() = _uiState.update { it.copy(activeDialog = EditorDialogType.NONE) }
 
+    // ======================== ASTA ENGINE 1.0 World, Tools, Audio, Settings & Build ========================
+
+    fun openWorldStudio(mode: WorldStudioMode) {
+        _uiState.update { it.copy(worldStudioMode = mode, characterStudioMode = CharacterStudioMode.NONE) }
+        if (mode == WorldStudioMode.PROJECT_SETTINGS) {
+            repo?.loadProjectSettingsJson()?.let { raw ->
+                val loaded = Asta10Serializers.projectSettingsFromJson(raw)
+                _uiState.update { it.copy(projectSettings = loaded, audioMasterVolume = loaded.masterVolume) }
+            }
+        }
+    }
+
+    fun closeWorldStudio() {
+        _uiState.update { it.copy(worldStudioMode = WorldStudioMode.NONE) }
+    }
+
+    fun frameAllEntities() {
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread { AstaNativeBridge.nativeFrameAllEntities() }
+        }
+        setStatus("Framed all actors in viewport")
+    }
+
+    fun setCameraSpeedMultiplier(speed: Float) {
+        val clamped = speed.coerceIn(0.25f, 4.0f)
+        _uiState.update { it.copy(cameraSpeedMultiplier = clamped) }
+        setStatus("Camera speed: %.2fx".format(clamped))
+    }
+
+    // ---------- Landscape Editor ----------
+    fun setLandscapeEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                terrainEnabled = enabled,
+                landscapeState = it.landscapeState.copy(enabled = enabled),
+                isDirty = true,
+            )
+        }
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread { AstaNativeBridge.nativeSetTerrainEnabled(enabled) }
+        }
+        setStatus("Landscape ${if (enabled) "enabled" else "disabled"}")
+    }
+
+    fun updateLandscapeState(transform: (LandscapeStateUi) -> LandscapeStateUi) {
+        _uiState.update { it.copy(landscapeState = transform(it.landscapeState)) }
+    }
+
+    fun applyTerrainBrush(worldX: Float? = null, worldZ: Float? = null, pushUndo: Boolean = true) {
+        val ls = _uiState.value.landscapeState
+        val tx = worldX ?: ls.lastCursorX
+        val tz = worldZ ?: ls.lastCursorZ
+        if (!ls.enabled) setLandscapeEnabled(true)
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread {
+                AstaNativeBridge.nativeApplyTerrainBrush(
+                    ls.brushMode.nativeValue, tx, tz,
+                    ls.brushRadius, ls.brushStrength, ls.targetFlattenHeight,
+                    ls.paintLayer.nativeValue, pushUndo,
+                )
+            }
+        }
+        _uiState.update {
+            it.copy(
+                landscapeState = it.landscapeState.copy(
+                    enabled = true,
+                    lastCursorX = tx,
+                    lastCursorZ = tz,
+                    canUndo = true,
+                ),
+                isDirty = true,
+            )
+        }
+        setStatus("Landscape ${ls.brushMode.label} @ (%.1f, %.1f)".format(tx, tz))
+    }
+
+    fun terrainUndo() {
+        var ok = false
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread(syncAfter = true) { ok = AstaNativeBridge.nativeTerrainUndo() }
+        }
+        _uiState.update {
+            it.copy(landscapeState = it.landscapeState.copy(canUndo = ok, canRedo = it.landscapeState.canRedo || ok))
+        }
+        setStatus(if (ok) "Landscape Undo" else "Nothing to undo on Landscape")
+    }
+
+    fun terrainRedo() {
+        var ok = false
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread(syncAfter = true) { ok = AstaNativeBridge.nativeTerrainRedo() }
+        }
+        _uiState.update {
+            it.copy(landscapeState = it.landscapeState.copy(canRedo = ok, canUndo = it.landscapeState.canUndo || ok))
+        }
+        setStatus(if (ok) "Landscape Redo" else "Nothing to redo on Landscape")
+    }
+
+    fun flattenTerrain(height: Float = 0f) {
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread { AstaNativeBridge.nativeFlattenTerrain(height) }
+        }
+        _uiState.update { it.copy(landscapeState = it.landscapeState.copy(canUndo = true), isDirty = true) }
+        setStatus("Landscape flattened to y=%.2f".format(height))
+    }
+
+    fun resetTerrainProcedural() {
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread { AstaNativeBridge.nativeResetTerrainProcedural() }
+        }
+        _uiState.update { it.copy(landscapeState = it.landscapeState.copy(canUndo = true), isDirty = true) }
+        setStatus("Landscape reset to procedural terrain")
+    }
+
+    fun saveLandscapeAsset(name: String = _uiState.value.currentSceneName) {
+        var csv = ""
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread(syncAfter = true) { csv = AstaNativeBridge.nativeExportTerrainCsv() }
+        }
+        if (csv.isBlank()) {
+            setStatus("Landscape CSV export empty")
+            return
+        }
+        val ok = repo?.saveWorldAssetCsv("Landscape", "${name}_heightmap", csv) == true
+        setStatus(if (ok) "Saved Landscape heightmap CSV" else "Failed to save Landscape CSV")
+    }
+
+    // ---------- Foliage Editor ----------
+    fun updateFoliageState(transform: (FoliageStateUi) -> FoliageStateUi) {
+        _uiState.update { it.copy(foliageState = transform(it.foliageState)) }
+    }
+
+    fun paintFoliageBrush(worldX: Float? = null, worldZ: Float? = null) {
+        val fs = _uiState.value.foliageState
+        val tx = worldX ?: fs.lastCursorX
+        val tz = worldZ ?: fs.lastCursorZ
+        var count = fs.instanceCount
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread(syncAfter = true) {
+                count = if (fs.eraseMode) {
+                    AstaNativeBridge.nativeEraseFoliageBrush(tx, tz, fs.brushRadius)
+                } else {
+                    AstaNativeBridge.nativePaintFoliageBrush(
+                        fs.selectedType.nativeValue, tx, tz, fs.brushRadius,
+                        fs.density, fs.minScale, fs.maxScale, fs.randomRotation,
+                    )
+                }
+            }
+        }
+        _uiState.update {
+            it.copy(
+                foliageState = it.foliageState.copy(lastCursorX = tx, lastCursorZ = tz, instanceCount = count),
+                isDirty = true,
+            )
+        }
+        setStatus(if (fs.eraseMode) "Erased foliage ($count total)" else "Painted ${fs.selectedType.label} ($count total)")
+    }
+
+    fun clearAllFoliage() {
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread { AstaNativeBridge.nativeClearFoliage() }
+        }
+        _uiState.update { it.copy(foliageState = it.foliageState.copy(instanceCount = 0), isDirty = true) }
+        setStatus("Cleared all foliage instances")
+    }
+
+    fun saveFoliageAsset(name: String = _uiState.value.currentSceneName) {
+        var csv = ""
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread(syncAfter = true) { csv = AstaNativeBridge.nativeExportFoliageCsv() }
+        }
+        val ok = repo?.saveWorldAssetCsv("Foliage", "${name}_foliage", csv) == true
+        setStatus(if (ok) "Saved Foliage CSV" else "Failed to save Foliage CSV")
+    }
+
+    // ---------- Water System ----------
+    fun updateWaterSettings(transform: (WaterStateUi) -> WaterStateUi) {
+        val next = transform(_uiState.value.waterState).clamped()
+        _uiState.update { it.copy(waterState = next, isDirty = true) }
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread {
+                AstaNativeBridge.nativeSetWaterSettings(
+                    next.enabled, next.levelY, next.extent,
+                    next.shallowColor.x, next.shallowColor.y, next.shallowColor.z,
+                    next.deepColor.x, next.deepColor.y, next.deepColor.z,
+                    next.opacity, next.waveHeight, next.waveSpeed, next.reflectionStrength, next.collisionEnabled,
+                )
+            }
+        }
+    }
+
+    // ---------- Advanced Lighting & Environment (Time of Day + Exposure EV) ----------
+    fun setTimeOfDay(hours: Float, preset: EnvironmentPresetUi = _uiState.value.envLighting.preset) {
+        val h = ((hours % 24f) + 24f) % 24f
+        val solar = EnvironmentLightingUi.computeSolarState(h, overcast = preset == EnvironmentPresetUi.OVERCAST)
+        val env = _uiState.value.environment
+        val updatedEnv = env.copy(
+            sky = env.sky.copy(zenithColor = solar.zenithColor, horizonColor = solar.horizonColor),
+            fog = env.fog.copy(fogColor = solar.fogColor),
+        )
+        _uiState.update {
+            it.copy(
+                environment = updatedEnv,
+                envLighting = it.envLighting.copy(
+                    timeOfDayHours = h,
+                    preset = preset,
+                    moonVisible = solar.isMoonLit,
+                ),
+                isDirty = true,
+            )
+        }
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread {
+                AstaNativeBridge.nativeSetAtmosphereSettings(
+                    updatedEnv.sky.zenithColor.x, updatedEnv.sky.zenithColor.y, updatedEnv.sky.zenithColor.z,
+                    updatedEnv.sky.horizonColor.x, updatedEnv.sky.horizonColor.y, updatedEnv.sky.horizonColor.z,
+                    updatedEnv.sky.rayleighScatter, updatedEnv.sky.mieScatter,
+                    updatedEnv.sky.sunDiscSize, updatedEnv.sky.sunGlowIntensity,
+                )
+                AstaNativeBridge.nativeSetFogSettings(
+                    updatedEnv.fog.fogColor.x, updatedEnv.fog.fogColor.y, updatedEnv.fog.fogColor.z,
+                    updatedEnv.fog.density, updatedEnv.fog.startDistance, updatedEnv.fog.horizonFalloff,
+                )
+                _uiState.value.entities.firstOrNull { it.type == EntityType.DIRECTIONAL_LIGHT }?.let { sun ->
+                    AstaNativeBridge.nativeSetEntityTransform(
+                        sun.id,
+                        sun.position.x, sun.position.y, sun.position.z,
+                        solar.sunElevationDeg, solar.sunAzimuthDeg, 0f,
+                        sun.scale.x, sun.scale.y, sun.scale.z,
+                    )
+                    AstaNativeBridge.nativeSetEntityLight(
+                        sun.id,
+                        solar.sunColor.x, solar.sunColor.y, solar.sunColor.z,
+                        solar.sunIntensity, sun.lightRange, sun.lightInnerCone, sun.lightOuterCone, sun.lightCastShadows,
+                    )
+                }
+            }
+        }
+        setStatus("Time of Day: ${EnvironmentLightingUi.formatTimeOfDay(h)} (${preset.label})")
+    }
+
+    fun applyEnvironmentPreset(preset: EnvironmentPresetUi) {
+        setTimeOfDay(preset.timeOfDayHours, preset)
+    }
+
+    fun setExposureEV(ev: Float) {
+        val clamped = ev.coerceIn(-3f, 3f)
+        _uiState.update { it.copy(envLighting = it.envLighting.copy(exposureEV = clamped), isDirty = true) }
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread { AstaNativeBridge.nativeSetExposureEV(clamped) }
+        }
+    }
+
+    // ---------- World Editor & World Partition ----------
+    fun updateWorldPartition(transform: (WorldPartitionConfigUi) -> WorldPartitionConfigUi) {
+        _uiState.update { it.copy(worldPartition = transform(it.worldPartition), isDirty = true) }
+    }
+
+    fun createNewWorld(worldName: String) {
+        val clean = worldName.trim().replace(Regex("[^A-Za-z0-9_\\-]"), "_").ifBlank { "World_${_uiState.value.worldPartition.availableWorlds.size + 1}" }
+        _uiState.update { st ->
+            st.copy(
+                worldPartition = st.worldPartition.copy(
+                    activeWorldName = clean,
+                    availableWorlds = (st.worldPartition.availableWorlds + clean).distinct(),
+                ),
+                currentSceneName = clean,
+                isDirty = true,
+            )
+        }
+        saveScene(clean)
+    }
+
+    fun switchWorld(worldName: String) {
+        _uiState.update { it.copy(worldPartition = it.worldPartition.copy(activeWorldName = worldName)) }
+        openScene(worldName)
+    }
+
+    // ---------- Project Settings ----------
+    fun updateProjectSettings(transform: (ProjectSettingsUi) -> ProjectSettingsUi) {
+        val next = transform(_uiState.value.projectSettings)
+        _uiState.update {
+            it.copy(
+                projectSettings = next,
+                audioMasterVolume = next.masterVolume,
+                shadowQuality = next.shadowQuality,
+                frustumCullingEnabled = next.frustumCulling,
+                batchingEnabled = next.instancedBatching,
+            )
+        }
+        audioEngine.setMasterVolume(next.masterVolume)
+        if (AstaNativeBridge.isLoaded()) {
+            glView?.runOnGlThread {
+                AstaNativeBridge.nativeSetShadowQuality(next.shadowQuality.resolution)
+                AstaNativeBridge.nativeSetFrustumCullingEnabled(next.frustumCulling)
+                AstaNativeBridge.nativeSetBatchingEnabled(next.instancedBatching)
+                AstaNativeBridge.nativeSetExposureEV(next.defaultExposureEV)
+            }
+        }
+        repo?.saveProjectSettingsJson(Asta10Serializers.projectSettingsToJson(next))
+    }
+
+    // ---------- Build & Export System (honest validation vs standalone APK) ----------
+    fun runBuildProjectValidation() {
+        val s = _uiState.value
+        val report = BuildManager.validateProject(
+            sceneName = s.currentSceneName,
+            entities = s.entities,
+            materials = s.materials,
+            skeletons = s.skeletonAssets,
+            animBlueprints = s.animBlueprints,
+            blueprints = s.blueprintAssets,
+            gles3Supported = s.gles3Supported,
+            waterEnabled = s.waterState.enabled,
+            foliageCount = s.foliageState.instanceCount,
+        )
+        _uiState.update { it.copy(lastBuildReport = report, statusMessage = report.summary) }
+        report.logs.forEach { entry ->
+            val lvl = when (entry.severity) {
+                com.example.engine.BuildLogSeverity.ERROR -> "ERR"
+                com.example.engine.BuildLogSeverity.WARNING -> "WARN"
+                com.example.engine.BuildLogSeverity.INFO -> "INFO"
+            }
+            appendLog(lvl, "Build:${entry.stage}", entry.message)
+        }
+    }
+
+    fun requestStandaloneGameExport() {
+        val report = BuildManager.buildStandaloneApkStatusReport()
+        _uiState.update { it.copy(lastBuildReport = report, statusMessage = report.summary) }
+        appendLog("WARN", "Export", report.summary)
+    }
+
+    // ---------- Audio Engine ----------
+    fun setAudioMasterVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1.5f)
+        audioEngine.setMasterVolume(clamped)
+        _uiState.update {
+            it.copy(
+                audioMasterVolume = clamped,
+                projectSettings = it.projectSettings.copy(masterVolume = clamped),
+            )
+        }
+    }
+
+    fun playAudioClip(sourceId: String, clipPath: String, volume: Float = 1f, pitch: Float = 1f, loop: Boolean = false, spatial3D: Boolean = false) {
+        val res = audioEngine.play(
+            sourceId = sourceId,
+            clipPath = clipPath,
+            volume = volume,
+            pitch = pitch,
+            loop = loop,
+            spatial3D = spatial3D,
+        )
+        _uiState.update { it.copy(activeAudioSourceIds = audioEngine.activeSourceIds()) }
+        res.onSuccess {
+            appendLog("INFO", "Audio", "Playing '$clipPath' (vol=%.2f, pitch=%.2f)".format(volume, pitch))
+            setStatus("Playing audio: ${clipPath.substringAfterLast('/')}")
+        }.onFailure { err ->
+            appendLog("WARN", "Audio", err.message ?: "Playback unavailable")
+            setStatus("Audio: ${err.message ?: "File unavailable"}")
+        }
+    }
+
+    fun stopAudioClip(sourceId: String) {
+        audioEngine.stop(sourceId)
+        _uiState.update { it.copy(activeAudioSourceIds = audioEngine.activeSourceIds()) }
+    }
+
+    fun stopAllAudio() {
+        audioEngine.stopAll()
+        _uiState.update { it.copy(activeAudioSourceIds = emptySet()) }
+        setStatus("Stopped all audio sources")
+    }
+
+    // ---------- Gameplay Blueprint Compiler ----------
+    fun compileSelectedBlueprint(): com.example.engine.BlueprintCompileResult {
+        val s = _uiState.value
+        val bp = s.blueprintAssets.firstOrNull { it.id == s.selectedBlueprintId } ?: s.blueprintAssets.firstOrNull()
+        if (bp == null) {
+            val empty = com.example.engine.BlueprintCompileResult(false, listOf("No blueprint selected."), emptyList())
+            _uiState.update { it.copy(lastBlueprintCompileResult = empty) }
+            return empty
+        }
+        val res = BlueprintCompiler.compile(bp)
+        _uiState.update { it.copy(lastBlueprintCompileResult = res) }
+        val status = if (res.success) {
+            "Blueprint '${bp.name}' compiled OK (${res.warnings.size} warning(s))"
+        } else {
+            "Blueprint '${bp.name}' failed: ${res.errors.first()}"
+        }
+        appendLog(if (res.success) "INFO" else "ERR", "BlueprintCompiler", status)
+        setStatus(status)
+        return res
+    }
+
     override fun onCleared() {
         super.onCleared()
         stressJob?.cancel()
+        audioEngine.stopAll()
     }
 }

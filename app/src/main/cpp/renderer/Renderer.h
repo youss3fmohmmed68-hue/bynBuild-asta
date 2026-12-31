@@ -15,6 +15,7 @@
 #include "renderer/Texture.h"
 #include "scene/Scene.h"
 #include "vehicle/VehiclePhysics.h"
+#include "world/FoliageSystem.h"
 #include "world/TerrainSystem.h"
 #include <string>
 #include <unordered_map>
@@ -48,7 +49,10 @@ public:
         const VehiclePhysicsSystem* vehicleSystem = nullptr,
         const AnimationSystem* animationSystem = nullptr,
         f32 deltaTimeSec = 0.016f,
-        GizmoAxisLock axisLock = GizmoAxisLock::Free
+        GizmoAxisLock axisLock = GizmoAxisLock::Free,
+        const FoliageSystem* foliage = nullptr,
+        const WaterSettings* water = nullptr,
+        f32 exposureEV = 0.0f
     );
 
     bool RecompileShaders();
@@ -130,6 +134,7 @@ private:
     Shader m_skyShader;
     Shader m_shadowShader;
     Shader m_lineShader;
+    Shader m_waterShader;
 
     GLuint m_skyQuadVao = 0;
     GLuint m_skyQuadVbo = 0;
@@ -148,6 +153,7 @@ private:
     Mesh m_cubeMesh;
     Mesh m_sphereMesh;
     Mesh m_planeMesh;
+    Mesh m_waterMesh;
     Mesh m_cylinderMesh;
     Mesh m_coneMesh;
     Mesh m_capsuleMesh;

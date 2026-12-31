@@ -24,6 +24,7 @@ object AstaNativeBridge {
     external fun nativeInit(): Boolean
     external fun nativeOnSurfaceCreated()
     external fun nativeOnSurfaceChanged(width: Int, height: Int)
+    external fun nativeOnSurfaceDestroyed()
     external fun nativeOnDrawFrame()
     external fun nativeOnPause()
     external fun nativeOnResume()
@@ -238,6 +239,37 @@ object AstaNativeBridge {
     ): String
     external fun nativeGetSkeletonsList(): String
 
+    // ASTA 1.0 Landscape Sculpting/Painting, Foliage, Water, Exposure & Frame All
+    external fun nativeApplyTerrainBrush(
+        mode: Int, worldX: Float, worldZ: Float, radius: Float,
+        strength: Float, targetHeight: Float, paintLayer: Int, pushUndo: Boolean,
+    ): Boolean
+    external fun nativeTerrainUndo(): Boolean
+    external fun nativeTerrainRedo(): Boolean
+    external fun nativeFlattenTerrain(height: Float)
+    external fun nativeResetTerrainProcedural()
+    external fun nativeExportTerrainCsv(): String
+    external fun nativeImportTerrainCsv(csv: String): Boolean
+
+    external fun nativePaintFoliageBrush(
+        type: Int, worldX: Float, worldZ: Float, radius: Float,
+        count: Int, minScale: Float, maxScale: Float, randomRot: Boolean,
+    ): Int
+    external fun nativeEraseFoliageBrush(worldX: Float, worldZ: Float, radius: Float): Int
+    external fun nativeClearFoliage()
+    external fun nativeExportFoliageCsv(): String
+    external fun nativeImportFoliageCsv(csv: String): Boolean
+
+    external fun nativeSetWaterSettings(
+        enabled: Boolean, levelY: Float, extent: Float,
+        shallowR: Float, shallowG: Float, shallowB: Float,
+        deepR: Float, deepG: Float, deepB: Float,
+        opacity: Float, waveHeight: Float, waveSpeed: Float,
+        reflectionStrength: Float, collisionEnabled: Boolean,
+    )
+    external fun nativeSetExposureEV(ev: Float)
+    external fun nativeFrameAllEntities()
+
     external fun nativeCreateMaterial(name: String, r: Float, g: Float, b: Float, metallic: Float, roughness: Float): Int
     external fun nativeUpdateMaterial(
         id: Int, r: Float, g: Float, b: Float,
@@ -337,6 +369,9 @@ object AstaNativeBridge {
             activeCharCameraMode = if (raw.size >= 70) CharacterCameraModeUi.fromNative(raw[69].toInt()) else CharacterCameraModeUi.THIRD_PERSON,
             cameraComponentCount = if (raw.size >= 68) raw[66].toInt() else 0,
             audioComponentCount = if (raw.size >= 68) raw[67].toInt() else 0,
+            waterEnabled = if (raw.size >= 73) raw[70] > 0.5f else false,
+            foliageInstanceCount = if (raw.size >= 73) raw[71].toInt() else 0,
+            exposureEV = if (raw.size >= 73) raw[72] else 0f,
         )
     }
 

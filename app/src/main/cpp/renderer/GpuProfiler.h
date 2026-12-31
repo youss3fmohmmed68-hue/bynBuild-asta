@@ -36,6 +36,7 @@ public:
         m_primed[0] = false;
         m_primed[1] = false;
 
+        if (eglGetCurrentContext() == EGL_NO_CONTEXT) return;
         const char* exts = reinterpret_cast<const char*>(glGetString(GL_EXTENSIONS));
         if (exts == nullptr) return;
         const bool hasExt = (std::strstr(exts, "GL_EXT_disjoint_timer_query") != nullptr);
@@ -62,7 +63,8 @@ public:
 
     void Destroy() {
         if (m_gpuSupported && m_deleteQueries != nullptr &&
-            (m_queries[0] != 0 || m_queries[1] != 0)) {
+            (m_queries[0] != 0 || m_queries[1] != 0) &&
+            eglGetCurrentContext() != EGL_NO_CONTEXT) {
             m_deleteQueries(2, m_queries);
         }
         m_queries[0] = 0;
@@ -77,7 +79,7 @@ public:
     void BeginFrame() {
         m_cpuStart = std::chrono::steady_clock::now();
 
-        if (!m_gpuSupported) {
+        if (!m_gpuSupported || eglGetCurrentContext() == EGL_NO_CONTEXT) {
             m_lastGpuMs = -1.0f;
             return;
         }
@@ -109,10 +111,12 @@ public:
 
     void EndFrame() {
         if (m_gpuSupported && m_activeGpuQuery) {
-            m_endQuery(GL_TIME_ELAPSED_EXT);
-            m_primed[m_writeIdx] = true;
+            if (eglGetCurrentContext() != EGL_NO_CONTEXT) {
+                m_endQuery(GL_TIME_ELAPSED_EXT);
+                m_primed[m_writeIdx] = true;
+                m_writeIdx = 1 - m_writeIdx;
+            }
             m_activeGpuQuery = false;
-            m_writeIdx = 1 - m_writeIdx;
         }
 
         const auto end = std::chrono::steady_clock::now();

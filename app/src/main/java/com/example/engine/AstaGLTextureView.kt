@@ -56,6 +56,7 @@ class AstaGLTextureView(context: Context) : TextureView(context), TextureView.Su
     fun getSurfaceCreatedCount(): Int = surfaceCreatedCounter.get()
     fun getSurfaceDestroyedCount(): Int = surfaceDestroyedCounter.get()
     fun getEglErrorCount(): Int = eglErrorCounter.get()
+    fun hasActiveContext(): Boolean = renderThread?.hasActiveContext() == true
 
     private val tapDetector = GestureDetector(
         context,
@@ -384,6 +385,7 @@ class AstaGLTextureView(context: Context) : TextureView(context), TextureView.Su
         private val lock = ReentrantLock()
         private val condition = lock.newCondition()
         @Volatile private var shouldExit = false
+        @Volatile private var contextActive = false
         private var paused = initiallyPaused
         private var sizeChanged = true
         private var pendingWidth = initialWidth.coerceAtLeast(1)
@@ -392,6 +394,8 @@ class AstaGLTextureView(context: Context) : TextureView(context), TextureView.Su
         private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
         private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
         private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+
+        fun hasActiveContext(): Boolean = contextActive && !shouldExit && isAlive
 
         fun onResize(width: Int, height: Int) {
             lock.withLock {
@@ -436,11 +440,19 @@ class AstaGLTextureView(context: Context) : TextureView(context), TextureView.Su
                 return
             }
 
+            var surfaceCreated = false
             try {
+                if (EGL14.eglGetCurrentContext() == EGL14.EGL_NO_CONTEXT) {
+                    eglErrorCounter.incrementAndGet()
+                    Log.e(TAG, "EGL context is not current after initEgl(); aborting surface creation.")
+                    return
+                }
                 if (isRecreation) {
                     Log.i(TAG, "Surface recreated -> re-initializing GPU resources safely.")
                 }
                 AstaNativeBridge.nativeOnSurfaceCreated()
+                surfaceCreated = true
+                contextActive = true
                 onReadySync()
 
                 while (true) {
@@ -489,6 +501,19 @@ class AstaGLTextureView(context: Context) : TextureView(context), TextureView.Su
                     }
                 }
             } finally {
+                contextActive = false
+                if (surfaceCreated && AstaNativeBridge.isLoaded()) {
+                    if (EGL14.eglGetCurrentContext() == EGL14.EGL_NO_CONTEXT &&
+                        eglDisplay != EGL14.EGL_NO_DISPLAY &&
+                        eglSurface != EGL14.EGL_NO_SURFACE &&
+                        eglContext != EGL14.EGL_NO_CONTEXT
+                    ) {
+                        EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+                    }
+                    if (EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) {
+                        AstaNativeBridge.nativeOnSurfaceDestroyed()
+                    }
+                }
                 cleanupEgl()
             }
         }
@@ -509,6 +534,11 @@ class AstaGLTextureView(context: Context) : TextureView(context), TextureView.Su
             if (eglSurface == EGL14.EGL_NO_SURFACE) return false
 
             if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) return false
+            if (EGL14.eglGetCurrentContext() == EGL14.EGL_NO_CONTEXT ||
+                EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW) == EGL14.EGL_NO_SURFACE
+            ) {
+                return false
+            }
             EGL14.eglSwapInterval(eglDisplay, 1)
             Log.i(TAG, "EGL14 initialized (v${version[0]}.${version[1]}, GLES 3.0 context ready).")
             return true

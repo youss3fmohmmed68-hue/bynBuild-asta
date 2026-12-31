@@ -112,7 +112,7 @@ class Asta09CharacterCreatorTest {
             ambientIntensity = 0.3f,
             shadowQuality = ShadowQuality.HIGH,
         )
-        assertTrue("Serialized scene must declare version 9", v9Json.contains("\"version\": 9"))
+        assertTrue("Serialized scene must declare version 10", v9Json.contains("\"version\": 10"))
 
         val loadedV9 = SceneSerializer.fromJson(v9Json)
         assertNotNull(loadedV9)

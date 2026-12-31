@@ -87,6 +87,15 @@ void Engine::OnSurfaceChanged(i32 width, i32 height) {
     m_camera.SetAspectRatio(static_cast<f32>(m_viewportWidth) / static_cast<f32>(m_viewportHeight));
 }
 
+void Engine::OnSurfaceDestroyed() {
+    m_renderer.Shutdown();
+    const EngineState current = m_state.load(std::memory_order_acquire);
+    if (current == EngineState::Running || current == EngineState::Paused) {
+        m_state.store(EngineState::Initialized, std::memory_order_release);
+    }
+    ASTA_LOGI("Surface destroyed -> GPU resources released cleanly.");
+}
+
 void Engine::OnDrawFrame() {
     if (m_state.load(std::memory_order_acquire) != EngineState::Running || !m_renderer.IsReady()) {
         return;
@@ -147,7 +156,10 @@ void Engine::OnDrawFrame() {
         &m_vehiclePhysics,
         &m_animationSystem,
         dt,
-        m_gizmoAxisLock
+        m_gizmoAxisLock,
+        &m_foliage,
+        &m_waterSettings,
+        m_exposureEV
     );
     stats.fps = m_timer.GetSmoothedFps();
     stats.frameTimeMs = m_timer.GetRawFrameTimeMs();
@@ -1151,6 +1163,120 @@ std::string Engine::RetargetAnimationClip(
 
 std::string Engine::GetSkeletonsListString() const {
     return m_animationSystem.GetSkeletonsListString();
+}
+
+bool Engine::ApplyTerrainBrush(f32 worldX, f32 worldZ, f32 radius, f32 strength, i32 mode, i32 paintLayer, bool pushUndo) {
+    if (!m_terrain.IsEnabled()) {
+        m_terrain.SetEnabled(true);
+    }
+    const bool ok = m_terrain.ApplyBrush(worldX, worldZ, radius, strength, static_cast<TerrainBrushMode>(mode), paintLayer, pushUndo);
+    if (ok) {
+        m_renderer.MarkTerrainMeshDirty();
+        m_foliage.ResnapToTerrain(m_terrain);
+    }
+    return ok;
+}
+
+bool Engine::TerrainUndo() {
+    const bool ok = m_terrain.Undo();
+    if (ok) {
+        m_renderer.MarkTerrainMeshDirty();
+        m_foliage.ResnapToTerrain(m_terrain);
+    }
+    return ok;
+}
+
+bool Engine::TerrainRedo() {
+    const bool ok = m_terrain.Redo();
+    if (ok) {
+        m_renderer.MarkTerrainMeshDirty();
+        m_foliage.ResnapToTerrain(m_terrain);
+    }
+    return ok;
+}
+
+void Engine::FlattenTerrain(f32 heightY) {
+    m_terrain.SetEnabled(true);
+    m_terrain.FlattenAll(heightY);
+    m_renderer.MarkTerrainMeshDirty();
+    m_foliage.ResnapToTerrain(m_terrain);
+}
+
+void Engine::ResetTerrainProcedural() {
+    m_terrain.SetEnabled(true);
+    m_terrain.ResetProcedural();
+    m_renderer.MarkTerrainMeshDirty();
+    m_foliage.ResnapToTerrain(m_terrain);
+}
+
+std::string Engine::ExportTerrainCsv() const {
+    return m_terrain.ExportHeightmapCsv();
+}
+
+bool Engine::ImportTerrainCsv(const std::string& csv) {
+    const bool ok = m_terrain.ImportHeightmapCsv(csv);
+    if (ok) {
+        m_terrain.SetEnabled(true);
+        m_renderer.MarkTerrainMeshDirty();
+        m_foliage.ResnapToTerrain(m_terrain);
+    }
+    return ok;
+}
+
+u32 Engine::PaintFoliageBrush(f32 cx, f32 cz, f32 radius, i32 count, i32 type, bool randRot, bool randScale, f32 minScale, f32 maxScale) {
+    return m_foliage.PaintBrush(cx, cz, radius, count, static_cast<FoliageType>(Clamp(type, 0, 3)), randRot, randScale, minScale, maxScale, m_terrain);
+}
+
+u32 Engine::EraseFoliageBrush(f32 cx, f32 cz, f32 radius) {
+    return m_foliage.EraseBrush(cx, cz, radius);
+}
+
+void Engine::ClearFoliage() {
+    m_foliage.ClearAll();
+}
+
+std::string Engine::ExportFoliageCsv() const {
+    return m_foliage.ExportCsv();
+}
+
+bool Engine::ImportFoliageCsv(const std::string& csv) {
+    return m_foliage.ImportCsv(csv);
+}
+
+u32 Engine::GetFoliageCount() const {
+    return m_foliage.GetInstanceCount();
+}
+
+void Engine::SetWaterSettings(const WaterSettings& settings) {
+    m_waterSettings = settings;
+    m_waterSettings.opacity = Clamp(m_waterSettings.opacity, 0.1f, 1.0f);
+    m_waterSettings.waveHeight = Clamp(m_waterSettings.waveHeight, 0.0f, 0.8f);
+    m_waterSettings.waveSpeed = Clamp(m_waterSettings.waveSpeed, 0.0f, 6.0f);
+    m_waterSettings.reflectionStrength = Clamp(m_waterSettings.reflectionStrength, 0.0f, 1.0f);
+}
+
+void Engine::SetExposureEV(f32 ev) {
+    m_exposureEV = Clamp(ev, -3.0f, 3.0f);
+}
+
+void Engine::FrameAllEntities() {
+    Vec3 minP{1e9f, 1e9f, 1e9f};
+    Vec3 maxP{-1e9f, -1e9f, -1e9f};
+    bool any = false;
+    for (const Entity& e : m_scene.GetEntities()) {
+        if (!m_scene.IsEffectivelyVisible(e.id) || IsEnvironmentEntityType(e.type) || e.type == EntityType::Group) continue;
+        const Vec3 p = m_scene.GetWorldMatrix(e.id).GetTranslation();
+        minP.x = std::min(minP.x, p.x); minP.y = std::min(minP.y, p.y); minP.z = std::min(minP.z, p.z);
+        maxP.x = std::max(maxP.x, p.x); maxP.y = std::max(maxP.y, p.y); maxP.z = std::max(maxP.z, p.z);
+        any = true;
+    }
+    if (!any) {
+        ResetCamera();
+        return;
+    }
+    const Vec3 center{(minP.x + maxP.x) * 0.5f, (minP.y + maxP.y) * 0.5f, (minP.z + maxP.z) * 0.5f};
+    const f32 span = std::max({maxP.x - minP.x, maxP.y - minP.y, maxP.z - minP.z, 2.0f});
+    m_camera.FocusOn(center, span * 1.45f + 2.5f);
 }
 
 u32 Engine::CreateMaterial(const std::string& name, const Vec3& baseColor, f32 metallic, f32 roughness) {

@@ -135,7 +135,9 @@ fun AstaEditorScreen(
                     .fillMaxSize()
                     .background(ObsidianBg)
             ) {
-                val inStudio = uiState.characterStudioMode != CharacterStudioMode.NONE
+                val inCharStudio = uiState.characterStudioMode != CharacterStudioMode.NONE
+                val inWorldStudio = uiState.worldStudioMode != com.example.engine.WorldStudioMode.NONE
+                val inStudio = inCharStudio || inWorldStudio
                 Column(modifier = Modifier.fillMaxSize()) {
                 // ==================== TOP 3-TIER UE5 CHROME ====================
                 if (!inStudio) {
@@ -320,11 +322,17 @@ fun AstaEditorScreen(
                 }
                 }
 
-                if (inStudio) {
+                if (inCharStudio) {
                     CharacterStudioOverlay(
                         uiState = uiState,
                         viewModel = viewModel,
                         onImportFile = onImportFile,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else if (inWorldStudio) {
+                    WorldStudioOverlay(
+                        uiState = uiState,
+                        viewModel = viewModel,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

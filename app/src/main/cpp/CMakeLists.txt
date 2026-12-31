@@ -17,6 +17,7 @@ add_library(
     # Physics & World subsystems (0.4)
     physics/PhysicsWorld.cpp
     world/TerrainSystem.cpp
+    world/FoliageSystem.cpp
 
     # Vehicle Physics & Driving subsystems (0.5)
     vehicle/VehicleController.cpp

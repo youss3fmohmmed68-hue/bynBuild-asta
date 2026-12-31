@@ -445,7 +445,7 @@ class AstaEngineValidationTest {
         assertTrue(state.frustumCullingEnabled)
         assertTrue(state.batchingEnabled)
         assertEquals(-1f, state.telemetry.gpuFrameTimeMs, 0.001f)
-        assertEquals("ASTA ENGINE 0.7 Ready", state.statusMessage)
+        assertEquals("ASTA ENGINE 1.0 Ready", state.statusMessage)
 
         val vm = EditorViewModel()
         vm.toggleFrustumCulling()
@@ -826,7 +826,7 @@ class AstaEngineValidationTest {
             ambientIntensity = 0.28f,
             shadowQuality = ShadowQuality.HIGH,
         )
-        assertTrue(json.contains("\"version\": 9"))
+        assertTrue(json.contains("\"version\": 10"))
         assertTrue(repo.saveSceneJson("VehicleTrackSave", json))
 
         val loaded = SceneSerializer.fromJson(repo.loadSceneJson("VehicleTrackSave")!!)!!
@@ -1074,7 +1074,7 @@ class AstaEngineValidationTest {
             customClips = customClips,
             entityCustomClipNames = entityCustomClipMap,
         )
-        assertTrue(json.contains("\"version\": 9"))
+        assertTrue(json.contains("\"version\": 10"))
         assertTrue(repo.saveSceneJson("AnimShowcaseV6", json))
 
         val loaded = SceneSerializer.fromJson(repo.loadSceneJson("AnimShowcaseV6")!!)!!
